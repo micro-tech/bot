@@ -39,33 +39,13 @@ pub const HUB_URL: &str = "https://chat.micro-tech.xyz";
 /// Long-poll watch timeout. Matches the live R630 config.
 pub const WATCH_TIMEOUT_SECS: u32 = 30;
 
-/// Binary suffix for the chat-mcp executable on this platform (task 398 /
-/// M8). Windows builds produce `chat-mcp.exe`; the name check and the
-/// installed path must honour it, or the installer looks for a binary
-/// that never exists.
+/// Binary suffix on Windows (`.exe`), empty elsewhere (M25, task 413).
+/// Both the built binary under `target/release/` and the installed
+/// `bin_path` carry it, so a Windows install points at `chat-mcp.exe`.
 #[cfg(windows)]
 pub const EXE_SUFFIX: &str = ".exe";
-/// Binary suffix for the chat-mcp executable on this platform (task 398 /
-/// M8). Windows builds produce `chat-mcp.exe`; the name check and the
-/// installed path must honour it, or the installer looks for a binary
-/// that never exists.
 #[cfg(not(windows))]
 pub const EXE_SUFFIX: &str = "";
-
-/// Render `path` as a TOML string value (task 398 / M8). A Windows path in
-/// a TOML basic string turns `\U` (e.g. `C:\Users\...`) into an invalid
-/// escape and corrupts the config. A literal string (`'...'`) takes
-/// backslashes verbatim, so it is the default; a path containing a
-/// literal `'` (vanishingly rare) falls back to a basic string with
-/// backslashes escaped.
-fn toml_path_string(path: &Path) -> String {
-    let s = path.to_string_lossy();
-    if !s.contains('\'') {
-        format!("'{}'", s)
-    } else {
-        format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
-    }
-}
 
 /// What `ensure_chat_mcp_config` did.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -116,6 +96,7 @@ pub fn home_dir_for_user(user: &str) -> PathBuf {
 pub fn layout_for_user(user: &str, primary_runtime_dir: &str) -> ChatMcpLayout {
     let home_dir = home_dir_for_user(user);
     ChatMcpLayout {
+        // M25: the installed binary carries EXE_SUFFIX on Windows.
         bin_path: home_dir.join(format!(".local/bin/chat-mcp{}", EXE_SUFFIX)),
         config_dir: home_dir.join(".config/chat-mcp"),
         config_path: home_dir.join(".config/chat-mcp/config.toml"),
@@ -428,6 +409,7 @@ pub fn build_and_install_binary(source_dir: &Path, bin_path: &Path) -> Result<()
             snippet.trim()
         ));
     }
+    // M25: the built binary carries EXE_SUFFIX on Windows.
     let built = source_dir.join(format!("target/release/chat-mcp{}", EXE_SUFFIX));
     if !built.exists() {
         return Err(format!(

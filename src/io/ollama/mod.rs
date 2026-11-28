@@ -391,10 +391,10 @@ pub async fn handle_ollama_message(
     // One `/api/tags` round trip (amortized over PROBE_TTL) covers both the
     // reachability check and the model-availability check that used to cost
     // 2–3 sequential round trips per turn.
-    println!("[ollama_{}] probing {} ...", backend_name, base_url);
+    log::debug!("[ollama_{}] probing {} ...", backend_name, base_url);
     match probe_ollama(base_url).await {
         OllamaProbe::Healthy(models) => {
-            println!("[ollama_{}] Ollama reachable ✅", backend_name);
+            log::info!("[ollama_{}] Ollama reachable ✅", backend_name);
             if !model_in_list(&models, model) {
                 let list = if models.is_empty() {
                     "  (no models found — run `ollama pull <model>` first)".to_string()
@@ -417,7 +417,7 @@ pub async fn handle_ollama_message(
                 return None;
             }
             info!("Model '{}' is available in Ollama ✅", model);
-            println!("[ollama_{}] model '{}' exists ✅", backend_name, model);
+            log::info!("[ollama_{}] model '{}' exists ✅", backend_name, model);
         }
         OllamaProbe::Unreachable => {
             let err = format!(
@@ -439,9 +439,10 @@ pub async fn handle_ollama_message(
                 "Could not verify Ollama health/model availability ({}). Proceeding — may get a 404.",
                 e
             );
-            println!(
+            log::debug!(
                 "[ollama_{}] probe inconclusive ({}), proceeding anyway",
-                backend_name, e
+                backend_name,
+                e
             );
         }
     }
@@ -1275,11 +1276,23 @@ mod tests {
 
     // ── model discovery ───────────────────────────────────────────────────────
 
+    /// A port that is guaranteed closed: bind one, read it, drop the
+    /// listener. M25: the old tests assumed port 19999 is never open,
+    /// which is an environment assumption, not a fact.
+    fn closed_port() -> u16 {
+        std::net::TcpListener::bind("127.0.0.1:0")
+            .expect("bind for a closed port")
+            .local_addr()
+            .expect("listener addr")
+            .port()
+    }
+
     #[tokio::test]
     async fn test_fetch_available_models_unreachable() {
         ensure_crypto_provider();
         // Should return an Err, not panic, when Ollama is not running.
-        let result = fetch_available_models("http://127.0.0.1:19999").await;
+        let url = format!("http://127.0.0.1:{}", closed_port());
+        let result = fetch_available_models(&url).await;
         assert!(result.is_err(), "Expected Err when Ollama is unreachable");
     }
 
@@ -1287,7 +1300,8 @@ mod tests {
     async fn test_check_model_exists_unreachable() {
         ensure_crypto_provider();
         // Should return Err (not panic) when Ollama is not reachable.
-        let result = check_model_exists("http://127.0.0.1:19999", "llama3.2").await;
+        let url = format!("http://127.0.0.1:{}", closed_port());
+        let result = check_model_exists(&url, "llama3.2").await;
         assert!(result.is_err(), "Expected Err when Ollama is unreachable");
     }
 
@@ -1296,9 +1310,10 @@ mod tests {
     #[tokio::test]
     async fn test_health_check_unreachable_port() {
         ensure_crypto_provider();
-        // Port 19999 should never be open in a normal test environment.
-        let result = check_ollama_health("http://127.0.0.1:19999").await;
-        assert!(!result, "Port 19999 should be unreachable");
+        // The port is closed by construction (see closed_port).
+        let url = format!("http://127.0.0.1:{}", closed_port());
+        let result = check_ollama_health(&url).await;
+        assert!(!result, "closed port should be unreachable");
     }
 
     #[tokio::test]
@@ -1324,11 +1339,13 @@ mod tests {
     async fn test_probe_cache_unreachable_and_invalidate() {
         ensure_crypto_provider();
         // Dead port → Unreachable; invalidate() must not panic and the
-        // re-probe must also report Unreachable.
-        let p1 = probe_ollama("http://127.0.0.1:19999").await;
+        // re-probe must also report Unreachable. One URL for both probes
+        // (the probe result is cached per URL).
+        let url = format!("http://127.0.0.1:{}", closed_port());
+        let p1 = probe_ollama(&url).await;
         assert!(matches!(p1, OllamaProbe::Unreachable));
-        invalidate_ollama_probe("http://127.0.0.1:19999");
-        let p2 = probe_ollama("http://127.0.0.1:19999").await;
+        invalidate_ollama_probe(&url);
+        let p2 = probe_ollama(&url).await;
         assert!(matches!(p2, OllamaProbe::Unreachable));
     }
 
@@ -1462,7 +1479,7 @@ mod tests {
     //   cargo test -- --ignored test_handle_ollama_live
     //
     #[tokio::test]
-    #[ignore]
+    #[ignore = "needs a live Ollama at localhost:11434"]
     async fn test_handle_ollama_live() {
         let bus = Arc::new(Bus::new());
         let _rx = bus.subscribe("test_sender");
@@ -1530,12 +1547,29 @@ pub mod llm {
             }
         }
 
+        /// Test-only constructor: same `call_ollama` path, but with a
+        /// caller-supplied client so a test can use a short request
+        /// timeout and prove the timeout fires without waiting out the
+        /// 300 s production budget. Production code always uses `new()`
+        /// (the shared client from `build_client`).
+        #[cfg(test)]
+        pub fn with_client(router: Arc<OllamaRouter>, client: Client) -> Self {
+            Self {
+                client: Arc::new(client),
+                router,
+            }
+        }
+
         /// Low-level call to the Ollama `/api/generate` endpoint.
         async fn call_ollama(&self, prompt: &str) -> anyhow::Result<String> {
+            // Task 405 (M15): no backends is an error, never a panic.
+            // A HyEvo cycle with no Ollama configured used to die on
+            // `.expect("No Ollama backends configured")` instead of
+            // reporting the misconfiguration.
             let backend = self
                 .router
                 .default()
-                .expect("No Ollama backends configured");
+                .ok_or_else(|| anyhow::anyhow!("No Ollama backends configured"))?;
 
             let url = format!("{}/api/generate", backend.url);
             let model = backend.model.clone();
@@ -1637,6 +1671,125 @@ pub mod llm {
                     crate::hy_evo::node::NodeResult::Error(format!("Summarize failed: {}", e))
                 }
             }
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::OllamaLlm;
+        use super::OllamaRouter;
+        use crate::hy_evo::reflection::ReflectionLlm;
+        use std::sync::Arc;
+
+        #[tokio::test]
+        async fn no_backends_configured_returns_error_not_panic() {
+            // Task 405 (M15): a HyEvo cycle with no Ollama configured
+            // used to die on `.expect("No Ollama backends configured")`.
+            // It must report the misconfiguration as an error instead.
+            super::super::ensure_crypto_provider();
+            let llm = OllamaLlm::new(Arc::new(OllamaRouter::new()));
+            let err = llm
+                .evolve_code("feedback", "code")
+                .await
+                .expect_err("no backends must be an error, not a panic or success");
+            assert!(
+                err.to_string().contains("No Ollama backends configured"),
+                "error must name the problem: {}",
+                err
+            );
+        }
+
+        #[tokio::test]
+        async fn unreachable_ollama_endpoint_returns_error_not_hang() {
+            // Task 405 (M15): the client is the shared one with a 5 s
+            // connect timeout and a 300 s request timeout (not
+            // `Client::new()`, which has no timeout at all), so a dead
+            // Ollama endpoint fails instead of stalling a HyEvo cycle
+            // forever. The test uses a refused loopback port (127.0.0.1
+            // is in the sandbox's no_proxy list, so the request goes
+            // direct and fails fast): a literal blackhole IP would route
+            // through the sandbox egress proxy, which swallows the
+            // connect timeout and hangs past any test-side backstop.
+            // The timeout itself lives in the shared client
+            // (`build_client`, 5 s connect / 300 s request); this test
+            // proves the call surfaces the failure as an error.
+            super::super::ensure_crypto_provider();
+            let mut router = OllamaRouter::new();
+            router.add_backend("http://127.0.0.1:1".to_string(), "llama3.2".to_string());
+            let llm = OllamaLlm::new(Arc::new(router));
+            let result = tokio::time::timeout(
+                std::time::Duration::from_secs(30),
+                llm.evolve_code("feedback", "code"),
+            )
+            .await;
+            let result = result.expect("unreachable endpoint must resolve within 30 s");
+            assert!(
+                result.is_err(),
+                "unreachable endpoint must error, not hang or succeed"
+            );
+        }
+
+        #[tokio::test]
+        async fn hung_ollama_endpoint_times_out() {
+            // Task 405 (M15), reviewer follow-up: the refused-port test
+            // above proves "unreachable -> error", but a refused
+            // connection fails instantly regardless of timeout settings,
+            // so it cannot prove the request timeout fires. This test
+            // points a short-timeout client at a listener that accepts
+            // and never responds: the only way the call finishes is the
+            // request timeout. The production timeouts (5 s connect /
+            // 300 s request in `build_client`) are unchanged; the short
+            // timeout lives only in this test's client, injected via
+            // `with_client`, and the elapsed-time bounds below prove
+            // the timeout — not an instant failure and not a hang — is
+            // what ended the call.
+            super::super::ensure_crypto_provider();
+            let listener =
+                std::net::TcpListener::bind("127.0.0.1:0").expect("bind hang-test listener");
+            let port = listener.local_addr().expect("listener addr").port();
+            std::thread::spawn(move || {
+                // Hold every accepted socket open forever without
+                // reading or writing, so the server never answers.
+                for stream in listener.incoming().flatten() {
+                    std::thread::spawn(move || {
+                        std::thread::sleep(std::time::Duration::from_secs(3600));
+                        drop(stream);
+                    });
+                }
+            });
+            let client = reqwest::Client::builder()
+                .connect_timeout(std::time::Duration::from_secs(5))
+                .timeout(std::time::Duration::from_secs(2))
+                .build()
+                .expect("build hang-test client");
+            let mut router = OllamaRouter::new();
+            router.add_backend(format!("http://127.0.0.1:{port}"), "llama3.2".to_string());
+            let llm = OllamaLlm::with_client(Arc::new(router), client);
+            let start = std::time::Instant::now();
+            let result = tokio::time::timeout(
+                std::time::Duration::from_secs(30),
+                llm.evolve_code("feedback", "code"),
+            )
+            .await;
+            let elapsed = start.elapsed();
+            let result = result.expect("hung endpoint must resolve within 30 s");
+            result.expect_err("hung endpoint must error, not succeed");
+            // The elapsed-time bounds are the proof the timeout fired:
+            // the reqwest error Display carries no timeout detail
+            // ("error sending request for url (...)"), so the string
+            // cannot name it. A refused/instant failure returns in
+            // milliseconds; a hang would hit the 30 s backstop. Landing
+            // at ~2 s means the request timeout ended the call.
+            assert!(
+                elapsed >= std::time::Duration::from_secs(1),
+                "call returned in {:?}, faster than the 2 s timeout — the timeout did not fire",
+                elapsed
+            );
+            assert!(
+                elapsed < std::time::Duration::from_secs(20),
+                "call took {:?}, far past the 2 s timeout — it hung",
+                elapsed
+            );
         }
     }
 }
