@@ -15,6 +15,9 @@ mod browser_install;
 #[path = "../chat_mcp_install.rs"]
 mod chat_mcp_install;
 
+// The early exit below intentionally makes the Linux body unreachable
+// on Windows; allow it so Windows CI (clippy -D warnings) stays green.
+#[allow(unreachable_code)]
 fn main() {
     // The installer is Linux-only (systemd service, /etc/helix, chown).
     // On Windows `id` does not exist, so the old code re-executed via
