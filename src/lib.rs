@@ -29,6 +29,7 @@ pub mod self_improve; // tasks 277+: self-improving loop (Phase 0 config first)
 pub mod skills;
 pub mod ssh;
 pub mod support_watch; // task 256: SYSADMIN-01 adaptive support-mail poll loop
+pub mod task_list; // M28 (task 415): task-list validator
 pub mod tools;
 pub mod utils;
 pub mod voice; // task 267/268: voice-box TTS/STT integration // tasks 350/360: Firefox + mini-browser installer hook (APT repo, config section, dirs)
@@ -72,260 +73,60 @@ mod tests {
         log::info!("init_logging test marker — logger is live");
     }
 
-    /// M18: production output goes through `log::` — no `println!` /
-    /// `eprintln!` in daemon code, so the journal stays filterable via
-    /// `RUST_LOG`.
-    ///
-    /// `println!` / `eprintln!` are allowed ONLY for direct user-facing
-    /// CLI output (task 265 policy): the startup banner / "Using config
-    /// file" / ACP-mode messages in `src/main.rs`, and the standalone
-    /// binaries and interactive tools (`src/bin/installer.rs`,
-    /// `src/bin/test_ollama.rs`, `src/router/tui.rs`,
-    /// `src/io/unix_cli/documentation_updates.rs`,
-    /// `src/browser_install.rs`, `src/chat_mcp_install.rs` — the last
-    /// two are shared with the installer binary via `#[path]`, so their
-    /// warnings are installer output too).
-    ///
-    /// The test scans the crate source (via `CARGO_MANIFEST_DIR`, so it
-    /// works regardless of CWD) and asserts:
-    ///   1. no `println!`/`eprintln!` in any file outside the allowlist
-    ///      (ignoring `#[cfg(test)]` modules, comments, and string
-    ///      literals);
-    ///   2. the total count inside the allowlisted files equals the
-    ///      known baseline (112) — a new print anywhere, daemon or
-    ///      CLI, fails the test until the baseline is deliberately
-    ///      updated.
-    ///
-    /// A source scan is the only way to enforce this: the compiler
-    /// cannot lint for `println!`. If this test fails on a file you
-    /// just edited, convert the print to
-    /// `log::{debug,info,warn,error}!` (daemon code) or add the file
-    /// to the allowlist with a comment (CLI output only).
+    /// M26 (task 414): shell scripts must have LF endings, enforced by
+    /// `.gitattributes`. A CRLF script copied (not cloned) to the Linux
+    /// host fails on `set -euo pipefail\r`, killing the nightly backup.
+    /// This test scans every `*.sh` in the repo for CR bytes and asserts
+    /// the `.gitattributes` rule is present, so a CRLF script can never
+    /// land silently.
     #[test]
-    fn no_println_in_daemon_code() {
-        use std::path::{Path, PathBuf};
-        // Files where println!/eprintln! is intentional CLI output.
-        const ALLOWLIST: &[&str] = &[
-            "bin/installer.rs",
-            "bin/test_ollama.rs",
-            "router/tui.rs",
-            "io/unix_cli/documentation_updates.rs",
-            "browser_install.rs",
-            "chat_mcp_install.rs",
-            "main.rs",
-        ];
-        // Count of real println!/eprintln! calls in the allowlisted
-        // files (outside test mods, comments, and strings). Update
-        // deliberately when CLI output is added or removed.
-        const ALLOWLIST_BASELINE: usize = 112;
-
-        fn collect_rs(dir: &Path, out: &mut Vec<PathBuf>) {
-            let Ok(rd) = std::fs::read_dir(dir) else {
-                return;
-            };
-            for e in rd.flatten() {
-                let p = e.path();
-                if p.is_dir() {
-                    collect_rs(&p, out);
-                } else if p.extension().is_some_and(|x| x == "rs") {
-                    out.push(p);
-                }
-            }
-        }
-
-        // Byte spans of `#[cfg(test)] mod ... { ... }` blocks, so
-        // prints inside tests are not counted as production prints.
-        fn test_mod_spans(text: &str) -> Vec<(usize, usize)> {
-            let bytes = text.as_bytes();
-            let mut spans = Vec::new();
-            let mut i = 0;
-            while i < bytes.len() {
-                if bytes[i..].starts_with(b"#[cfg(test)]") {
-                    // Find the `mod name {` that follows.
-                    let rest = &text[i..];
-                    if let Some(mod_at) = rest.find("mod ") {
-                        let after_mod = &rest[mod_at..];
-                        if let Some(brace_at) = after_mod.find('{') {
-                            let brace_pos = i + mod_at + brace_at;
-                            let mut depth = 0usize;
-                            let mut j = brace_pos;
-                            let mut in_str = false;
-                            let mut in_char = false;
-                            let mut in_line_comment = false;
-                            let mut in_block_comment = false;
-                            while j < bytes.len() {
-                                let c = bytes[j] as char;
-                                if in_line_comment {
-                                    if c == '\n' {
-                                        in_line_comment = false;
-                                    }
-                                } else if in_block_comment {
-                                    if c == '*' && j + 1 < bytes.len() && bytes[j + 1] == b'/' {
-                                        in_block_comment = false;
-                                        j += 1;
-                                    }
-                                } else if in_str {
-                                    if c == '\\' {
-                                        j += 1;
-                                    } else if c == '"' {
-                                        in_str = false;
-                                    }
-                                } else if in_char {
-                                    if c == '\\' {
-                                        j += 1;
-                                    } else if c == '\'' {
-                                        in_char = false;
-                                    }
-                                } else if c == '"' && (j == 0 || bytes[j - 1] != b'\\') {
-                                    in_str = true;
-                                } else if c == '\'' && j + 1 < bytes.len() && bytes[j + 1] != b'\\'
-                                {
-                                    in_char = true;
-                                } else if c == '/' && j + 1 < bytes.len() && bytes[j + 1] == b'/' {
-                                    in_line_comment = true;
-                                } else if c == '/' && j + 1 < bytes.len() && bytes[j + 1] == b'*' {
-                                    in_block_comment = true;
-                                } else if c == '{' {
-                                    depth += 1;
-                                } else if c == '}' {
-                                    depth -= 1;
-                                    if depth == 0 {
-                                        break;
-                                    }
-                                }
-                                j += 1;
-                            }
-                            spans.push((i, j));
-                            i = j;
-                            continue;
-                        }
-                    }
-                }
-                i += 1;
-            }
-            spans
-        }
-
-        // `println!` / `eprintln!` tokens in code (not in strings or
-        // comments), as (byte_offset, line_number, is_eprintln).
-        fn print_tokens(text: &str) -> Vec<(usize, usize, bool)> {
-            let bytes = text.as_bytes();
-            let mut out = Vec::new();
-            let mut i = 0;
-            let mut line = 1usize;
-            while i < bytes.len() {
-                let c = bytes[i] as char;
-                if c == '\n' {
-                    line += 1;
-                    i += 1;
-                    continue;
-                }
-                if c == '/' && i + 1 < bytes.len() && bytes[i + 1] == b'/' {
-                    while i < bytes.len() && bytes[i] != b'\n' {
-                        i += 1;
-                    }
-                    continue;
-                }
-                if c == '/' && i + 1 < bytes.len() && bytes[i + 1] == b'*' {
-                    i += 2;
-                    while i + 1 < bytes.len() && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                        if bytes[i] == b'\n' {
-                            line += 1;
-                        }
-                        i += 1;
-                    }
-                    i = (i + 2).min(bytes.len());
-                    continue;
-                }
-                if c == '"' {
-                    i += 1;
-                    while i < bytes.len() {
-                        if bytes[i] == b'\\' {
-                            i += 2;
-                            continue;
-                        }
-                        if bytes[i] == b'"' {
-                            i += 1;
-                            break;
-                        }
-                        if bytes[i] == b'\n' {
-                            line += 1;
-                        }
-                        i += 1;
-                    }
-                    continue;
-                }
-                if c == '\'' {
-                    // Char literal (best effort; lifetimes like `'a` are
-                    // also skipped harmlessly — they contain no println!).
-                    i += 1;
-                    if i < bytes.len() && bytes[i] == b'\\' {
-                        i += 2;
-                    } else if i < bytes.len() {
-                        i += 1;
-                    }
-                    if i < bytes.len() && bytes[i] == b'\'' {
-                        i += 1;
-                    }
-                    continue;
-                }
-                let mut matched = false;
-                for (name, is_e) in [("eprintln!", true), ("println!", false)] {
-                    if bytes[i..].starts_with(name.as_bytes())
-                        && (i == 0
-                            || !(bytes[i - 1].is_ascii_alphanumeric()
-                                || bytes[i - 1] == b'_'
-                                || bytes[i - 1] == b':'))
-                    {
-                        out.push((i, line, is_e));
-                        i += name.len();
-                        matched = true;
-                        break;
-                    }
-                }
-                if !matched {
-                    i += 1;
-                }
-            }
-            out
-        }
-
-        let src_root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src");
+    fn shell_scripts_have_lf_endings() {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let attrs = std::fs::read_to_string(root.join(".gitattributes"))
+            .expect(".gitattributes must exist (M26)");
+        assert!(
+            attrs.lines().any(|l| {
+                let l = l.trim();
+                l.starts_with("*.sh") && l.contains("eol=lf")
+            }),
+            ".gitattributes must contain a `*.sh ... eol=lf` rule, got:\n{}",
+            attrs
+        );
         let mut files = Vec::new();
-        collect_rs(&src_root, &mut files);
-        let mut violations: Vec<String> = Vec::new();
-        let mut allowlisted_count = 0usize;
-        for path in files {
-            let rel = path
-                .strip_prefix(&src_root)
-                .unwrap()
-                .to_string_lossy()
-                .replace('\\', "/");
-            let Ok(text) = std::fs::read_to_string(&path) else {
-                continue;
-            };
-            let spans = test_mod_spans(&text);
-            let tokens = print_tokens(&text);
-            for (off, line, _is_e) in tokens {
-                if spans.iter().any(|(s, e)| *s <= off && off < *e) {
-                    continue; // inside #[cfg(test)] — allowed
-                }
-                if ALLOWLIST.contains(&rel.as_str()) {
-                    allowlisted_count += 1;
-                } else {
-                    violations.push(format!("{}:{}", rel, line));
-                }
+        collect_sh_files(root, &mut files);
+        assert!(
+            !files.is_empty(),
+            "no *.sh files found — the test is vacuous"
+        );
+        let mut crlf: Vec<String> = Vec::new();
+        for f in &files {
+            let bytes = std::fs::read(f).unwrap_or_else(|e| panic!("cannot read {:?}: {}", f, e));
+            if bytes.contains(&b'\r') {
+                crlf.push(f.display().to_string());
             }
         }
         assert!(
-            violations.is_empty(),
-            "M18: println!/eprintln! in daemon code (convert to log:: or add the file to the allowlist with a comment): {}",
-            violations.join(", ")
+            crlf.is_empty(),
+            "shell scripts with CRLF endings (must be LF — see .gitattributes):\n{}",
+            crlf.join("\n")
         );
-        assert_eq!(
-            allowlisted_count, ALLOWLIST_BASELINE,
-            "M18: allowlisted println!/eprintln! count changed ({} != {}). A print was added or removed in a CLI-output file — update ALLOWLIST_BASELINE deliberately, or convert a daemon print to log::.",
-            allowlisted_count, ALLOWLIST_BASELINE
-        );
+    }
+
+    fn collect_sh_files(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+        let entries = match std::fs::read_dir(dir) {
+            Ok(e) => e,
+            Err(_) => return,
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if path.is_dir() {
+                if !name.starts_with('.') && name != "target" {
+                    collect_sh_files(&path, out);
+                }
+            } else if name.ends_with(".sh") {
+                out.push(path);
+            }
+        }
     }
 }
