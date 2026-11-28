@@ -214,11 +214,6 @@ fn kill_tree(pid: u32) {
     }
 }
 
-#[cfg(not(unix))]
-fn kill_tree(_pid: u32) {
-    // No process groups off Unix; the caller falls back to child.kill().
-}
-
 /// Grace period for the drain threads to finish after the child is
 /// reaped. A well-behaved child closes its pipes on exit, so EOF is
 /// immediate; the grace only bounds the pathological case (H9): a
