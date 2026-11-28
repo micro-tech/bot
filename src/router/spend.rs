@@ -595,7 +595,7 @@ mod tests {
         assert_eq!(u.completion_tokens, 50 + 1000);
 
         // AND the thinking tokens are actually priced (not just counted):
-        let g = lock();
+        let g = crate::tools::subagent_tool::test_env_lock();
         let _p = with_test_file(&g);
         note_api_usage(&LLMBackend::Gemini, u);
         let spent = paid_spent_today_usd();
@@ -613,7 +613,7 @@ mod tests {
         // Task 403 (M13): the race — two concurrent spawns both passing
         // the check and both recording. The reservation closes it: the
         // second reserve sees the first one's estimate held against the cap.
-        let g = lock();
+        let g = crate::tools::subagent_tool::test_env_lock();
         let _p = with_test_file(&g);
         // GIVEN a cap that fits exactly one estimated Gemini call ($0.02)
         // plus a hair, and a second call that would push it over:
@@ -647,7 +647,7 @@ mod tests {
     fn record_without_reserve_does_not_underflow_reservation() {
         // A direct backend call that skips the gate still records fine —
         // settling releases nothing (saturating) instead of underflowing.
-        let g = lock();
+        let g = crate::tools::subagent_tool::test_env_lock();
         let _p = with_test_file(&g);
         note_api_usage(
             &LLMBackend::Gemini,

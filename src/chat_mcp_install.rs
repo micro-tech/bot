@@ -105,6 +105,21 @@ pub fn layout_for_user(user: &str, primary_runtime_dir: &str) -> ChatMcpLayout {
     }
 }
 
+/// Render `path` as a TOML string value (task 398 / M8). A Windows path in
+/// a TOML basic string turns `\U` (e.g. `C:\Users\...`) into an invalid
+/// escape and corrupts the config. A literal string (`'...'`) takes
+/// backslashes verbatim, so it is the default; a path containing a
+/// literal `'` (vanishingly rare) falls back to a basic string with
+/// backslashes escaped.
+fn toml_path_string(path: &Path) -> String {
+    let s = path.to_string_lossy();
+    if !s.contains('\'') {
+        format!("'{}'", s)
+    } else {
+        format!("\"{}\"", s.replace('\\', "\\\\").replace('"', "\\\""))
+    }
+}
+
 /// The `[[mcp.servers]]` block for chat-mcp, matching the schema in
 /// `src/config/mcp.rs` (`name` + `command`; chat-mcp takes no args and
 /// reads its config file over stdio). The command is a TOML literal
