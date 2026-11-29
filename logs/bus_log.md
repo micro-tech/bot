@@ -45,3 +45,15 @@
 [2026-07-19 00:27:17.228] test -> ollama: hello
 [2026-07-19 00:27:17.229] ollama -> web_interface: {"msg":"test error — should not panic","type":"error"}[2026-07-19 00:27:17.229] gemini -> web_interface: {"msg":"GEMINI_API_KEY environment variable is not set or empty","type":"error"}
 
+[2026-11-28 20:24:55.892] test -> web_interface (5 chars)
+[2026-11-28 20:24:55.892] test -> web_interface (3 chars)
+[2026-11-28 20:24:57.800] cpu -> web_interface (85 chars)
+[2026-11-28 20:24:57.919] test -> ollama (5 chars)
+[2026-11-28 20:24:57.924] tool_executor -> web_interface (235 chars)
+[2026-11-28 20:24:57.935] tool_executor -> web_interface (235 chars)
+[2026-11-28 20:25:00.368] gemini -> web_interface (80 chars)
+[2026-11-28 20:25:00.372] ollama -> web_interface (56 chars)
+[2026-11-28 20:25:00.838] config -> web_interface (118 chars)
+[2026-11-28 20:25:00.839] manifest -> web_interface (120 chars)
+[2026-11-28 20:25:00.839] system -> web_interface (118 chars)
+[2026-11-28 20:25:00.848] system -> web_interface (447 chars)

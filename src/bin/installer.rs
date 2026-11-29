@@ -294,8 +294,8 @@ fn install() {
     // include_str! bakes the file into the binary when compiled on the dev
     // machine, so the installer always has a valid default even on a fresh
     // Linux clone that hasn't been `git pull`-ed yet.
-    const DEFAULT_CONFIG: &str = include_str!("../../config.toml");
-    const DEFAULT_MANIFEST: &str = include_str!("../../.grok/docs/system_manifest_root.md");
+    const DEFAULT_CONFIG: &str = include_str!("../../example.config.toml");
+    const DEFAULT_MANIFEST: &str = ""; // system_manifest_root.md not present; falls back to empty template
 
     deploy_tracked_file(
         "config.toml",
