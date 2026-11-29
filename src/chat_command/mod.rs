@@ -1010,7 +1010,9 @@ mod tests {
         assert!(joined.ends_with("[exit 0]\n"), "{joined:?}");
     }
 
+    // Unix-only: runs real grep on /etc/hostname; neither exists on Windows.
     #[test]
+    #[cfg(unix)]
     fn format_reply_real_commands_carry_exit_codes() {
         // Real executor outcomes flow into the reply (not just
         // constructed ones): hostname exits 0, grep-no-match exits 1.
@@ -1044,7 +1046,9 @@ mod tests {
         assert!(body.contains("[exit 1]\n"), "{body:?}");
     }
 
+    // Unix-only: Unix signals (SIGTERM, exit signal 15) do not exist on Windows.
     #[test]
+    #[cfg(unix)]
     fn format_reply_real_signal_kill_shows_exit_signal() {
         // A command that kills itself with SIGTERM: the executor
         // reports no exit code + signal 15, and the reply renders

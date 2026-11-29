@@ -582,7 +582,11 @@ mod tests {
 
     // ── Task 346 ────────────────────────────────────────────────────────────
 
+    // Unix-only: reverse DNS shells out to getent / avahi-resolve-address
+    // / nmblookup, none of which exist on Windows, so the lookup always
+    // returns None there.
     #[test]
+    #[cfg(unix)]
     fn reverse_dns_resolves_localhost() {
         assert_eq!(resolve_hostname("127.0.0.1").as_deref(), Some("localhost"));
     }

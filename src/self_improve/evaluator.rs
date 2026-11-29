@@ -350,7 +350,10 @@ pub(crate) fn path_segments(path: &str) -> impl Iterator<Item = &str> {
 /// spellings `..\secret` and `.git\config` are rejected too.
 /// Returns the resolved path under the worktree root.
 fn resolve_diff_path(worktree: &Path, path: &str) -> Result<PathBuf, String> {
-    if path.is_empty() || Path::new(path).is_absolute() {
+    // `has_root()` (not `is_absolute()`): on Windows `/tmp/evil.txt`
+    // has a root but no drive, so `is_absolute()` is false and the
+    // rooted path slipped through; a rooted path is never repo-relative.
+    if path.is_empty() || Path::new(path).has_root() {
         return Err(format!("rejected diff path: {path}"));
     }
     if path_segments(path).any(|seg| seg == "..") {

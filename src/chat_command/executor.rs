@@ -784,7 +784,9 @@ mod tests {
         assert!(check_local_command(&argv(&["hostname", "newname"])).is_err());
     }
 
+    // Unix-only: tail/grep/cat and Unix paths (/etc) do not exist on Windows.
     #[test]
+    #[cfg(unix)]
     fn tail_follow_is_rejected() {
         // `tail -f` follows forever and hangs the tick — as do `-F`
         // (`--follow=name --retry`) and the `--follow=*` long forms.
@@ -830,7 +832,9 @@ mod tests {
         }
     }
 
+    // Unix-only: reads Unix system paths (/etc, /var/log) via Unix tools.
     #[test]
+    #[cfg(unix)]
     fn read_commands_allow_system_files() {
         // System diagnostics stay readable: /etc/hostname is the
         // existing test's path, and /var/log is the log root.
@@ -840,7 +844,9 @@ mod tests {
         assert!(check_local_command(&argv(&["cat", "/tmp/somefile"])).is_err());
     }
 
+    // Unix-only: reads Unix system paths (/etc, /var/log) via Unix tools.
     #[test]
+    #[cfg(unix)]
     fn read_commands_allow_flag_values() {
         // M5 (task 395) fix: the value after a flag that takes one is
         // not a path — the most common diagnostic invocations must pass.
@@ -852,7 +858,9 @@ mod tests {
         assert!(check_local_command(&argv(&["head", "-n", "5", "/tmp/somefile"])).is_err());
     }
 
+    // Unix-only: grep and Unix paths (/etc/shadow, /etc/hostname).
     #[test]
+    #[cfg(unix)]
     fn grep_pattern_file_is_path_checked() {
         // Reviewer finding (M5 follow-up): `grep -f` takes a pattern
         // FILE, and the old code ate its value as the inline pattern,
@@ -903,7 +911,9 @@ mod tests {
         assert!(check_local_command(&argv(&["grep", "-f/etc/hostname", "/etc/hostname"])).is_ok());
     }
 
+    // Unix-only: grep and Unix paths (/etc/shadow, /etc/hostname).
     #[test]
+    #[cfg(unix)]
     fn grep_pattern_file_in_flag_cluster_is_path_checked() {
         // Reviewer finding (M5 follow-up, BLOCKING): a short-flag
         // cluster containing `f` (`-if`, `-nf`, `-qf`) slipped past
@@ -939,7 +949,9 @@ mod tests {
         assert!(check_local_command(&argv(&["grep", "-in", "root", "/etc/hostname"])).is_ok());
     }
 
+    // Unix-only: grep and Unix paths (/etc/shadow, /etc/hostname).
     #[test]
+    #[cfg(unix)]
     fn grep_pattern_flag_supplies_pattern() {
         // Reviewer finding (M5 follow-up, BLOCKING): `-e`/`--regexp`
         // supply grep's inline pattern, just like `-f` supplies it
@@ -1002,7 +1014,9 @@ mod tests {
         assert!(check_local_command(&argv(&["grep", "-efailed", "/var/log/syslog"])).is_ok());
     }
 
+    // Unix-only: cat and Unix paths (/etc/shadow, /etc/hostname).
     #[test]
+    #[cfg(unix)]
     fn cat_boolean_flags_do_not_skip_path() {
         // Reviewer finding (M5 follow-up, BLOCKING): `-n`/`-A`/`-e`/`-s`
         // are BOOLEAN for cat (--number/--show-all/--show-ends/
@@ -1037,7 +1051,9 @@ mod tests {
         }
     }
 
+    // Unix-only: grep and Unix paths (/etc/shadow, /etc/hostname).
     #[test]
+    #[cfg(unix)]
     fn grep_numeric_pattern_is_not_a_flag_value() {
         // Reviewer finding (M5 follow-up, BLOCKING): the bare-number
         // skip ran BEFORE the grep-pattern check, so a bare number
@@ -1074,7 +1090,9 @@ mod tests {
         assert!(!out.stdout.trim().is_empty(), "hostname prints something");
     }
 
+    // Unix-only: runs real grep on /etc/hostname; neither exists on Windows.
     #[test]
+    #[cfg(unix)]
     fn run_reports_nonzero_exit() {
         // `grep` with no match exits 1 — a real non-zero path, not a stub.
         let out = run_command_with_timeout(
@@ -1100,7 +1118,9 @@ mod tests {
         );
     }
 
+    // Unix-only: setsid/sleep are Unix-only; no process-group kill on Windows.
     #[test]
+    #[cfg(unix)]
     fn run_setsid_child_cannot_hold_pipe_open_forever() {
         // H9: `setsid` forks and its parent exits at once, but the
         // orphaned sleep (new session, escapes the group kill)

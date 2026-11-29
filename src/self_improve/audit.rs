@@ -257,8 +257,11 @@ pub fn sensitive_path_hit(path: &str, content: &str) -> Option<String> {
     // Any touch needs human review — the loop must not be able to
     // edit its own evaluator/audit or the tests that grade it, so
     // self-modification always routes to John (D4 philosophy).
+    // Cargo.toml is compared case-insensitively: normalize_audit_path
+    // lowercases on Windows (case-insensitive filesystem), so the
+    // exact `== "Cargo.toml"` never matched there.
     if normalized == "build.rs"
-        || normalized == "Cargo.toml"
+        || normalized.eq_ignore_ascii_case("Cargo.toml")
         || normalized.starts_with("src/self_improve/")
         || normalized.starts_with("tests/")
         || normalized.starts_with("agents/")

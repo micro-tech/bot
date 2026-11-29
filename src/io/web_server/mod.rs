@@ -3675,7 +3675,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    // Unix-only: process_alive is /proc-based; there is no /proc on Windows.
     #[test]
+    #[cfg(unix)]
     fn process_alive_sees_own_pid_and_rejects_bogus() {
         // GIVEN our own pid and a bogus one,
         // WHEN checked,
@@ -3848,7 +3850,9 @@ mod tests {
         assert_eq!(v["ok"], false);
     }
 
+    // Unix-only: running-detection uses /proc-based process_alive; the ops update flow is Linux-only.
     #[tokio::test]
+    #[cfg(unix)]
     async fn ops_update_status_polling_contract() {
         // GIVEN an authed app with an ops dir,
         use tower::ServiceExt;
@@ -4263,7 +4267,9 @@ mod tests {
         assert_eq!(resp.status(), StatusCode::NOT_FOUND);
     }
 
+    // Unix-only: the symlink is only created on Unix (#[cfg(unix)]); Windows symlinks need privileges and behave differently.
     #[tokio::test]
+    #[cfg(unix)]
     async fn serve_artifact_rejects_symlink_escape() {
         // Task 336: a symlink inside artifacts/ pointing outside must not
         // serve the target.
