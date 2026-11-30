@@ -1095,12 +1095,15 @@ mod tests {
 
     #[test]
     fn stub_draft_writes_pending_not_live() {
-        let _l = dir_lock();
-        let _d = use_temp_dir("stubdraft");
+        // Lock order is test_env_lock BEFORE dir_lock (as in every other
+        // persona test): the reverse order deadlocked against
+        // unknown_tool_names_warned_and_ignored, which takes env first.
         // M23: the shared env lock, not just dir_lock — dir_lock serializes
         // the persona directory, but HELIX_PERSONA_TEST_STUB is
         // process-global env; only test_env_lock serializes env mutation.
         let _tl = crate::tools::subagent_tool::test_env_lock();
+        let _l = dir_lock();
+        let _d = use_temp_dir("stubdraft");
         unsafe { std::env::set_var("HELIX_PERSONA_TEST_STUB", "1") };
         set_self_author_enabled(true);
         let rt = tokio::runtime::Runtime::new().unwrap();
