@@ -107,7 +107,10 @@ pub fn draft_prompt(proposal: &ProposalRecord) -> String {
 /// never inside a `.git` directory. Segments split on both `/` and
 /// `\` (M27), so the Windows spellings are rejected too.
 pub fn validate_draft_path(path: &str) -> Result<(), String> {
-    if path.is_empty() || Path::new(path).is_absolute() {
+    // `has_root()` (not `is_absolute()`): on Windows `/tmp/evil.txt`
+    // has a root but no drive, so `is_absolute()` is false and the
+    // rooted path slipped through; a rooted path is never repo-relative.
+    if path.is_empty() || Path::new(path).has_root() {
         return Err(format!("rejected draft path: {path}"));
     }
     if path_segments(path).any(|seg| seg == "..") {

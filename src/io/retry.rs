@@ -142,8 +142,32 @@ pub fn is_retryable_status(status: StatusCode) -> bool {
 /// no greater than the existing `is_timeout()` retry: a timeout can also
 /// fire after the server processed the request, and the call sites (LLM
 /// API POSTs) are effectively idempotent from the caller's perspective.
+///
+/// Fallback: a refused/reset/aborted io error anywhere in the chain is
+/// a transient connect failure even when reqwest's `is_connect()` does
+/// not classify it — on Windows the refused connect surfaces without
+/// the hyper connect marker, so without this the retry budget is never
+/// exercised there and the connect test fails after one attempt.
 pub fn is_retryable_reqwest_error(e: &reqwest::Error) -> bool {
-    e.is_timeout() || e.is_connect() || e.is_request()
+    if e.is_timeout() || e.is_connect() || e.is_request() {
+        return true;
+    }
+    use std::error::Error as _;
+    let mut source = e.source();
+    while let Some(err) = source {
+        if let Some(io) = err.downcast_ref::<std::io::Error>()
+            && matches!(
+                io.kind(),
+                std::io::ErrorKind::ConnectionRefused
+                    | std::io::ErrorKind::ConnectionReset
+                    | std::io::ErrorKind::ConnectionAborted
+            )
+        {
+            return true;
+        }
+        source = err.source();
+    }
+    false
 }
 
 /// Async retry driver (tasks 372-374).

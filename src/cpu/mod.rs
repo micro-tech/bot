@@ -2620,10 +2620,15 @@ mod nightly_tests {
         let fresh_path = logs.join("fresh.md");
         std::fs::write(&old_path, "old\n").unwrap();
         std::fs::write(&fresh_path, "fresh\n").unwrap();
-        // Backdate the old file 8 days (past the 7-day cleanup bound):
+        // Backdate the old file 8 days (past the 7-day cleanup bound).
+        // Open with write access: on Windows SetFileTime needs
+        // FILE_WRITE_ATTRIBUTES, which a read-only handle lacks, so
+        // `File::open(...).set_times(...)` fails there.
         let eight_days_ago =
             std::time::SystemTime::now() - std::time::Duration::from_secs(8 * 24 * 3600);
-        std::fs::File::open(&old_path)
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&old_path)
             .unwrap()
             .set_times(std::fs::FileTimes::new().set_modified(eight_days_ago))
             .unwrap();

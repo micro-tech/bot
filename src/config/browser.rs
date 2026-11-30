@@ -171,27 +171,36 @@ impl BrowserConfig {
         if let Some(p) = expand_home(&self.gmail_token_path) {
             return p;
         }
-        match std::env::var("HOME") {
-            Ok(home) if !home.is_empty() => {
-                std::path::PathBuf::from(home).join(".config/google-mcp/token.json")
-            }
-            _ => std::path::PathBuf::from(".config/google-mcp/token.json"),
+        match home_dir() {
+            Some(home) => home.join(".config/google-mcp/token.json"),
+            None => std::path::PathBuf::from(".config/google-mcp/token.json"),
         }
     }
 }
 
-/// Expand a leading `~/` against $HOME. Returns None for an empty string.
+/// Home directory: `$HOME` on Unix, `$HOME` then `$USERPROFILE` on
+/// Windows (Windows does not set HOME; USERPROFILE is the user profile
+/// dir). Used for `~/` expansion so the browser profile and token
+/// paths resolve on both platforms.
+fn home_dir() -> Option<std::path::PathBuf> {
+    std::env::var("HOME")
+        .or_else(|_| std::env::var("USERPROFILE"))
+        .ok()
+        .filter(|h| !h.is_empty())
+        .map(std::path::PathBuf::from)
+}
+
+/// Expand a leading `~/` against the home directory. Returns None for an empty string.
 fn expand_home(path: &str) -> Option<std::path::PathBuf> {
     let trimmed = path.trim();
     if trimmed.is_empty() {
         return None;
     }
     if let Some(rest) = trimmed.strip_prefix("~/") {
-        let home = std::env::var("HOME").unwrap_or_default();
-        if home.is_empty() {
+        let Some(home) = home_dir() else {
             return Some(std::path::PathBuf::from(trimmed));
-        }
-        return Some(std::path::PathBuf::from(home).join(rest));
+        };
+        return Some(home.join(rest));
     }
     Some(std::path::PathBuf::from(trimmed))
 }

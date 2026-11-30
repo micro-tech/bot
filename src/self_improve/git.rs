@@ -507,6 +507,12 @@ mod tests {
         let repo = dir.join("repo");
         std::fs::create_dir_all(&repo).unwrap();
         git(&["init", "-b", "main"], &repo);
+        // No line-ending conversion: on Windows the runner's git
+        // defaults core.autocrlf to true, so a file committed with
+        // LF comes back with CRLF on checkout and an exact read-back
+        // comparison fails. Pin it off so fixtures are byte-exact on
+        // every platform (Linux already defaults to false).
+        git(&["config", "core.autocrlf", "false"], &repo);
         git(
             &[
                 "-c",
