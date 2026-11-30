@@ -10243,6 +10243,64 @@
           ]
         }
       ]
+    },
+    {
+      "id": 421,
+      "title": "Add a file upload button to the Helix web UI",
+      "description": "FEATURE (John, 2026-11-29): John asked whether Helix has an upload button — it does not. The only upload in the web UI is the mic/voice button (audio-only, voice_transcribe multipart handler in src/io/web_server/mod.rs:2426). The file-serving route explicitly has 'No POST/upload' (mod.rs:1822). So to get a file (e.g. a bank statement CSV for the finance spreadsheet) onto the R630 today, John has to SCP it from WSL. An upload button in the web UI would remove that friction.",
+      "status": "in_progress",
+      "dependencies": [],
+      "priority": "medium",
+      "details": "What to build: (1) A file input + upload button in the web UI (src/io/web_server/static/index.html), probably in the header or a small uploads section. (2) A POST upload endpoint in src/io/web_server/mod.rs (multipart, like voice_transcribe), token-gated via require_web_token (same as the browser screenshot/input endpoints), with a size limit (suggest 10 MB, matching the voice MAX_UPLOAD_BYTES), saving files to a designated directory under the Helix working dir (e.g. uploads/ — do NOT allow writing to config paths or arbitrary locations; reject path traversal in filenames). (3) After upload, confirm the filename + size back to the user in the chat/UI. Keep it local-only: the endpoint must not be exposed beyond the existing web UI auth (token-gated, same as other ops endpoints).",
+      "testStrategy": "Unit test the endpoint's auth rejection (no token -> 401), size-limit rejection, and path-traversal rejection; a live drill on the R630 (upload a small CSV via the button, confirm it lands in uploads/ and Helix can read it). Full lib suite green at the current baseline.",
+      "subtasks": [
+        {
+          "id": "421.1",
+          "title": "Add file input + upload button to the web UI (index.html)",
+          "status": "done",
+          "dependencies": []
+        },
+        {
+          "id": "421.2",
+          "title": "Add token-gated POST upload endpoint in web_server/mod.rs (multipart, 10 MB limit, uploads/ dir, path-traversal rejection)",
+          "status": "done",
+          "dependencies": [
+            "421.1"
+          ]
+        },
+        {
+          "id": "421.3",
+          "title": "Tests + R630 live drill: upload a small CSV, confirm it lands in uploads/ and Helix can read it",
+          "status": "pending",
+          "dependencies": [
+            "421.2"
+          ]
+        },
+        {
+          "id": "421.4",
+          "title": "Error checking: upload failures return structured errors (401 no token, 400 bad filename/missing field, 413 oversize, 500 write failure) and never leak paths or tokens",
+          "status": "done",
+          "dependencies": [
+            "421.2"
+          ]
+        },
+        {
+          "id": "421.5",
+          "title": "Cargo test coverage: endpoint unit tests (401, path traversal, oversize, missing field, save under uploads/) plus sanitize_upload_filename unit tests",
+          "status": "done",
+          "dependencies": [
+            "421.2"
+          ]
+        },
+        {
+          "id": "421.6",
+          "title": "Documentation: handler, sanitizer, route and UI code comments describe the endpoint, limits and traversal rules",
+          "status": "done",
+          "dependencies": [
+            "421.2"
+          ]
+        }
+      ]
     }
   ]
 }

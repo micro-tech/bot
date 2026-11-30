@@ -368,7 +368,8 @@
                 cursor: pointer;
             }
             /* ── Voice (tasks 267.4, 268.4) ───────────────────────── */
-            #chat-mic {
+            #chat-mic,
+            #chat-upload {
                 padding: 10px 14px;
                 background: var(--panel);
                 color: var(--text);
@@ -1163,11 +1164,26 @@
                         ontouchend="micStop()"
                     >🎤</button>
                     <button
+                        id="chat-upload"
+                        title="Upload a file to Helix (saved in uploads/)"
+                        onclick="document.getElementById('chat-file').click()"
+                    >📎</button>
+                    <input
+                        type="file"
+                        id="chat-file"
+                        style="display: none"
+                        onchange="uploadFile(this.files[0]); this.value='';"
+                    />
+                    <button
                         id="chat-autoplay"
                         title="Auto-play agent replies aloud"
                         onclick="toggleVoiceAutoplay()"
                     >🔇</button>
                 </div>
+                <div
+                    id="upload-status"
+                    style="color: var(--muted); margin-top: 4px; font-size: 0.9em"
+                ></div>
             </main>
 
             <!-- RIGHT DETAIL PANEL -->
@@ -2619,6 +2635,39 @@
                             "Transcribe failed: " +
                             (e && e.message ? e.message : String(e)),
                     });
+                }
+            }
+
+            // Task 421: file upload. The 📎 button opens the picker; the
+            // chosen file goes to POST /api/upload as multipart field
+            // "file" (same opsFetch token auth as the voice endpoints) and
+            // lands in uploads/ under the Helix working dir. The status
+            // line confirms filename + size so John knows it arrived.
+            async function uploadFile(file) {
+                const status = document.getElementById("upload-status");
+                if (!file) return;
+                if (status) status.textContent = "Uploading " + file.name + "…";
+                try {
+                    const form = new FormData();
+                    form.append("file", file, file.name);
+                    const r = await opsFetch("/api/upload", {
+                        method: "POST",
+                        body: form,
+                    });
+                    const j = await r.json();
+                    if (j && j.ok) {
+                        if (status)
+                            status.textContent =
+                                "Uploaded " + j.filename + " (" + j.size + " bytes) → " + j.path;
+                    } else {
+                        if (status)
+                            status.textContent =
+                                "Upload failed: " + ((j && j.error) || "status " + r.status);
+                    }
+                } catch (e) {
+                    if (status)
+                        status.textContent =
+                            "Upload failed: " + (e && e.message ? e.message : String(e));
                 }
             }
 
