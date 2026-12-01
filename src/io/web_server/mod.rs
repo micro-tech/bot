@@ -567,6 +567,16 @@ pub async fn start_web_server(
         .route("/api/voice/speak", post(voice_speak))
         .route("/api/voice/transcribe", post(voice_transcribe))
         .layer(DefaultBodyLimit::max(10 * 1024 * 1024));
+    // Task 421: generic file upload into uploads/ under the Helix working
+    // dir, so files (e.g. bank-statement CSVs) reach the R630 from the web
+    // UI instead of SCP. Same 10 MB file limit as voice, same token gate.
+    // The layer limit is 10 MiB + 64 KiB of slack for the multipart
+    // framing: the layer counts the whole body, so an exact 10 MiB layer
+    // would reject a 10 MiB file before the handler's own 10 MB check
+    // (413) ever sees it. The handler limit stays authoritative.
+    let uploads = Router::new()
+        .route("/api/upload", post(file_upload))
+        .layer(DefaultBodyLimit::max(10 * 1024 * 1024 + 64 * 1024));
     let protected = Router::new()
         .route("/logs/chat/clear", post(clear_chat_log))
         .route("/logs/error/clear", post(clear_error_log))
@@ -581,6 +591,8 @@ pub async fn start_web_server(
         // Tasks 267/268: voice-box proxy endpoints (browser -> Helix ->
         // voice box), auth-gated like the rest of this router.
         .merge(voice)
+        // Task 421: file upload, auth-gated like the rest of this router.
+        .merge(uploads)
         // Task 275: non-sensitive voice UI knobs (hotkey, autoplay default).
         .route("/api/voice/config", get(voice_config))
         // Tasks 350/355: minimal 2FA affordance — one-shot screenshot +
@@ -2498,6 +2510,100 @@ async fn voice_transcribe(mut multipart: Multipart) -> impl IntoResponse {
     }
 }
 
+/// POST /api/upload — generic file upload (task 421).
+/// Auth via require_web_token middleware (task 240).
+/// Multipart: file (any bytes) -> {"ok": true, "filename": "...", "size": N,
+/// "path": "uploads/..."}.
+/// Saves under `uploads/` in the Helix runtime dir
+/// (support_watch::runtime_dir — the working dir in production, e.g.
+/// /home/cobble/helix, so the file lands in uploads/ next to the config).
+/// 10 MB limit, matching voice_transcribe. Filenames are sanitized to bare
+/// names only (see sanitize_upload_filename) so a crafted multipart
+/// filename cannot escape uploads/ or touch config paths. Re-uploading the
+/// same name overwrites the previous file.
+async fn file_upload(mut multipart: Multipart) -> impl IntoResponse {
+    const MAX_UPLOAD_BYTES: usize = 10 * 1024 * 1024; // 10 MB
+    let bad = |status: StatusCode, msg: &str| {
+        (status, Json(json!({"ok": false, "error": msg}))).into_response()
+    };
+    let mut upload: Option<(Vec<u8>, String)> = None; // (bytes, filename)
+    loop {
+        let mut field = match multipart.next_field().await {
+            Ok(Some(f)) => f,
+            Ok(None) => break,
+            Err(e) => {
+                warn!("file upload: multipart parse failed: {e}");
+                return bad(StatusCode::BAD_REQUEST, "bad multipart body");
+            }
+        };
+        if field.name().unwrap_or("") != "file" {
+            continue;
+        }
+        let filename = match field.file_name().and_then(sanitize_upload_filename) {
+            Some(f) => f,
+            None => return bad(StatusCode::BAD_REQUEST, "invalid filename"),
+        };
+        let mut bytes = Vec::new();
+        loop {
+            match field.chunk().await {
+                Ok(Some(chunk)) => {
+                    if bytes.len() + chunk.len() > MAX_UPLOAD_BYTES {
+                        return bad(StatusCode::PAYLOAD_TOO_LARGE, "file too large (max 10 MB)");
+                    }
+                    bytes.extend_from_slice(&chunk);
+                }
+                Ok(None) => break,
+                Err(e) => {
+                    warn!("file upload: upload read failed: {e}");
+                    return bad(StatusCode::BAD_REQUEST, "failed reading upload");
+                }
+            }
+        }
+        upload = Some((bytes, filename));
+    }
+    let (bytes, filename) = match upload {
+        Some((b, f)) if !b.is_empty() => (b, f),
+        Some((_, _)) => return bad(StatusCode::BAD_REQUEST, "empty file"),
+        None => return bad(StatusCode::BAD_REQUEST, "missing file field"),
+    };
+    let dir = crate::support_watch::runtime_dir().join("uploads");
+    if let Err(e) = std::fs::create_dir_all(&dir) {
+        warn!("file upload: cannot create uploads dir: {e}");
+        return bad(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "cannot create uploads directory",
+        );
+    }
+    if let Err(e) = std::fs::write(dir.join(&filename), &bytes) {
+        warn!("file upload: write failed: {e}");
+        return bad(StatusCode::INTERNAL_SERVER_ERROR, "failed saving file");
+    }
+    Json(json!({
+        "ok": true,
+        "filename": filename,
+        "size": bytes.len(),
+        "path": format!("uploads/{filename}"),
+    }))
+    .into_response()
+}
+
+/// Bare-filename check for uploads (task 421): the name must be a single
+/// path component — no `/`, `\`, NUL, and not `.` or `..`. Anything else
+/// is rejected so a crafted multipart filename cannot escape `uploads/`
+/// (same shape as the serve_artifact name check).
+fn sanitize_upload_filename(name: &str) -> Option<String> {
+    if name.is_empty()
+        || name == "."
+        || name == ".."
+        || name.contains('/')
+        || name.contains('\\')
+        || name.contains('\0')
+    {
+        return None;
+    }
+    Some(name.to_string())
+}
+
 /// POST /ops/restart — restart the helix service (task 229).
 /// Auth via require_web_token middleware (task 240).
 async fn ops_restart(State(_state): State<AppState>) -> impl IntoResponse {
@@ -3589,6 +3695,184 @@ mod tests {
             .unwrap();
         let v: serde_json::Value = serde_json::from_slice(&b).unwrap();
         assert_eq!(v["error"], "missing audio file field");
+    }
+
+    // ── file upload (task 421) ─────────────────────────────────────────────
+    fn file_upload_test_app() -> Router {
+        let token_state = Arc::new(support_test_token());
+        Router::new()
+            .route("/api/upload", post(file_upload))
+            // Mirror the production route (10 MiB + 64 KiB framing slack):
+            // without this, axum's default 2 MB body limit rejects a
+            // 10 MB upload in the extractor (400) before the handler's
+            // own 10 MB check can fire (413).
+            .layer(DefaultBodyLimit::max(10 * 1024 * 1024 + 64 * 1024))
+            .route_layer(middleware::from_fn_with_state(
+                token_state.clone(),
+                require_web_token,
+            ))
+            .with_state(())
+    }
+
+    /// Hermetic uploads dir: the runtime-dir override is process-global,
+    /// so tests that use it must hold test_env_lock().
+    fn file_upload_test_env(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(name);
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        crate::support_watch::override_runtime_dir_for_tests(dir.clone());
+        dir
+    }
+
+    fn upload_multipart_body(boundary: &str, filename: &str, content: &[u8]) -> Vec<u8> {
+        let mut body = format!(
+            "--{b}\r\nContent-Disposition: form-data; name=\"file\"; filename=\"{f}\"\r\nContent-Type: text/csv\r\n\r\n",
+            b = boundary,
+            f = filename
+        )
+        .into_bytes();
+        body.extend_from_slice(content);
+        body.extend_from_slice(format!("\r\n--{b}--\r\n", b = boundary).as_bytes());
+        body
+    }
+
+    #[tokio::test]
+    async fn file_upload_requires_token() {
+        use tower::ServiceExt;
+        let req = voice_post(
+            "/api/upload",
+            axum::body::Body::from("x"),
+            "multipart/form-data; boundary=y",
+            None,
+        );
+        let resp = file_upload_test_app().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn file_upload_saves_file_under_uploads() {
+        use tower::ServiceExt;
+        let _g = crate::tools::subagent_tool::test_env_lock();
+        let dir = file_upload_test_env("helix-file-upload-saves");
+        let tok = support_test_token();
+        let boundary = "uploadboundary1";
+        let content = b"date,vendor,amount\n2026-11-29,Test,1.00\n";
+        let req = voice_post(
+            "/api/upload",
+            axum::body::Body::from(upload_multipart_body(boundary, "statement.csv", content)),
+            &format!("multipart/form-data; boundary={boundary}"),
+            Some(tok.as_str()),
+        );
+        let resp = file_upload_test_app().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let b = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&b).unwrap();
+        assert_eq!(v["ok"], true);
+        assert_eq!(v["filename"], "statement.csv");
+        assert_eq!(v["size"], content.len());
+        assert_eq!(v["path"], "uploads/statement.csv");
+        let saved = std::fs::read(dir.join("uploads").join("statement.csv")).unwrap();
+        assert_eq!(saved, content);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn file_upload_rejects_path_traversal() {
+        use tower::ServiceExt;
+        let _g = crate::tools::subagent_tool::test_env_lock();
+        let dir = file_upload_test_env("helix-file-upload-traversal");
+        let tok = support_test_token();
+        let boundary = "uploadboundary2";
+        let req = voice_post(
+            "/api/upload",
+            axum::body::Body::from(upload_multipart_body(boundary, "../../evil.txt", b"pwned")),
+            &format!("multipart/form-data; boundary={boundary}"),
+            Some(tok.as_str()),
+        );
+        let resp = file_upload_test_app().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        let b = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&b).unwrap();
+        assert_eq!(v["error"], "invalid filename");
+        // Nothing escaped the uploads dir (or was written at all).
+        assert!(!dir.join("evil.txt").exists());
+        assert!(!dir.join("uploads").join("evil.txt").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn file_upload_rejects_oversize() {
+        use tower::ServiceExt;
+        let _g = crate::tools::subagent_tool::test_env_lock();
+        let dir = file_upload_test_env("helix-file-upload-oversize");
+        let tok = support_test_token();
+        let boundary = "uploadboundary3";
+        // One byte over the 10 MB handler limit.
+        let content = vec![b'x'; 10 * 1024 * 1024 + 1];
+        let req = voice_post(
+            "/api/upload",
+            axum::body::Body::from(upload_multipart_body(boundary, "big.csv", &content)),
+            &format!("multipart/form-data; boundary={boundary}"),
+            Some(tok.as_str()),
+        );
+        let resp = file_upload_test_app().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::PAYLOAD_TOO_LARGE);
+        let b = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&b).unwrap();
+        assert_eq!(v["error"], "file too large (max 10 MB)");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn file_upload_requires_file_field() {
+        use tower::ServiceExt;
+        let _g = crate::tools::subagent_tool::test_env_lock();
+        let dir = file_upload_test_env("helix-file-upload-nofile");
+        let tok = support_test_token();
+        let boundary = "uploadboundary4";
+        let body = format!(
+            "--{b}\r\nContent-Disposition: form-data; name=\"note\"\r\n\r\nhello\r\n--{b}--\r\n",
+            b = boundary
+        );
+        let req = voice_post(
+            "/api/upload",
+            axum::body::Body::from(body),
+            &format!("multipart/form-data; boundary={boundary}"),
+            Some(tok.as_str()),
+        );
+        let resp = file_upload_test_app().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        let b = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&b).unwrap();
+        assert_eq!(v["error"], "missing file field");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn sanitize_upload_filename_rejects_bad_names() {
+        for bad in ["", ".", "..", "a/b.txt", "a\\b.txt", "/abs.txt", "a\0b"] {
+            assert_eq!(sanitize_upload_filename(bad), None, "must reject {bad:?}");
+        }
+        assert_eq!(
+            sanitize_upload_filename("statement.csv"),
+            Some("statement.csv".to_string())
+        );
+        assert_eq!(
+            sanitize_upload_filename("my file (1).csv"),
+            Some("my file (1).csv".to_string())
+        );
     }
 
     // ── ops endpoints: self-update + restart (tasks 228, 229) ────────────────
