@@ -964,6 +964,23 @@ impl BrowserSession {
                  When done, run the browser action gmail_oauth_check to verify."
             ));
         }
+        // Task 420: a timed-out probe is a dead token, never a success.
+        // With a dead token google-mcp prints its consent URL as plain
+        // text, which corrupts the JSON-RPC stream, so the MCP call hangs
+        // until the timeout — and the consent URL never reaches us in the
+        // probe output, so there is nothing to extract from it here.
+        // Report re-auth needed, and how to get a fresh consent URL.
+        if looks_like_mcp_timeout(&probe) {
+            return Err(format!(
+                "Gmail search timed out — the google-mcp call did not return, so the token is likely dead. \
+                 With a dead token google-mcp prints its consent URL as plain text, which breaks the MCP stream and the call hangs until it times out. \
+                 Token invalid / re-auth needed: run the gmail_oauth flow again to get a fresh consent URL, or get one directly by running google-mcp in a terminal \
+                 (export GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET / GOOGLE_TOKEN_CACHE from the live config, then call gmail_search once — it prints the consent URL there) \
+                 and navigate the browser to it. Do NOT treat this as Gmail working — no search succeeded.\n\
+                 Probe output (truncated): {}",
+                truncate(&probe, 300)
+            ));
+        }
         if looks_like_search_success(&probe) {
             return Ok(format!(
                 "Gmail already works — the google-mcp search returned results, so the token is valid and no OAuth flow is needed.\nSearch output (truncated): {}",
@@ -1015,6 +1032,12 @@ impl BrowserSession {
             Some(out) if looks_like_search_success(&out) => {
                 format!("Live gmail_search: OK ({}).", truncate(&out, 200))
             }
+            // Task 420: name the timeout explicitly — a hung probe means
+            // the token is likely dead, not merely "unclear".
+            Some(out) if looks_like_mcp_timeout(&out) => format!(
+                "Live gmail_search: TIMED OUT — the google-mcp call hung (dead token likely). Token invalid / re-auth needed: run the gmail_oauth flow. Output: {}",
+                truncate(&out, 200)
+            ),
             Some(out) => format!(
                 "Live gmail_search: did not clearly succeed. Output: {}",
                 truncate(&out, 300)
@@ -1098,21 +1121,63 @@ fn kill_leftover_browser_processes() {
 
 /// Extract a Google OAuth consent URL from google-mcp output, if one is
 /// present. google-mcp prints the interactive URL when its token is dead.
+/// The live URL is https://accounts.google.com/o/oauth2/auth?... (no v2
+/// segment — the 2026-11-29 drill URL); the v2 form is accepted too.
+/// NOTE (task 420.2): a consent URL CANNOT be extracted from a
+/// timeout-shaped probe output — the URL is lost when the plain-text print
+/// corrupts the MCP stream, and the timeout text carries no URL. The
+/// feasible surface is this regex (so a URL is caught whenever the output
+/// does contain one) plus the timeout error in gmail_oauth telling the
+/// user how to get a fresh URL directly.
 fn extract_consent_url(text: &str) -> Option<String> {
     static RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(r#"https://accounts\.google\.com/o/oauth2/v2/auth[^\s"'<>]+"#)
+        regex::Regex::new(r#"https://accounts\.google\.com/o/oauth2/(?:v2/)?auth[^\s"'<>]+"#)
             .expect("consent URL regex must compile")
     });
     RE.find(text).map(|m| m.as_str().to_string())
 }
 
 /// Heuristic: does this google-mcp output look like a successful search
-/// (message IDs / an empty result) rather than an auth failure? The exact
-/// failure text is the consent URL (handled above) or an error mentioning
-/// auth; anything else is treated as a working search.
+/// (message IDs / an empty result) rather than a failure? Success needs a
+/// POSITIVE signal — a real search result — not just the absence of
+/// failure words: the old deny-list version returned true for ANY output
+/// lacking "error"/"auth"/"consent", so a timeout ("mcp: tool call timed
+/// out after 120s") or an empty body counted as success (task 419).
+/// Failure shapes are checked first and are never success; anything
+/// without a positive signal is not success either, so a truncated or
+/// garbage body cannot pass.
 fn looks_like_search_success(text: &str) -> bool {
+    if text.trim().is_empty() {
+        return false;
+    }
     let lower = text.to_lowercase();
-    !(lower.contains("error") || lower.contains("auth") || lower.contains("consent"))
+    // Failure shapes first — never success, whatever else the text holds.
+    if looks_like_mcp_timeout(text)
+        || lower.contains("deadline")
+        || lower.contains("error")
+        || lower.contains("auth")
+        || lower.contains("consent")
+    {
+        return false;
+    }
+    // Positive signal: a real gmail_search result — the JSON result body
+    // ("messages" / "result_size_estimate" / message "id" keys), or the
+    // empty-inbox wording.
+    lower.contains("messages")
+        || lower.contains("result_size_estimate")
+        || lower.contains("no messages found")
+        || lower.contains("\"id\"")
+}
+
+/// True when the text is an MCP timeout report: the manager's
+/// "mcp: tool call timed out after 120s" or the bridge's
+/// "mcp: call to '…' timed out" (task 420). A timeout is a failed probe,
+/// never a success — with a dead token the consent URL is lost in the
+/// broken stream, so the caller must report re-auth needed instead of
+/// guessing from the output.
+fn looks_like_mcp_timeout(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    lower.contains("timed out") || lower.contains("timeout")
 }
 
 /// Human-readable expiry note for a google-mcp token file. The token
@@ -1395,14 +1460,177 @@ mod tests {
         assert!(url.starts_with("https://accounts.google.com/o/oauth2/v2/auth"));
         assert!(url.contains("redirect_uri=http://localhost:51234"));
         assert!(extract_consent_url("search results: 3 messages").is_none());
+        // Task 420.2: the URL google-mcp actually prints has NO v2
+        // segment (2026-11-29 drill) — the old regex missed it entirely.
+        let live_output = "Please direct your browser to https://accounts.google.com/o/oauth2/auth?scope=https://www.googleapis.com/auth/calendar%20https://www.googleapis.com/auth/gmail.modify&access_type=offline&redirect_uri=http://localhost:36847&response_type=code&client_id=1022736436391-qlhuc51b9k8j3s8a7erkm3h8bmj8gmq5.apps.googleusercontent.com and follow the instructions displayed there.";
+        let live_url = extract_consent_url(live_output).expect("live consent URL");
+        assert!(live_url.starts_with("https://accounts.google.com/o/oauth2/auth?"));
+        assert!(live_url.contains("redirect_uri=http://localhost:36847"));
+        assert!(extract_consent_url("mcp: tool call timed out after 120s").is_none());
     }
 
     #[test]
     fn search_success_heuristic() {
-        assert!(looks_like_search_success("id: 12345\nid: 67890"));
+        // Genuine success: the real gmail_search JSON result (task 357
+        // drill) and the empty-inbox wording.
+        assert!(looks_like_search_success(
+            "{\"messages\": [{\"id\": \"1a22443901f0200c\", \"thread_id\": \"1a22443901f0200c\"}], \"result_size_estimate\": 1}"
+        ));
         assert!(looks_like_search_success("no messages found"));
         assert!(!looks_like_search_success("Error: auth required"));
         assert!(!looks_like_search_success("consent needed"));
+        // Task 419: a timeout, an empty body, or a truncated/garbage body
+        // is NOT success — the old deny-list classifier passed all of
+        // these, so gmail_oauth falsely reported "Gmail already works".
+        assert!(!looks_like_search_success(
+            "mcp: tool call timed out after 120s"
+        ));
+        assert!(!looks_like_search_success(
+            "mcp: call to 'mcp__google__gmail_search' timed out"
+        ));
+        assert!(!looks_like_search_success(""));
+        assert!(!looks_like_search_success("   \n  "));
+        assert!(!looks_like_search_success(
+            "mcp: operation timed out after 150s"
+        ));
+    }
+
+    #[test]
+    fn mcp_timeout_detected() {
+        assert!(looks_like_mcp_timeout(
+            "mcp: tool call timed out after 120s"
+        ));
+        assert!(looks_like_mcp_timeout(
+            "mcp: call to 'mcp__google__gmail_search' timed out"
+        ));
+        assert!(looks_like_mcp_timeout(
+            "mcp: operation timed out after 150s"
+        ));
+        assert!(!looks_like_mcp_timeout(
+            "{\"messages\": [], \"result_size_estimate\": 0}"
+        ));
+        assert!(!looks_like_mcp_timeout("Error: auth required"));
+    }
+
+    // ── Task 420.3: probe-level tests — the gmail_oauth probe must report
+    // a timed-out MCP call as re-auth needed, never as success. The MCP
+    // call is stubbed via the mcp_client test seam; the browser is the
+    // FakeDriver. Overrides are cleared right after the probed call, so a
+    // failing assert cannot poison later tests.
+    fn session_with_fake_and_token_path(token_path: &str) -> (BrowserSession, Arc<FakeDriver>) {
+        let fake = Arc::new(FakeDriver::new());
+        let config = BrowserConfig {
+            enabled: true,
+            gmail_token_path: token_path.to_string(),
+            ..BrowserConfig::default()
+        };
+        let session =
+            BrowserSession::with_driver(config, Arc::clone(&fake) as Arc<dyn BrowserDriver>);
+        (session, fake)
+    }
+
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn gmail_oauth_timeout_reports_reauth_needed_not_success() {
+        let _lock = crate::tools::subagent_tool::test_env_lock();
+        crate::mcp_client::stub_try_execute_for_tests(
+            "mcp__google__gmail_search",
+            "mcp: tool call timed out after 120s",
+        );
+        let (mut session, _fake) = session_with_fake();
+        let err = session
+            .gmail_oauth()
+            .await
+            .expect_err("a timed-out probe must not succeed");
+        crate::mcp_client::clear_test_overrides();
+        assert!(err.contains("re-auth"), "got: {err}");
+        assert!(err.contains("Token invalid"), "got: {err}");
+        assert!(!err.contains("already works"), "got: {err}");
+    }
+
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn gmail_oauth_bridge_timeout_reports_reauth_needed() {
+        let _lock = crate::tools::subagent_tool::test_env_lock();
+        crate::mcp_client::stub_try_execute_for_tests(
+            "mcp__google__gmail_search",
+            "mcp: call to 'mcp__google__gmail_search' timed out",
+        );
+        let (mut session, _fake) = session_with_fake();
+        let err = session
+            .gmail_oauth()
+            .await
+            .expect_err("a timed-out probe must not succeed");
+        crate::mcp_client::clear_test_overrides();
+        assert!(err.contains("re-auth"), "got: {err}");
+        assert!(!err.contains("already works"), "got: {err}");
+    }
+
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn gmail_oauth_consent_url_navigates_browser() {
+        let _lock = crate::tools::subagent_tool::test_env_lock();
+        crate::mcp_client::stub_try_execute_for_tests(
+            "mcp__google__gmail_search",
+            "Please direct your browser to https://accounts.google.com/o/oauth2/auth?scope=https://www.googleapis.com/auth/gmail.modify&access_type=offline&redirect_uri=http://localhost:36847&response_type=code&client_id=abc.apps.googleusercontent.com and follow the instructions displayed there.",
+        );
+        let (mut session, fake) = session_with_fake();
+        let out = session
+            .gmail_oauth()
+            .await
+            .expect("consent URL flow must start OAuth");
+        crate::mcp_client::clear_test_overrides();
+        assert!(out.contains("Gmail OAuth started"), "got: {out}");
+        assert!(
+            fake.current_url_sync()
+                .starts_with("https://accounts.google.com/o/oauth2/auth?"),
+            "browser went to: {}",
+            fake.current_url_sync()
+        );
+    }
+
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn gmail_oauth_success_reports_token_valid() {
+        let _lock = crate::tools::subagent_tool::test_env_lock();
+        crate::mcp_client::stub_try_execute_for_tests(
+            "mcp__google__gmail_search",
+            "{\"messages\": [{\"id\": \"1a22443901f0200c\", \"thread_id\": \"1a22443901f0200c\"}], \"result_size_estimate\": 1}",
+        );
+        let (mut session, _fake) = session_with_fake();
+        let out = session
+            .gmail_oauth()
+            .await
+            .expect("genuine success must report the token valid");
+        crate::mcp_client::clear_test_overrides();
+        assert!(out.contains("already works"), "got: {out}");
+    }
+
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn gmail_oauth_check_timeout_names_reauth_needed() {
+        let _lock = crate::tools::subagent_tool::test_env_lock();
+        let token_path = std::env::temp_dir().join("helix-gmail-oauth-check-test-token.json");
+        std::fs::write(
+            &token_path,
+            "{\"scope\": \"https://www.googleapis.com/auth/gmail.modify\", \"refresh_token\": \"test-refresh\", \"expiry\": \"2099-01-01T00:00:00Z\"}",
+        )
+        .expect("write test token file");
+        crate::mcp_client::stub_try_execute_for_tests(
+            "mcp__google__gmail_search",
+            "mcp: tool call timed out after 120s",
+        );
+        let (session, _fake) =
+            session_with_fake_and_token_path(token_path.to_str().expect("temp path is UTF-8"));
+        let out = session
+            .gmail_oauth_check()
+            .await
+            .expect("check runs with a valid token file");
+        crate::mcp_client::clear_test_overrides();
+        std::fs::remove_file(&token_path).ok();
+        assert!(out.contains("TIMED OUT"), "got: {out}");
+        assert!(out.contains("re-auth"), "got: {out}");
+        assert!(!out.contains("Live gmail_search: OK"), "got: {out}");
     }
 
     #[test]

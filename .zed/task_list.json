@@ -10245,6 +10245,118 @@
       ]
     },
     {
+      "id": 419,
+      "title": "looks_like_search_success treats MCP timeout as Gmail success (session.rs:1113)",
+      "description": "BUG (found 2026-11-29, Gmail OAuth re-auth drill, task 357): looks_like_search_success in src/io/browser/session.rs:1113 returns true for ANY probe output that does not contain the words error, auth, or consent. A timeout output contains none of those words, so the gmail_oauth action (session.rs:941, gmail_oauth_check at :984) falsely reports Gmail already works and the token is valid when the probe actually timed out. Evidence: on 2026-11-29 the desktop backend (gemma4:e4b) claimed Gmail authentication is already active and valid twice while the token file was still the dead Oct 14 token and every direct gmail_search returned a consent URL. Fix: treat timeout or timed-out probe output as failure, never success; the probe should return an explicit failure (or unknown, needs re-check) when the probe itself times out.",
+      "status": "done",
+      "dependencies": [],
+      "priority": "high",
+      "details": "Root cause is a deny-list classifier: success is inferred from the ABSENCE of three words instead of the PRESENCE of a positive success signal. Any output that is empty, truncated, or timeout-shaped passes as success. Fix direction: invert the logic so success requires a positive signal (e.g. a real gmail_search result or a token-valid marker), and classify any output containing timeout, timed out, deadline, or an empty or truncated body as failure. Keep the existing error/auth/consent negative checks. Also check gmail_oauth_check at session.rs:984 uses the same classifier and gets the same fix. Do not change the gmail_oauth navigate-to-consent-URL flow itself (that is task 420).",
+      "testStrategy": "Unit test: feed looks_like_search_success a timeout-shaped output (e.g. the text mcp: tool call timed out after 120s, and an empty string) and assert it returns false; feed a genuine success output and assert true; keep existing tests green. Probe-level test if a gmail_oauth_check test harness exists: mock a timed-out probe and assert the action reports failure or re-auth needed, not success. Full suite: cargo test --all-targets green at the 1891/0/13 baseline.",
+      "subtasks": [
+        {
+          "id": "419.1",
+          "title": "Fix looks_like_search_success (session.rs:1113): timeout/timed-out/empty output is failure, success needs a positive signal",
+          "status": "done",
+          "dependencies": []
+        },
+        {
+          "id": "419.2",
+          "title": "Add unit tests: timeout-shaped and empty outputs are NOT success; genuine success output still is",
+          "status": "done",
+          "dependencies": [
+            "419.1"
+          ]
+        },
+        {
+          "id": "419.3",
+          "title": "Error checking: timeout/empty outputs fall through to the explicit failure path — no success claim on any unrecognized probe output",
+          "status": "done",
+          "dependencies": [
+            "419.1"
+          ]
+        },
+        {
+          "id": "419.4",
+          "title": "Cargo test coverage: timeout-shaped, empty, and genuine-success outputs asserted in search_success_heuristic; mcp_timeout_detected covers both timeout spellings",
+          "status": "done",
+          "dependencies": [
+            "419.2"
+          ]
+        },
+        {
+          "id": "419.5",
+          "title": "Documentation: looks_like_search_success doc comment records the positive-signal rule and the 419 history",
+          "status": "done",
+          "dependencies": [
+            "419.1"
+          ]
+        }
+      ]
+    },
+    {
+      "id": 420,
+      "title": "gmail_oauth probe does not handle MCP timeout (session.rs:941) - report re-auth needed, never success",
+      "description": "BUG (found 2026-11-29, task 357 drill): when the google-mcp token is dead, google-mcp prints the consent URL as plain text to stdout, which corrupts the JSON-RPC MCP stream, so the Helix MCP client hangs waiting for a valid reply until its 120s timeout (mcp: tool call timed out after 120s). The gmail_oauth probe (src/io/browser/session.rs:941) does not handle that timeout case; combined with task 419 it reports success. Fix: (a) detect the MCP timeout explicitly in the probe and report it as token invalid / re-auth needed rather than success; (b) if feasible, extract a consent URL from a timeout-shaped probe output and surface it so the user can re-auth. At minimum, a timeout must never be reported as success.",
+      "status": "done",
+      "dependencies": [
+        419
+      ],
+      "priority": "high",
+      "details": "Direct-run evidence: running google-mcp directly with env vars exported works fine (tools/list returns all 6 tools; gmail_search prints the consent URL as plain text) because there is no JSON-RPC stream to corrupt; the breakage only happens through the MCP stdio stream. The live token was re-authorized 2026-11-29 via SSH tunnel plus desktop Firefox, so the current live system is healthy; this task is about the probe handling the next dead-token episode correctly. Depends on task 419 (classifier fix) - build on top of it. Builder note: consider whether the probe can run the gmail_search call with a shorter, explicit timeout so the failure surfaces fast instead of after 120s.",
+      "testStrategy": "Probe-level test if a harness exists: mock or stub an MCP call that times out and assert gmail_oauth reports token invalid / re-auth needed (and, if implemented, surfaces a consent URL). Unit test: timeout-shaped probe output is classified as failure (covered by 419; assert again at the probe level). Full suite: cargo test --all-targets green at the 1891/0/13 baseline. No live-token revocation test needed on the R630; the unit/probe tests are the verification.",
+      "subtasks": [
+        {
+          "id": "420.1",
+          "title": "Detect MCP timeout explicitly in the gmail_oauth probe and report token invalid / re-auth needed",
+          "status": "done",
+          "dependencies": [
+            419
+          ]
+        },
+        {
+          "id": "420.2",
+          "title": "If feasible, extract a consent URL from timeout-shaped probe output and surface it to the user",
+          "status": "done",
+          "dependencies": [
+            "420.1"
+          ]
+        },
+        {
+          "id": "420.3",
+          "title": "Add probe-level tests: timed-out MCP call reports re-auth needed, never success",
+          "status": "done",
+          "dependencies": [
+            "420.1"
+          ]
+        },
+        {
+          "id": "420.4",
+          "title": "Error checking: timed-out probe returns Err with re-auth guidance; gmail_oauth_check names the timeout instead of 'unclear'",
+          "status": "done",
+          "dependencies": [
+            "420.1"
+          ]
+        },
+        {
+          "id": "420.5",
+          "title": "Cargo test coverage: probe-level tests with stubbed MCP timeout (manager + bridge spellings), consent-URL navigation, success, and check-timeout cases",
+          "status": "done",
+          "dependencies": [
+            "420.3"
+          ]
+        },
+        {
+          "id": "420.6",
+          "title": "Documentation: extract_consent_url doc comment records the no-v2 live URL form and why a timeout output carries no URL to extract",
+          "status": "done",
+          "dependencies": [
+            "420.2"
+          ]
+        }
+      ]
+    },
+    {
       "id": 421,
       "title": "Add a file upload button to the Helix web UI",
       "description": "FEATURE (John, 2026-11-29): John asked whether Helix has an upload button — it does not. The only upload in the web UI is the mic/voice button (audio-only, voice_transcribe multipart handler in src/io/web_server/mod.rs:2426). The file-serving route explicitly has 'No POST/upload' (mod.rs:1822). So to get a file (e.g. a bank statement CSV for the finance spreadsheet) onto the R630 today, John has to SCP it from WSL. An upload button in the web UI would remove that friction.",
