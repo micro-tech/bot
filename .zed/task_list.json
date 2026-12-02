@@ -10662,6 +10662,48 @@
       ],
       "testStrategy": "Windows CI check (windows-latest) green on the fix PR and on the merged PreRelese tip (Test step completes, 0 failed; RED now means a fast exit-1, not a 60-min timeout); Linux cargo test --all-targets stays green at the 1915/0/13 baseline; task_list_is_clean green. The CI Windows run is the authoritative loop (the failure does not reproduce in the Linux sandbox); the sandbox proxy is cargo test --all-targets plus the timed retry/ollama/gemini/fetcher module loop - a green proxy proves nothing about Windows.",
       "title": "Windows CI red on merged tip 8349e44: Test step fails fast (exit 1) - retry fallback / live-SSH suspects (was 60-min timeout on 278c00c)"
-    }
+    },
+    {
+    "dependencies": [],
+    "description": "2026-12-02 nightly: `cargo build --all-targets` on bot-repo at a74fc27 FAILED exit 101: could not compile `helix` (bin \"helix\" test), `linking with cc failed`, `ld terminated with signal 7 [Bus error]`, plus `Disk quota exceeded (os error 122)` in the build log. NOT a code failure: `cargo check --all-targets` passed on the same tree and ubuntu CI linked + tested the same tip green (5m03s). Root cause: the ~/workspace disk quota (invisible to df; known from 2026-11-16) tripped while linking the test binaries. Fix applied this run: deleted ~41G of stale, regenerable worktree target/ dirs for already-merged work (grok-cli-build, qm-fixbin-bot, bot-loop-binfix, qm-prerelese-bot, bot-loop-survey, bot-293, bot-276, gemini-crate-review, rustrecon-review, chat-hub-build, grok-api-review); rebuild then went green 1953/0/13. Ruled out: code/link error (check green, CI ubuntu green); parallel cargo contention (no other cargo session running at link time). The quota will trip again as caches regrow (bot-repo/target alone is 43G, grok-cli-cache/target 16G) unless the nightly run guards it.",
+    "details": "424.1 Add a quota probe to the nightly Quartermaster run BEFORE the builds: e.g. write a probe file in bot-repo/target (or sum du of the big target dirs) and warn/abort with a clear message when headroom is low, instead of failing mid-link with a misleading cc error. 424.2 Periodic cleanup of stale worktree target/ dirs (one-off task worktrees for already-merged work) as part of the nightly run or a weekly job; never touch the live repos' target dirs or any non-regenerable files. 424.3 Verify on the next nightly run: probe reports headroom, build + tests go green without manual cleanup.",
+    "id": 424,
+    "priority": "medium",
+    "status": "pending",
+    "subtasks": [
+      {
+        "id": "424.1",
+        "status": "pending",
+        "title": "Quota probe before nightly builds (clear warning, not a mid-link cc failure)"
+      },
+      {
+        "id": "424.2",
+        "status": "pending",
+        "title": "Periodic cleanup of stale worktree target/ dirs (merged work only)"
+      },
+      {
+        "id": "424.3",
+        "status": "pending",
+        "title": "Verify on next nightly run: probe reports headroom, build + tests green"
+      },
+      {
+        "id": "424.4",
+        "status": "pending",
+        "title": "Error checking: probe failure modes return a clear quota warning, not a misleading cc link error"
+      },
+      {
+        "id": "424.5",
+        "status": "pending",
+        "title": "Cargo test coverage: probe + cleanup unit tests (quota detection, stale-dir selection)"
+      },
+      {
+        "id": "424.6",
+        "status": "pending",
+        "title": "Documentation: nightly-run docs describe the quota probe and cleanup policy"
+      }
+    ],
+    "testStrategy": "Reproduce the trip (fill quota or run with a near-full workspace) and confirm the probe warns before the link fails; run the nightly build + full test suite and confirm green without manual cleanup.",
+    "title": "Workspace disk quota trips Helix build at link time (EDQUOT) — add a quota guard to the nightly run"
+  }
   ]
 }
