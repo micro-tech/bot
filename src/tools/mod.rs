@@ -8,6 +8,7 @@
 //! discoverable via list_okf_tools + merged into tool_definitions().
 
 pub mod email_tools;
+pub mod file_display;
 pub mod file_tools;
 pub mod network_discovery;
 pub mod project_scanner;
@@ -74,6 +75,9 @@ pub fn execute(name: &str, args: &Value) -> String {
         "repo_glob" => file_tools::repo_glob(args),
         "repo_read" => file_tools::repo_read(args),
         "repo_grep" => file_tools::repo_grep(args),
+        // File display (task 422): render an uploaded/artifact file's
+        // contents — the model-visible half of the upload button.
+        "display_file" => file_display::display_file(args),
         "scan_directory" => file_tools::scan_directory(args),
         "generate_mermaid_project_map" => file_tools::generate_mermaid_project_map(args),
         "generate_okf_project_map_knowledge" => {
@@ -215,6 +219,22 @@ fn static_tool_definitions() -> &'static Vec<Value> {
                             "content": { "type": "string", "description": "The complete file content (max 512 KB). For html, a full standalone page; for svg, a complete <svg> document; for mermaid, the diagram source." }
                         },
                         "required": ["kind", "title", "content"]
+                    }
+                }
+            }),
+            serde_json::json!({
+                "type": "function",
+                "function": {
+                    "name": "display_file",
+                    "description": "Show the contents of a file the user uploaded or attached (uploads/ or artifacts/ only). Use this when the user asks to see, show, display, or read an uploaded file — e.g. a bank-statement CSV they just attached. Returns the rendered contents: a table for CSV/spreadsheets, pretty-printed JSON, plain text for text/Markdown/code/PDF, or a summary for images/binary. Paths are confined to uploads/ and artifacts/; use the bare filename or the uploads/<name> / artifacts/<name> form. Paged: page 1 shows the first 50 table rows or 200 text lines.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "path": { "type": "string", "description": "File to display: bare filename (uploads/ first, then artifacts/), or uploads/<name> / artifacts/<name>" },
+                            "page": { "type": "integer", "description": "Page to show, 1-based (default 1). Tables page by 50 rows, text by 200 lines." },
+                            "max_bytes": { "type": "integer", "description": "Cap on the rendered output in bytes (default 700000, never above it)." }
+                        },
+                        "required": ["path"]
                     }
                 }
             }),

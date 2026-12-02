@@ -16,7 +16,9 @@ use std::path::{Path, PathBuf};
 /// stays inside `base_dir`. Defeats `..` segments (e.g. `logs/../../config.toml`)
 /// and symlink escapes. `base_dir` should be absolute (we anchor it on
 /// `current_dir()` at each call site).
-fn resolve_inside(base_dir: &Path, candidate: &str) -> Result<PathBuf, String> {
+/// `pub(crate)` so the file-display module (task 422) can reuse the same
+/// confinement for `uploads/` and `artifacts/`.
+pub(crate) fn resolve_inside(base_dir: &Path, candidate: &str) -> Result<PathBuf, String> {
     if candidate.contains('\0') {
         return Err(format!("Security error: invalid path '{}'.", candidate));
     }

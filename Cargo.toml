@@ -69,6 +69,12 @@ imap = { version = "3.0.0-alpha.15", default-features = false, features = ["rust
 
 native-tls = "0.2.18"
 pulldown-cmark = "0.13.6"
+
+# === File display (task 422) ===
+# Spreadsheet reading for display_file (.xlsx first sheet to a table).
+calamine = "0.39"
+# PDF text extraction for display_file (minimum viable PDF rendering).
+pdf-extract = "0.12"
 similar = "3.2.1"
 sqlx = { version = "0.9.0", features = [
     "runtime-tokio",
