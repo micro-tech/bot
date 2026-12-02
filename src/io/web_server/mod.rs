@@ -5,7 +5,7 @@ use crate::utils::error_log_path;
 use axum::{
     Router,
     extract::{
-        DefaultBodyLimit, Multipart, Path as AxumPath, State, WebSocketUpgrade,
+        DefaultBodyLimit, Multipart, Path as AxumPath, Query, State, WebSocketUpgrade,
         ws::{Message as WsMessage, WebSocket},
     },
     http::{HeaderMap, StatusCode, Uri, header, uri::Authority},
@@ -576,6 +576,12 @@ pub async fn start_web_server(
     // (413) ever sees it. The handler limit stays authoritative.
     let uploads = Router::new()
         .route("/api/upload", post(file_upload))
+        // Task 422: file display — structured rendering for the web UI
+        // preview card, and raw bytes for image previews. Both token-gated
+        // like the upload itself: uploads/ may hold sensitive files (bank
+        // statements), so unlike /artifacts/ these are NOT public.
+        .route("/api/display", get(display_file_handler))
+        .route("/api/uploads/{name}", get(serve_upload))
         .layer(DefaultBodyLimit::max(10 * 1024 * 1024 + 64 * 1024));
     let protected = Router::new()
         .route("/logs/chat/clear", post(clear_chat_log))
@@ -2604,6 +2610,114 @@ fn sanitize_upload_filename(name: &str) -> Option<String> {
     Some(name.to_string())
 }
 
+/// Query for GET /api/display (task 422): which file, which page, and how
+/// much rendered output the preview may carry.
+#[derive(Deserialize)]
+struct DisplayQuery {
+    path: String,
+    page: Option<u64>,
+    max_bytes: Option<u64>,
+}
+
+/// GET /api/display — structured rendering of an uploaded/artifact file
+/// (task 422). Token-gated via the protected router. Query: `path`
+/// (`uploads/<name>`, `artifacts/<name>`, or a bare filename), `page`
+/// (default 1), `max_bytes` (default 100_000, clamped to the 700 KB
+/// in-context cap). Returns the same rendering the `display_file` model
+/// tool produces, as JSON the web UI turns into a preview card. Confinement
+/// and sensitive-name rules are the model tool's
+/// (`display_file::display_file_json`); a bad path answers 400 with the
+/// reason, never a stack trace or a filesystem path.
+async fn display_file_handler(Query(q): Query<DisplayQuery>) -> impl IntoResponse {
+    let page = q.page.unwrap_or(1) as usize;
+    let max_bytes = q
+        .max_bytes
+        .unwrap_or(crate::tools::file_display::PREVIEW_CAP as u64) as usize;
+    let v = crate::tools::file_display::display_file_json(&q.path, page, max_bytes);
+    let status = if v["ok"].as_bool().unwrap_or(false) {
+        StatusCode::OK
+    } else {
+        StatusCode::BAD_REQUEST
+    };
+    (status, Json(v))
+}
+
+/// GET /api/uploads/{name} — raw bytes of an uploaded file (task 422).
+/// Token-gated via the protected router: uploads/ may hold sensitive
+/// files (bank statements), so unlike /artifacts/ this is NOT public.
+/// The name must be a bare filename; the path is canonicalized under
+/// uploads/ and symlink escapes are rejected with 400, missing files
+/// return 404. The web UI fetches this with opsFetch (token header) and
+/// renders images via a blob URL — an `<img>` tag cannot send the token
+/// itself, so there is no public image URL to leak.
+async fn serve_upload(AxumPath(name): AxumPath<String>) -> impl IntoResponse {
+    let bad = |msg: &'static str| {
+        (
+            StatusCode::BAD_REQUEST,
+            HeaderMap::new(),
+            msg.as_bytes().to_vec(),
+        )
+    };
+    let not_found = || {
+        (
+            StatusCode::NOT_FOUND,
+            HeaderMap::new(),
+            b"upload not found".to_vec(),
+        )
+    };
+    if name.is_empty()
+        || name == "."
+        || name == ".."
+        || name.contains('/')
+        || name.contains('\\')
+        || name.contains('\0')
+        || name.contains('"')
+    {
+        return bad("invalid upload name");
+    }
+    let base = crate::support_watch::runtime_dir().join("uploads");
+    let base_canon = match base.canonicalize() {
+        Ok(p) => p,
+        Err(_) => return not_found(),
+    };
+    let canon = match base_canon.join(&name).canonicalize() {
+        Ok(p) => p,
+        Err(_) => return not_found(),
+    };
+    if !canon.starts_with(&base_canon) {
+        return bad("upload path escapes the uploads directory");
+    }
+    let bytes = match fs::read(&canon) {
+        Ok(b) => b,
+        Err(_) => return not_found(),
+    };
+    let ext = canon
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let content_type: &str = match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "svg" => "image/svg+xml",
+        "pdf" => "application/pdf",
+        "csv" => "text/csv; charset=utf-8",
+        "txt" | "md" => "text/plain; charset=utf-8",
+        "json" => "application/json",
+        _ => "application/octet-stream",
+    };
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        header::CONTENT_TYPE,
+        content_type
+            .parse()
+            .unwrap_or_else(|_| header::HeaderValue::from_static("application/octet-stream")),
+    );
+    (StatusCode::OK, headers, bytes)
+}
+
 /// POST /ops/restart — restart the helix service (task 229).
 /// Auth via require_web_token middleware (task 240).
 async fn ops_restart(State(_state): State<AppState>) -> impl IntoResponse {
@@ -3776,6 +3890,128 @@ mod tests {
         assert_eq!(v["path"], "uploads/statement.csv");
         let saved = std::fs::read(dir.join("uploads").join("statement.csv")).unwrap();
         assert_eq!(saved, content);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // ── file display (task 422) ────────────────────────────────────────────
+    fn display_test_app() -> Router {
+        let token_state = Arc::new(support_test_token());
+        Router::new()
+            .route("/api/display", get(display_file_handler))
+            .route("/api/uploads/{name}", get(serve_upload))
+            .route_layer(middleware::from_fn_with_state(
+                token_state.clone(),
+                require_web_token,
+            ))
+            .with_state(())
+    }
+
+    fn display_get(uri: &str, token: Option<&str>) -> axum::http::Request<axum::body::Body> {
+        let mut b = axum::http::Request::builder().method("GET").uri(uri);
+        if let Some(t) = token {
+            b = b.header("authorization", format!("Bearer {t}"));
+        }
+        b.body(axum::body::Body::empty()).unwrap()
+    }
+
+    #[tokio::test]
+    async fn display_requires_token() {
+        use tower::ServiceExt;
+        let req = display_get("/api/display?path=statement.csv", None);
+        let resp = display_test_app().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+        let req = display_get("/api/uploads/statement.csv", None);
+        let resp = display_test_app().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn display_csv_renders_table() {
+        use tower::ServiceExt;
+        let _g = crate::tools::subagent_tool::test_env_lock();
+        let dir = file_upload_test_env("helix-file-display-csv");
+        let tok = support_test_token();
+        let content = b"date,vendor,amount\n2026-11-29,Acme,12.50\n";
+        std::fs::create_dir_all(dir.join("uploads")).unwrap();
+        std::fs::write(dir.join("uploads").join("statement.csv"), content).unwrap();
+        let req = display_get(
+            "/api/display?path=uploads/statement.csv",
+            Some(tok.as_str()),
+        );
+        let resp = display_test_app().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let b = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&b).unwrap();
+        assert_eq!(v["ok"], true);
+        assert_eq!(v["kind"], "csv");
+        assert!(
+            v["content"]
+                .as_str()
+                .unwrap()
+                .contains("| date | vendor | amount |")
+        );
+        assert!(
+            v["content"]
+                .as_str()
+                .unwrap()
+                .contains("| 2026-11-29 | Acme | 12.50 |")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn display_rejects_traversal_and_sensitive_names() {
+        use tower::ServiceExt;
+        let _g = crate::tools::subagent_tool::test_env_lock();
+        let dir = file_upload_test_env("helix-file-display-traversal");
+        let tok = support_test_token();
+        for path in [
+            "uploads/../config.toml",
+            "uploads/config.toml",
+            "uploads/.env",
+        ] {
+            let req = display_get(&format!("/api/display?path={}", path), Some(tok.as_str()));
+            let resp = display_test_app().oneshot(req).await.unwrap();
+            assert_eq!(resp.status(), StatusCode::BAD_REQUEST, "path {path}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    #[allow(clippy::await_holding_lock)]
+    async fn serve_upload_returns_bytes_with_content_type() {
+        use tower::ServiceExt;
+        let _g = crate::tools::subagent_tool::test_env_lock();
+        let dir = file_upload_test_env("helix-file-display-serve");
+        let tok = support_test_token();
+        // Minimal 1x1 PNG (signature + IHDR + IEND).
+        let png: Vec<u8> = {
+            let mut v: Vec<u8> = b"\x89PNG\r\n\x1a\n".to_vec();
+            v.extend_from_slice(&[0, 0, 0, 13]);
+            v.extend_from_slice(b"IHDR");
+            v.extend_from_slice(&[0, 0, 0, 1, 0, 0, 0, 1, 8, 2, 0, 0, 0]);
+            v.extend_from_slice(&[0, 0, 0, 0]);
+            v.extend_from_slice(b"IEND");
+            v.extend_from_slice(&[0, 0, 0, 0]);
+            v
+        };
+        std::fs::create_dir_all(dir.join("uploads")).unwrap();
+        std::fs::write(dir.join("uploads").join("pic.png"), &png).unwrap();
+        let req = display_get("/api/uploads/pic.png", Some(tok.as_str()));
+        let resp = display_test_app().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(resp.headers().get("content-type").unwrap(), "image/png");
+        let b = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert_eq!(b.as_ref(), png.as_slice());
+        let req = display_get("/api/uploads/nope.png", Some(tok.as_str()));
+        let resp = display_test_app().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::NOT_FOUND);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

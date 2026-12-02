@@ -2659,6 +2659,7 @@
                         if (status)
                             status.textContent =
                                 "Uploaded " + j.filename + " (" + j.size + " bytes) → " + j.path;
+                        previewUpload(j.path);
                     } else {
                         if (status)
                             status.textContent =
@@ -2669,6 +2670,105 @@
                         status.textContent =
                             "Upload failed: " + (e && e.message ? e.message : String(e));
                 }
+            }
+
+            // Task 422: file preview. After an upload succeeds, fetch the
+            // structured rendering from GET /api/display and show a preview
+            // card in chat: a table for CSV/spreadsheets, <pre> for
+            // text/JSON/code/PDF, an <img> for images (bytes fetched with
+            // opsFetch and rendered via a blob URL — an <img> tag cannot
+            // send the token itself). Collapsible via <details>. NEVER
+            // innerHTML: every string lands via textContent or DOM APIs,
+            // same rule as appendArtifact.
+            async function previewUpload(path) {
+                const div = document.getElementById("chat-messages");
+                if (!div || !path) return;
+                let j;
+                try {
+                    const r = await opsFetch(
+                        "/api/display?path=" + encodeURIComponent(path),
+                        { prompt: false }
+                    );
+                    j = await r.json();
+                } catch (e) {
+                    return;
+                }
+                if (!j || !j.ok) return;
+                const card = document.createElement("div");
+                card.className = "message agent-bubble";
+                const details = document.createElement("details");
+                details.open = true;
+                const summary = document.createElement("summary");
+                summary.textContent =
+                    "📄 " +
+                    (j.filename || path) +
+                    " (" +
+                    (j.kind || "") +
+                    ", " +
+                    (j.size || 0) +
+                    " bytes" +
+                    (j.rows != null ? ", " + j.rows + " rows" : "") +
+                    ")";
+                details.appendChild(summary);
+                const kind = String(j.kind || "");
+                if (
+                    (kind === "csv" || kind === "xlsx") &&
+                    Array.isArray(j.table) &&
+                    j.table.length
+                ) {
+                    const table = document.createElement("table");
+                    table.style.cssText =
+                        "border-collapse:collapse;margin-top:8px;font-size:13px;";
+                    j.table.forEach(function (row, ri) {
+                        const tr = document.createElement("tr");
+                        row.forEach(function (cell) {
+                            const el = document.createElement(ri === 0 ? "th" : "td");
+                            el.textContent = String(cell == null ? "" : cell);
+                            el.style.cssText =
+                                "border:1px solid #555;padding:2px 6px;text-align:left;";
+                            tr.appendChild(el);
+                        });
+                        table.appendChild(tr);
+                    });
+                    details.appendChild(table);
+                    if (j.pages > 1) {
+                        const more = document.createElement("div");
+                        more.textContent =
+                            "Page " +
+                            j.page +
+                            " of " +
+                            j.pages +
+                            " — ask Helix to display page " +
+                            (j.page + 1) +
+                            " for more.";
+                        details.appendChild(more);
+                    }
+                } else if (kind === "image" && j.preview_url) {
+                    const img = document.createElement("img");
+                    img.alt = j.filename || "uploaded image";
+                    img.style.cssText =
+                        "display:block;max-width:100%;margin-top:8px;border-radius:8px;";
+                    details.appendChild(img);
+                    opsFetch(j.preview_url, { prompt: false })
+                        .then(function (r) {
+                            return r.blob();
+                        })
+                        .then(function (b) {
+                            img.src = URL.createObjectURL(b);
+                        })
+                        .catch(function () {
+                            img.alt = "Preview failed to load.";
+                        });
+                } else {
+                    const pre = document.createElement("pre");
+                    pre.textContent = String(j.content || "");
+                    pre.style.cssText =
+                        "white-space:pre-wrap;word-break:break-word;margin-top:8px;font-size:13px;";
+                    details.appendChild(pre);
+                }
+                card.appendChild(details);
+                div.appendChild(card);
+                div.scrollTop = div.scrollHeight;
             }
 
             // Who answered this turn: the bridge stamps an explicit

@@ -104,7 +104,11 @@ const PATH_VALUE_FLAGS: &[&str] = &["-f", "--file"];
 /// diagnostics live here (`/etc/hostname`, `/var/log/*`, `/proc/*`).
 /// The Helix working directory itself is NOT an allowed root — its
 /// `config.toml` and `.env` hold secrets — only its `logs/` subdir is
-/// (resolved at call time from the current directory).
+/// (resolved at call time from the current directory), plus (task 422)
+/// its `uploads/` subdir, so the chat loop can read files John uploaded
+/// for display. `uploads/` holds only user-uploaded files; the sensitive
+/// filename block below still refuses `config.toml`/`.env` anywhere,
+/// including inside `uploads/`.
 fn allowed_read_roots() -> Vec<std::path::PathBuf> {
     let mut roots = vec![
         std::path::PathBuf::from("/etc"),
@@ -114,6 +118,7 @@ fn allowed_read_roots() -> Vec<std::path::PathBuf> {
     ];
     if let Ok(cwd) = std::env::current_dir() {
         roots.push(cwd.join("logs"));
+        roots.push(cwd.join("uploads"));
     }
     roots
 }
@@ -824,6 +829,26 @@ mod tests {
             vec!["grep", "token", "config.toml"],
             vec!["tail", "/home/cobble/.ssh/known_hosts"],
             vec!["head", "logs/../config.toml"],
+        ] {
+            assert!(
+                check_local_command(&argv(&words)).is_err(),
+                "{words:?} must be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn read_commands_allow_uploads_but_not_secrets_inside_them() {
+        // Task 422: the chat loop can read files John uploaded (so the
+        // model can answer questions about them), but the sensitive-name
+        // block still applies inside uploads/ — a config.toml smuggled
+        // in via upload stays unreadable.
+        assert!(check_local_command(&argv(&["cat", "uploads/statement.csv"])).is_ok());
+        assert!(check_local_command(&argv(&["cat", "uploads/AccountHistory3.csv"])).is_ok());
+        for words in [
+            vec!["cat", "uploads/config.toml"],
+            vec!["cat", "uploads/.env"],
+            vec!["head", "uploads/../config.toml"],
         ] {
             assert!(
                 check_local_command(&argv(&words)).is_err(),
