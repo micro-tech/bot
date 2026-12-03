@@ -10704,6 +10704,74 @@
     ],
     "testStrategy": "Reproduce the trip (fill quota or run with a near-full workspace) and confirm the probe warns before the link fails; run the nightly build + full test suite and confirm green without manual cleanup.",
     "title": "Workspace disk quota trips Helix build at link time (EDQUOT) — add a quota guard to the nightly run"
+  },
+  {
+    "dependencies": [],
+    "description": "Helix-native Gmail receipt extraction (finance, local backends only) has failed 4+ times and is unproven; John asked 2026-12-02 to fix it and put it on the todo list. Evidence (hub command room, Nov 30): #859 gemini FAILED 'Gemini returned an empty text field' (OUT OF SCOPE - finance is local-only, no Gemini work); #862 desktop FAILED 'Ollama tool-call loop exceeded safety limit' (LocalOllama, gemma4:e4b on .196); #865 server FAILED 'Ollama returned empty content' (LanOllama, gpt-oss:20b on .149). Dec 1: Gemini sub-agent failed again on the nightly-balance-script job (out of scope). Dec 2: desktop hit repeated 503s from Gemini infrastructure after re-delegating with backend auto, then posted the spec to Project_Helix_Development (hub msg 890), a room no task route watches. Root cause (verified in code at c5cdfb9): the sub-agent path is src/tools/subagent_tool.rs:635-647 -> OllamaLlmImpl::chat_with_tools, src/io/ollama/llm_impl.rs:78-140, with max_tool_rounds = 10 (line 84) and a bail at line 113; the hub tasks asked for ALL receipts (~201 messages in the label) in ONE sub-agent run, and 10 tool rounds cannot page through Gmail search+read calls. The server empty-content bail is llm_impl.rs:130 (no raw-msg logging there, unlike the commander path mod.rs:1070, task 334). The commander path has the same 10-round cap (src/io/ollama/mod.rs:896, bail at :998) but DOES retry HTTP 429/503/5xx (H4, task 373); chat_with_tools does NOT retry - a non-success status bails immediately (llm_impl.rs:103). Routine dispatch is src/cron/registry.rs:672 spawn_scheduler -> bus routine_run -> src/cpu/mod.rs:454 handle_routine_run -> CPU job pump -> spawn_subagent, so every routine agent run funnels through the same 10-round chat_with_tools loop. Ground truth for correct output: sandbox receipt_ingest.py (stdlib-only, deterministic) tested on the 30 most recent label messages - 11 ingested ($1,401.89 out, $81.61 refunded), balance verified; see files/receipts_register_2026-12-02.csv. Nov 29 the desktop backend twice hallucinated 'Gmail authentication is already active and valid' - verification of any fix is by OUTPUT COMPARISON only, never by the backend's word.",
+    "details": "Fix options (Ranger picks, proof drill decides): (A) Narrow the routine task text - paste the deterministic rules from receipt_ingest.py in verbatim (ingest ONLY evidence money moved: Privacy 'processed a payment' rows, Privacy refunds, Stripe 'Amount paid', Consumers 'Payment Posted', Ferrellgas 'Payment Confirmation'; authorizations, declines, orders, invoices, bill-ready notices go to review with a reason; cross-family dedup on (vendor, amount, date), bank-side record wins; normalize odd whitespace incl. NBSP before parsing; Privacy 'Amount paid to Privacy.com' total is a checksum), cap each run to a small batch (last 2 days / at most 10 messages), and PIN the backend to lan_ollama (or local_ollama) - NEVER auto, because auto can route a finance task to Gemini (the Dec 2 503s) and violate the local-only rule. (B) Raise or parameterize max_tool_rounds in llm_impl.rs:84 for sub-agents (or a per-task/per-routine budget) - 10 rounds is too small for any multi-message extraction job. (C) Add HTTP retry to chat_with_tools mirroring mod.rs H4 (retry_with_backoff on 429/503/5xx), and log the raw message on empty content mirroring mod.rs task 334 so a live failure is diagnosable. (D) Deterministic parse step (robust option): port receipt_ingest.py's rules into a Helix-native Rust tool the routine agent calls instead of hand-parsing - the R630 has no python3, so a Rust tool is the only R630-local deterministic path. (E) Install the fixed routine on the R630 via routines.json (backend pinned, enabled) - the routine is NOT installed by posting to a chat room; the Dec 2 dev-room post (msg 890) reached nobody. End state (John, 2026-12-02): register + receipts data live LOCAL on the R630; the sandbox cron (finance-receipt-ingest, 06:00 EST) stays the interim pipeline until this task's proof drill passes. Proof drill (mandatory, 425.7): run the fixed native path over the SAME 30 messages (~/workspace/goals/finance-receipts-spreadsheet-from-gmail-via-helix/hidden_files/bills_receipts_sample_2026-12-02.json) and diff against receipts_register_2026-12-02.csv - 11/11 rows must match exactly (date, vendor, amount, category), no double-counts (the Grok $23.46 Stripe receipt vs Privacy settled row is the trap case), and the review queue reasons must match (authorization_settled=7, declined=6, duplicate_of=1, bill_not_yet_paid=1, order_not_charged=1, order_shipped_charge_pending=1, invoice_not_yet_charged=1, not_a_transaction=1).",
+    "id": 425,
+    "priority": "high",
+    "status": "pending",
+    "subtasks": [
+      {
+        "id": "425.1",
+        "status": "done",
+        "title": "Survey + diagnosis of the Helix-native extraction failures (hub 859-867, code loci, root cause)"
+      },
+      {
+        "id": "425.2",
+        "status": "pending",
+        "title": "Narrow the routine task text: deterministic rules pasted in, batch cap, backend pinned lan_ollama/local_ollama (never auto)"
+      },
+      {
+        "id": "425.3",
+        "status": "pending",
+        "title": "Raise/parameterize the sub-agent tool-round cap (llm_impl.rs:84) or add a per-task budget"
+      },
+      {
+        "id": "425.4",
+        "status": "pending",
+        "title": "Add HTTP retry to chat_with_tools (mirror mod.rs H4) + raw-msg log on empty content (mirror task 334)"
+      },
+      {
+        "id": "425.5",
+        "status": "pending",
+        "title": "Deterministic parse option: port receipt_ingest.py rules into a Helix-native Rust tool (R630 has no python3)"
+      },
+      {
+        "dependencies": [
+          "425.2"
+        ],
+        "id": "425.6",
+        "status": "pending",
+        "title": "Install the fixed routine on the R630 (routines.json, backend pinned, enabled) - R630-local end state"
+      },
+      {
+        "dependencies": [
+          "425.6"
+        ],
+        "id": "425.7",
+        "status": "pending",
+        "title": "Proof drill: same 30 messages, diff vs ground-truth CSV, 11/11 rows, Grok trap, review reasons match - output comparison only"
+      },
+      {
+        "id": "425.8",
+        "status": "pending",
+        "title": "Error checking: extraction failures return the failing backend + loop state (rounds used, last raw msg) instead of a bare error string; empty-content and loop-limit errors are distinguishable"
+      },
+      {
+        "id": "425.9",
+        "status": "pending",
+        "title": "Cargo test coverage: tool-round cap behavior, HTTP retry on 503 in chat_with_tools, empty-content logging, deterministic rules incl. dedup trap + NBSP case"
+      },
+      {
+        "id": "425.10",
+        "status": "pending",
+        "title": "Documentation: routine task text, backend pinning rule (never auto for finance), and the proof-drill procedure documented in code comments / docs"
+      }
+    ],
+    "testStrategy": "Unit tests for any changed loop/retry/parse code (cap change, retry on 503, empty-content logging, deterministic rules incl. dedup trap + NBSP case); full lib + bin + integration suite green, clippy clean, rustfmt clean, BIN target compiles. Proof drill on the R630 (live): install the fixed routine, run it over the same 30-message sample, diff the native output against receipts_register_2026-12-02.csv - 11/11 rows, no double-counts, review reasons match; verify by reading the output files, never by the backend saying done.",
+    "title": "Fix/prove the Helix-native Gmail receipt extraction on local backends (routine + sub-agent loop)"
   }
   ]
 }
