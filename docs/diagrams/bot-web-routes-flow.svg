@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<svg viewBox="0 0 960 960" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="bot-web-routes-flow-title bot-web-routes-flow-desc" id="bot-web-routes-flow-root">
+<svg viewBox="0 0 960 1120" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="bot-web-routes-flow-title bot-web-routes-flow-desc" id="bot-web-routes-flow-root">
         <title id="bot-web-routes-flow-title">Helix — web server routes</title>
-        <desc id="bot-web-routes-flow-desc">Architecture detail of the Helix axum web server routes, grouped by area: the browser reaches /ws chat, /support draft review, /okf knowledge, /a2a agent endpoints, and the public /artifacts/{name} download publicly, while /ops management, the /api/voice endpoints, the /api/upload file upload, the /browser screenshot and input routes, and the /self_improve/status snapshot sit behind one shared token gate in auth.rs (constant-time compare, lowercase bearer accepted, dual-token OKF writes).</desc>
+        <desc id="bot-web-routes-flow-desc">Architecture detail of the Helix axum web server routes, grouped by area: the browser reaches /ws chat, /support draft review, /okf knowledge, /a2a agent endpoints, and the public /artifacts/{name} download publicly, while /ops management, the /api/voice endpoints, the /api/upload file upload, the /api/display file preview and /api/uploads/{name} upload-serving routes (task 422), the /browser screenshot and input routes, and the /self_improve/status snapshot sit behind one shared token gate in auth.rs (constant-time compare, lowercase bearer accepted, dual-token OKF writes).</desc>
         <defs>
       <style>@import url('https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&amp;family=Geist:wght@400;500;600&amp;family=Geist+Mono:wght@400;500;600&amp;family=Noto+Serif:ital@0;1&amp;family=Noto+Sans+KR:wght@400;500;600&amp;family=Noto+Serif+KR:wght@400&amp;family=Noto+Sans+TC:wght@400;500;600&amp;family=Noto+Serif+TC:wght@400&amp;display=swap');
       #bot-web-routes-flow-root { --color-paper:   #f5f5f5;
@@ -31,7 +31,7 @@
         <rect x="274" y="44" width="52" height="12" rx="2" fill="#f5f5f5"/>
         <text x="300" y="53" fill="#5a6580" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">PUBLIC</text>
 
-        <rect x="270" y="432" width="420" height="440" rx="8" fill="#2d3142" stroke="#2d3142" stroke-width="0.8" fill-opacity="0.02" stroke-opacity="0.10"/>
+        <rect x="270" y="432" width="420" height="600" rx="8" fill="#2d3142" stroke="#2d3142" stroke-width="0.8" fill-opacity="0.02" stroke-opacity="0.10"/>
         <rect x="274" y="436" width="120" height="12" rx="2" fill="#f5f5f5"/>
         <text x="334" y="445" fill="#5a6580" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.14em">AUTH-GATED · auth.rs</text>
 
@@ -63,6 +63,12 @@
         <!-- Browser -> /api/upload (own fan port at x=60; runs left of every route horizontal, no hops) -->
         <path d="M 60,264 V 816 Q 60,824 68,824 H 300"
               fill="none" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#bot-web-routes-flow-arrow-link)"/>
+        <!-- Browser -> /api/display (fan port x=80; hops over the /api/upload horizontal) -->
+        <path d="M 80,264 V 816 M 80,832 V 896 Q 80,904 88,904 H 300"
+              fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#bot-web-routes-flow-arrow)"/>
+        <!-- Browser -> /api/uploads/{name} (fan port x=120; hops over the /ops, /api/upload and /api/display horizontals) -->
+        <path d="M 120,264 V 496 M 120,512 V 816 M 120,832 V 896 M 120,912 V 976 Q 120,984 128,984 H 300"
+              fill="none" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#bot-web-routes-flow-arrow)"/>
 
         <!-- Arrow labels -->
         <rect x="384" y="142" width="32" height="14" rx="2" fill="#f5f5f5"/>
@@ -151,22 +157,38 @@
         <text x="480" y="830" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">/api/upload</text>
         <text x="480" y="844" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">multipart file · 10 MB · uploads/</text>
 
+        <!-- Node: /api/display (auth-gated, new — task 422, PR #96) -->
+        <rect x="300" y="876" width="360" height="56" rx="6" fill="#f5f5f5"/>
+        <rect x="300" y="876" width="360" height="56" rx="6" fill="#bf4520" stroke="#bf4520" stroke-width="1" stroke-dasharray="4,4" fill-opacity="0.05" stroke-opacity="0.50"/>
+        <rect x="308" y="884" width="44" height="12" rx="2" fill="none" stroke="#bf4520" stroke-width="0.8" stroke-opacity="0.50"/>
+        <text x="330" y="893" fill="#bf4520" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">DISPLAY</text>
+        <text x="480" y="910" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">/api/display</text>
+        <text x="480" y="924" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">file preview · JSON · 100 KB cap</text>
+
+        <!-- Node: /api/uploads/{name} (auth-gated, new — task 422, PR #96) -->
+        <rect x="300" y="956" width="360" height="56" rx="6" fill="#f5f5f5"/>
+        <rect x="300" y="956" width="360" height="56" rx="6" fill="#bf4520" stroke="#bf4520" stroke-width="1" stroke-dasharray="4,4" fill-opacity="0.05" stroke-opacity="0.50"/>
+        <rect x="308" y="964" width="36" height="12" rx="2" fill="none" stroke="#bf4520" stroke-width="0.8" stroke-opacity="0.50"/>
+        <text x="326" y="973" fill="#bf4520" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">SERVE</text>
+        <text x="480" y="990" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">/api/uploads/{name}</text>
+        <text x="480" y="1004" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">serve upload bytes · content-typed</text>
+
         <!-- Legend strip -->
-        <line x1="40" y1="904" x2="920" y2="904" stroke="#2d3142" stroke-width="0.8" stroke-opacity="0.10"/>
-        <text x="40" y="920" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.18em">LEGEND</text>
+        <line x1="40" y1="1064" x2="920" y2="1064" stroke="#2d3142" stroke-width="0.8" stroke-opacity="0.10"/>
+        <text x="40" y="1080" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.18em">LEGEND</text>
 
-        <rect x="40" y="932" width="14" height="10" rx="2" fill="#4f5d75" stroke="#5a6580" stroke-width="1" fill-opacity="0.10"/>
-        <text x="60" y="940" fill="#4f5d75" font-size="8.5" font-family="'Geist', sans-serif">Input</text>
+        <rect x="40" y="1092" width="14" height="10" rx="2" fill="#4f5d75" stroke="#5a6580" stroke-width="1" fill-opacity="0.10"/>
+        <text x="60" y="1100" fill="#4f5d75" font-size="8.5" font-family="'Geist', sans-serif">Input</text>
 
-        <rect x="130" y="932" width="14" height="10" rx="2" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
-        <text x="150" y="940" fill="#4f5d75" font-size="8.5" font-family="'Geist', sans-serif">Route area</text>
+        <rect x="130" y="1092" width="14" height="10" rx="2" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="150" y="1100" fill="#4f5d75" font-size="8.5" font-family="'Geist', sans-serif">Route area</text>
 
-        <rect x="250" y="932" width="14" height="10" rx="2" fill="#bf4520" stroke="#bf4520" stroke-width="1" stroke-dasharray="4,4" fill-opacity="0.05" stroke-opacity="0.50"/>
-        <text x="270" y="940" fill="#4f5d75" font-size="8.5" font-family="'Geist', sans-serif">Auth-gated</text>
+        <rect x="250" y="1092" width="14" height="10" rx="2" fill="#bf4520" stroke="#bf4520" stroke-width="1" stroke-dasharray="4,4" fill-opacity="0.05" stroke-opacity="0.50"/>
+        <text x="270" y="1100" fill="#4f5d75" font-size="8.5" font-family="'Geist', sans-serif">Auth-gated</text>
 
-        <line x1="400" y1="937" x2="428" y2="937" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#bot-web-routes-flow-arrow-link)"/>
-        <text x="436" y="940" fill="#4f5d75" font-size="8.5" font-family="'Geist', sans-serif">HTTP / WS</text>
+        <line x1="400" y1="1097" x2="428" y2="1097" stroke="#2e5aa8" stroke-width="1.2" marker-end="url(#bot-web-routes-flow-arrow-link)"/>
+        <text x="436" y="1100" fill="#4f5d75" font-size="8.5" font-family="'Geist', sans-serif">HTTP / WS</text>
 
-        <line x1="560" y1="937" x2="588" y2="937" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#bot-web-routes-flow-arrow)"/>
-        <text x="596" y="940" fill="#4f5d75" font-size="8.5" font-family="'Geist', sans-serif">HTTP</text>
+        <line x1="560" y1="1097" x2="588" y2="1097" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#bot-web-routes-flow-arrow)"/>
+        <text x="596" y="1100" fill="#4f5d75" font-size="8.5" font-family="'Geist', sans-serif">HTTP</text>
       </svg>
