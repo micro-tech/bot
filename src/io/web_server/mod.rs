@@ -366,20 +366,9 @@ pub async fn start_web_server(
         ensure_certificates(cert_path, key_path, bind_ip)?;
     }
 
-    // Build backend list...
-    let mut backend_list = Vec::new();
-    for b in &parsed_cfg.ollama {
-        backend_list.push(serde_json::json!({
-            "id":    b.name,
-            "label": format!("Ollama {}", b.name),
-            "kind":  "ollama"
-        }));
-    }
-    backend_list.push(serde_json::json!({
-        "id":    "gemini",
-        "label": "Gemini",
-        "kind":  "gemini"
-    }));
+    // Build backend list (task 426: picker includes Cobble-jr last —
+    // see build_backend_list for why the order matters).
+    let backend_list = build_backend_list(&parsed_cfg.ollama);
     let backends_json = serde_json::to_string(&backend_list).unwrap_or_else(|_| "[]".to_string());
 
     // ── OKF Librarian setup (MUST happen BEFORE moving config_str into AppState) ──
@@ -806,14 +795,59 @@ fn build_agent_status(
 // backend entry was retired and the caller should re-broadcast
 // agent_status so the working indicator flips promptly.
 
+/// Build the picker backend list (task 426): one entry per `[[ollama]]`
+/// config entry, then the hardcoded Gemini entry, then Cobble-jr.
+/// Cobble-jr is appended LAST on purpose: the empty-`llm` fallback
+/// takes the FIRST backend in the list, so only an explicit pick ever
+/// dispatches to the hub. Extracted so tests can drive it directly.
+fn build_backend_list(ollama: &[OllamaConfig]) -> Vec<serde_json::Value> {
+    let mut backend_list = Vec::new();
+    for b in ollama {
+        backend_list.push(serde_json::json!({
+            "id":    b.name,
+            "label": format!("Ollama {}", b.name),
+            "kind":  "ollama"
+        }));
+    }
+    backend_list.push(serde_json::json!({
+        "id":    "gemini",
+        "label": "Gemini",
+        "kind":  "gemini"
+    }));
+    backend_list.push(serde_json::json!({
+        "id":    crate::cobblejr::PICKER_ID,
+        "label": "Cobble jr",
+        "kind":  "hub"
+    }));
+    backend_list
+}
+
+/// Route a picker `llm` value to its bus topic (task 426). Pure so
+/// tests can drive it directly. "gemini" → "gemini"; "cobble-jr" →
+/// "cobblejr" (the dispatch topic — never an Ollama topic and never a
+/// silent fallback); "" → the first backend in the list; anything else
+/// → "ollama_{llm}".
+fn route_llm_to_bus_topic(llm: &str, first_backend_id: &str) -> String {
+    if llm == "gemini" {
+        "gemini".to_string()
+    } else if llm == crate::cobblejr::PICKER_ID {
+        crate::cobblejr::BUS_TOPIC.to_string()
+    } else if llm.is_empty() {
+        format!("ollama_{}", first_backend_id)
+    } else {
+        format!("ollama_{}", llm)
+    }
+}
+
 /// Normalize a bus `from` label into the backend name the web UI shows on
 /// each chat reply. `"ollama_server"` → `"server"`, `"ollama_desktop"` →
-/// `"desktop"`, `"gemini"` → `"gemini"`; anything else (e.g. `"cpu"`) is
-/// not a backend, so it reads as `"helix"`.
+/// `"desktop"`, `"gemini"` → `"gemini"`, `"cobblejr"` → `"cobble-jr"`;
+/// anything else (e.g. `"cpu"`) is not a backend, so it reads as `"helix"`.
 fn backend_display_name(from: &str) -> &str {
     let name = from.strip_prefix("ollama_").unwrap_or(from);
     match name {
         "server" | "desktop" | "gemini" => name,
+        "cobblejr" => "cobble-jr",
         _ => "helix",
     }
 }
@@ -1417,26 +1451,29 @@ async fn handle_ws(socket: WebSocket, state: AppState) {
                             chat_msg.len()
                         );
 
-                        let bus_dest = if llm == "gemini" {
-                            "gemini".to_string()
-                        } else if llm.is_empty() {
+                        let bus_dest = {
                             let backends: serde_json::Value =
                                 serde_json::from_str(&state.backends_json)
                                     .unwrap_or(serde_json::Value::Array(vec![]));
                             let first_id = backends[0]["id"].as_str().unwrap_or("server");
-                            format!("ollama_{}", first_id)
-                        } else {
-                            format!("ollama_{}", llm)
+                            route_llm_to_bus_topic(&llm, first_id)
                         };
 
                         // Task 230: mark this backend working until its response
                         // crosses the bridge (or the TTL sweep reaps it). The
                         // ms-timestamp key is bumped on the unlikely collision
                         // so in-flight keys stay unique.
-                        let backend_id = bus_dest
-                            .strip_prefix("ollama_")
-                            .unwrap_or(&bus_dest)
-                            .to_string();
+                        // Task 426: the activity check compares this id
+                        // against the backends list, whose cobble-jr entry
+                        // is "cobble-jr" — not the bus topic "cobblejr".
+                        let backend_id = if bus_dest == crate::cobblejr::BUS_TOPIC {
+                            crate::cobblejr::PICKER_ID.to_string()
+                        } else {
+                            bus_dest
+                                .strip_prefix("ollama_")
+                                .unwrap_or(&bus_dest)
+                                .to_string()
+                        };
                         let mut correlation_id = get_timestamp();
                         {
                             // Task 239: recover from a poisoned mutex instead of
@@ -4672,6 +4709,7 @@ mod tests {
             ("ollama_server", "server"),
             ("ollama_desktop", "desktop"),
             ("gemini", "gemini"),
+            ("cobblejr", "cobble-jr"),
             // Anything that is not a backend reads as Helix, never "cpu".
             ("cpu", "helix"),
             ("ollama_unknown", "helix"),
@@ -4695,6 +4733,48 @@ mod tests {
             // `from` itself is still forwarded unchanged.
             assert_eq!(v["from"], from);
         }
+    }
+
+    #[test]
+    fn cobblejr_backend_list_appends_last_and_routes_explicit_only() {
+        // Task 426: the picker lists cobble-jr AFTER gemini, and only an
+        // explicit "cobble-jr" pick routes to the dispatch topic — the
+        // empty-llm fallback takes the FIRST backend, never cobble-jr.
+        let ollama = [
+            OllamaConfig {
+                name: "server".to_string(),
+                url: "http://192.168.1.149:11434".to_string(),
+                model: "gpt-oss:20b".to_string(),
+            },
+            OllamaConfig {
+                name: "desktop".to_string(),
+                url: "http://192.168.1.196:11434".to_string(),
+                model: "gemma4:e4b".to_string(),
+            },
+        ];
+        let list = build_backend_list(&ollama);
+        let ids: Vec<&str> = list
+            .iter()
+            .map(|b| b["id"].as_str().unwrap_or(""))
+            .collect();
+        assert_eq!(ids, ["server", "desktop", "gemini", "cobble-jr"]);
+        assert_eq!(list[3]["label"], "Cobble jr");
+        assert_eq!(list[3]["kind"], "hub");
+
+        assert_eq!(route_llm_to_bus_topic("cobble-jr", "server"), "cobblejr");
+        assert_eq!(route_llm_to_bus_topic("gemini", "server"), "gemini");
+        assert_eq!(route_llm_to_bus_topic("server", "server"), "ollama_server");
+        assert_eq!(
+            route_llm_to_bus_topic("desktop", "server"),
+            "ollama_desktop"
+        );
+        // Empty pick falls back to the FIRST backend — never cobble-jr,
+        // even though it is a valid picker id.
+        assert_eq!(route_llm_to_bus_topic("", "server"), "ollama_server");
+        assert_ne!(route_llm_to_bus_topic("", "server"), "cobblejr");
+        // An unknown pick is an Ollama topic, never a silent fallback
+        // to another backend (the bus then reports no subscriber).
+        assert_eq!(route_llm_to_bus_topic("nope", "server"), "ollama_nope");
     }
 
     #[test]

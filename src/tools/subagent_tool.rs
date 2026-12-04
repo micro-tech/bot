@@ -925,6 +925,32 @@ mod tests {
     }
 
     #[test]
+    fn cobblejr_never_enters_health_ladder_or_parse_backend() {
+        // Task 426.7: cobble-jr is a dispatch backend, not an LLM
+        // backend. There is no LLMBackend::CobbleJr variant, so the
+        // ladder cannot contain it, and parse_backend("cobble-jr") must
+        // keep erroring — a routine or sub-agent naming cobble-jr gets
+        // "Unknown backend", never a silent run on another backend. The
+        // UI path routes cobble-jr purely on the bus
+        // (route_llm_to_bus_topic) and never calls pick_healthy_backend
+        // for it.
+        assert_eq!(
+            BACKEND_LADDER,
+            [
+                LLMBackend::LocalOllama,
+                LLMBackend::LanOllama,
+                LLMBackend::Gemini,
+            ],
+            "cobble-jr must never join the health ladder"
+        );
+        let err = parse_backend("cobble-jr").unwrap_err();
+        assert!(
+            err.contains("Unknown backend 'cobble-jr'"),
+            "cobble-jr must stay unknown to parse_backend, got: {err}"
+        );
+    }
+
+    #[test]
     fn endpoint_env_fallback_works() {
         let _tl = super::test_env_lock();
         // SAFETY: single-threaded test env manipulation.

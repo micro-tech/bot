@@ -10,6 +10,7 @@ pub mod bus;
 pub mod chat_command; // task 295: chat-hub command loop (read-only diagnostics)
 pub mod chat_history;
 pub mod chat_mcp_install; // task 295: chat-mcp installer hook (binary + config + [[mcp.servers]] block)
+pub mod cobblejr; // task 426: Cobble-jr as a fourth backend via hub dispatch (v1+v2)
 pub mod config;
 pub mod cpu;
 pub mod cron;

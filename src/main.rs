@@ -12,6 +12,7 @@ mod bayesian;
 mod bus;
 mod chat_command; // task 295: chat-hub command loop (read-only diagnostics)
 mod chat_history;
+mod cobblejr; // task 426: Cobble-jr as a fourth backend via hub dispatch (v1+v2)
 mod config;
 mod cpu;
 mod cron;
@@ -789,6 +790,108 @@ async fn run_helix() {
                 }
             }
         });
+    }
+
+    // ── Cobble-jr dispatch listener + return watcher (task 426, v1+v2) ──────
+    // Cobble-jr is a dispatch backend, not an LLM: chat requests picked
+    // for it are posted to the hub (dispatch listener, bus topic
+    // "cobblejr"), and the return watcher long-polls the dedicated
+    // "cobblejr-results" room and delivers tagged replies to the UI.
+    // The outstanding-task store is file-backed under the runtime dir so
+    // restarts keep both the awaiting tasks and the results-room cursor.
+    {
+        let (store, load) = crate::cobblejr::OutstandingStore::load(&runtime_dir(config_path_used));
+        match load {
+            crate::cobblejr::StoreLoad::Loaded => {
+                log::info!(
+                    "cobble-jr: restored {} outstanding task(s)",
+                    store.outstanding_count()
+                );
+            }
+            crate::cobblejr::StoreLoad::Corrupt => {
+                log::error!("cobble-jr: outstanding store corrupt, starting empty");
+            }
+            crate::cobblejr::StoreLoad::Missing => {}
+        }
+        let store = std::sync::Arc::new(std::sync::Mutex::new(store));
+        if store
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .last_seen_id()
+            == 0
+        {
+            // First run: seed the cursor to the room's latest id so old
+            // posts are never replayed as answers (strict tag matching
+            // is the second line of defence).
+            if let Some(latest) = crate::cobblejr::seed_results_cursor() {
+                store
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
+                    .set_last_seen_id(latest);
+                let _ = store.lock().unwrap_or_else(|e| e.into_inner()).save();
+            }
+        }
+
+        // Dispatch listener: one chat_request on "cobblejr" becomes one
+        // hub post plus an immediate UI ack (or a loud, task-id-named
+        // error — never a silent fallback to another backend).
+        {
+            let bus_clone = bus.clone();
+            let store_clone = store.clone();
+            tokio::spawn(async move {
+                let mut rx = bus_clone.subscribe(crate::cobblejr::BUS_TOPIC);
+                log::info!("Cobble-jr dispatch listener started (subscribed to 'cobblejr')");
+
+                while let Some(msg) = rx.recv().await {
+                    if !msg.data.contains("\"type\":\"chat_request\"") {
+                        continue;
+                    }
+                    let payload: serde_json::Value =
+                        serde_json::from_str(&msg.data).unwrap_or_default();
+                    let prompt = payload["prompt"].as_str().unwrap_or("").to_string();
+                    let correlation_id = payload["correlation_id"].as_u64().unwrap_or(0);
+                    if prompt.is_empty() || correlation_id == 0 {
+                        log::warn!(
+                            "cobble-jr: ignoring malformed chat_request (empty prompt or zero correlation id)"
+                        );
+                        continue;
+                    }
+                    let store_c = store_clone.clone();
+                    let bus_c = bus_clone.clone();
+                    // Dispatch is blocking (MCP calls + chunk pacing).
+                    tokio::task::spawn_blocking(move || {
+                        crate::cobblejr::handle_dispatch(correlation_id, &prompt, &store_c, &bus_c);
+                    });
+                }
+            });
+        }
+
+        // Return watcher (v2): long-poll the results room; each round
+        // delivers matched answers and at most one 2 h still-awaiting
+        // note per overdue task. A failed poll keeps the cursor, so no
+        // reply is ever skipped past.
+        {
+            let bus_clone = bus.clone();
+            let store_clone = store.clone();
+            tokio::spawn(async move {
+                log::info!(
+                    "Cobble-jr return watcher started (room '{}', {} s long-poll)",
+                    crate::cobblejr::RESULTS_ROOM,
+                    crate::cobblejr::WATCH_TIMEOUT_SECS
+                );
+                loop {
+                    let _cursor = crate::cobblejr::run_watcher_iteration(
+                        &store_clone,
+                        &bus_clone,
+                        crate::utils::now_ms(),
+                    );
+                    // The poll itself waits up to WATCH_TIMEOUT_SECS when
+                    // the room is quiet; a short breather between rounds
+                    // keeps a hot error loop from spinning.
+                    tokio::time::sleep(std::time::Duration::from_secs(5)).await;
+                }
+            });
+        }
     }
 
     // Start the SSH server (task 192) alongside the web server. It runs as a
