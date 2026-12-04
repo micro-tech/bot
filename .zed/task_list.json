@@ -10772,6 +10772,93 @@
     ],
     "testStrategy": "Unit tests for any changed loop/retry/parse code (cap change, retry on 503, empty-content logging, deterministic rules incl. dedup trap + NBSP case); full lib + bin + integration suite green, clippy clean, rustfmt clean, BIN target compiles. Proof drill on the R630 (live): install the fixed routine, run it over the same 30-message sample, diff the native output against receipts_register_2026-12-02.csv - 11/11 rows, no double-counts, review reasons match; verify by reading the output files, never by the backend saying done.",
     "title": "Fix/prove the Helix-native Gmail receipt extraction on local backends (routine + sub-agent loop)"
+  },
+  {
+    "dependencies": [],
+    "description": "Add Cobble-jr as a fourth Helix backend choice (server, desktop, gemini, cobble-jr) in the web UI picker, dispatching through the hub. John asked Dec 2, 2026 and picked scope Dec 3, 21:02 EST: build v1 AND v2 together. v1: picker entry + bus routing + dispatch listener posting the task to the hub, results via Muse chat. v2: return watcher bringing Cobble jr's answer back into the Helix UI. Surveyed Dec 2 by Surveyor 1 at c5cdfb9 (worktree helix-cobblejr-backend); no hard blocker found.",
+    "details": "Design verified in code at c5cdfb9. Picker: built server-side in src/io/web_server/mod.rs (~365-383) from [[ollama]] config entries plus a hardcoded Gemini entry, sent as the backends WS message (mod.rs:1001-1008); UI builds .llm-btn buttons data-driven (index.html:2088-2110) and posts {type:chat, msg, llm: selectedLlm} (index.html:2236-2246). index.html needs NO change (buttons data-driven; backendIconFor falls back to default, index.html:1334-1336). Also touches backend_display_name (mod.rs:813-819, currently maps only server/desktop/gemini, else helix). Dispatch is bus routing: mod.rs (~1418-1432) maps llm to bus topic (gemini to gemini, else ollama_{llm}). Each backend is a bus listener in src/main.rs - Ollama listeners on ollama_{name} (main.rs:664-672), Gemini on gemini (main.rs:775) - replies publish to the cpu topic (ollama/mod.rs:482,517; llm_gemini/mod.rs:130), CPU-Forwarder (main.rs:584-640) forwards to web_interface as llm_output. cobble-jr is a dispatch backend: a new bus listener on topic cobblejr posts the task to the hub via the existing send path - mcp__chat__chat_send, resolved in src/chat_command/mod.rs:71-99, used by reply::send_reply (src/chat_command/reply.rs:73-100, chunked, 150 ms pacing, retry-once), authenticated by chat-mcp own on-machine hub token (src/chat_mcp_install.rs:14-17,231-247). No new secret needed. Return path (v2): the chat-command watch reads ONLY the command room (src/chat_command/config.rs:146 asserts cfg.room == command; tick reads it at mod.rs:754, replies at mod.rs:633) - never general - so a new watcher is required to bring Cobble jr's answer back into the UI. Correlation is the fiddliest part: hub messages have no threading, so the task id must ride in the message body and the reply must echo it. Async reality breaks existing timeouts: spawn_subagent caps at 300 s default / 1800 s max (src/tools/subagent_tool.rs ~140); the in-flight working dot clears on a 5-minute TTL sweep (mod.rs:68,532) - but Cobble jr answers in minutes to hours, so a cobble-jr task needs a durable dispatched-awaiting-reply record outside the in-flight map and must never auto-fail on timeout. The 2h pickup cron is too slow for a backend feel; the tightening is chat_watch, a long-poll (src/chat_command/mcp_handler.rs:50,346). Guardrails: cobble-jr NEVER enters BACKEND_LADDER / pick_healthy_backend (subagent_tool.rs:324,334 - no /api/tags probe exists for it; the ladder would fail it and fall back to Gemini). An explicit cobble-jr choice fails loudly or waits - never silently falls back, especially for finance jobs. Do NOT route the UI path through spawn_subagent (adding a CobbleJr variant to LLMBackend breaks immediately). Deliberately untouched: LLMBackend (src/router/context.rs:5), parse_backend (src/tools/subagent_tool.rs:143), LlmBackend (src/chat_command/envelope.rs:158), routine normalize_backend (src/cron/registry.rs:459-466, accepts only local_ollama | lan_ollama | gemini | grok | auto). Routines stay out of scope; spawn_subagent/routines saying Unknown backend cobble-jr is acceptable and documented. The delegation pickup cron (every 2h, watches general + Project_Helix_Development for helix messages mentioning cobble-jr) already exists on the Muse side; the v2 protocol update makes it recognize/echo the correlation tag.",
+    "id": 426,
+    "priority": "high",
+    "status": "pending",
+    "subtasks": [
+      {
+        "id": "426.1",
+        "status": "done",
+        "title": "Survey + design: picker, bus routing, dispatch listener, return watcher loci verified in code; scope v1+v2 decided by John Dec 3"
+      },
+      {
+        "id": "426.2",
+        "status": "pending",
+        "title": "Picker entry + bus routing: cobble-jr in the backends list, llm cobble-jr maps to bus topic cobblejr, backend_display_name covers it"
+      },
+      {
+        "dependencies": [
+          "426.2"
+        ],
+        "id": "426.3",
+        "status": "pending",
+        "title": "Dispatch listener on topic cobblejr: post the task to hub general via chat_send with task id + correlation tag, immediate UI ack that the job was dispatched"
+      },
+      {
+        "dependencies": [
+          "426.3"
+        ],
+        "id": "426.4",
+        "status": "pending",
+        "title": "Outstanding-task state + UI status: durable dispatched-awaiting-reply record outside the in-flight map, note after 2h with no reply, never auto-fail on timeout"
+      },
+      {
+        "dependencies": [
+          "426.2"
+        ],
+        "id": "426.5",
+        "status": "pending",
+        "title": "Return watcher (v2): chat_watch long-poll on a results room; room decision - dedicated cobblejr-results room vs general with strict tag match"
+      },
+      {
+        "dependencies": [
+          "426.5"
+        ],
+        "id": "426.6",
+        "status": "pending",
+        "title": "Muse-side protocol update: pickup cron recognizes and echoes the correlation tag; document the tag protocol"
+      },
+      {
+        "id": "426.7",
+        "status": "pending",
+        "title": "Guardrails: cobble-jr never enters BACKEND_LADDER / pick_healthy_backend; explicit choice fails loudly or waits, never silently falls back, especially for finance jobs"
+      },
+      {
+        "id": "426.8",
+        "status": "pending",
+        "title": "Error checking: dispatch failure, missing correlation tag on reply, and hub-unreachable states surface as distinct errors with the task id, never a bare failure"
+      },
+      {
+        "id": "426.9",
+        "status": "pending",
+        "title": "Cargo test coverage: picker entry, bus routing to cobblejr, dispatch listener tag format, return-watcher tag match and mismatch, guardrail (no ladder entry, no silent fallback)"
+      },
+      {
+        "id": "426.10",
+        "status": "pending",
+        "title": "Documentation: cobble-jr backend setup, correlation-tag protocol, guardrails, and known limits (routines out of scope, no auto-fail, 2h pickup cron vs chat_watch)"
+      },
+      {
+        "dependencies": [
+          "426.2",
+          "426.3",
+          "426.4",
+          "426.5",
+          "426.6",
+          "426.7"
+        ],
+        "id": "426.11",
+        "status": "pending",
+        "title": "Round-trip drill (live, Johns step): pick cobble-jr in the web UI, dispatch a real task, confirm the hub post carries the tag, the reply echoes it, and the answer lands back in the Helix UI"
+      }
+    ],
+    "testStrategy": "Unit tests for picker entry, bus routing to cobblejr, dispatch tag format, return-watcher tag match and mismatch, and guardrails (no ladder entry, no silent fallback); stub-hub round trip (dispatch, tagged reply, UI); full lib + bin + integration suite green, clippy clean, rustfmt clean, BIN target compiles. Live round-trip drill on the R630 (Johns step): real task via the web UI picker, verify the hub post carries the tag, the reply echoes it, and the answer lands in the Helix UI; verify by reading the hub messages and the UI, never by the backend saying done.",
+    "title": "Add Cobble-jr as a fourth Helix backend via hub dispatch (v1 picker + dispatch, v2 return watcher)"
   }
   ]
 }
