@@ -10788,7 +10788,7 @@
       },
       {
         "id": "426.2",
-        "status": "pending",
+        "status": "done",
         "title": "Picker entry + bus routing: cobble-jr in the backends list, llm cobble-jr maps to bus topic cobblejr, backend_display_name covers it"
       },
       {
@@ -10796,7 +10796,7 @@
           "426.2"
         ],
         "id": "426.3",
-        "status": "pending",
+        "status": "done",
         "title": "Dispatch listener on topic cobblejr: post the task to hub general via chat_send with task id + correlation tag, immediate UI ack that the job was dispatched"
       },
       {
@@ -10804,7 +10804,7 @@
           "426.3"
         ],
         "id": "426.4",
-        "status": "pending",
+        "status": "done",
         "title": "Outstanding-task state + UI status: durable dispatched-awaiting-reply record outside the in-flight map, note after 2h with no reply, never auto-fail on timeout"
       },
       {
@@ -10812,7 +10812,7 @@
           "426.2"
         ],
         "id": "426.5",
-        "status": "pending",
+        "status": "done",
         "title": "Return watcher (v2): chat_watch long-poll on a results room; room decision - dedicated cobblejr-results room vs general with strict tag match"
       },
       {
@@ -10820,27 +10820,27 @@
           "426.5"
         ],
         "id": "426.6",
-        "status": "pending",
+        "status": "done",
         "title": "Muse-side protocol update: pickup cron recognizes and echoes the correlation tag; document the tag protocol"
       },
       {
         "id": "426.7",
-        "status": "pending",
+        "status": "done",
         "title": "Guardrails: cobble-jr never enters BACKEND_LADDER / pick_healthy_backend; explicit choice fails loudly or waits, never silently falls back, especially for finance jobs"
       },
       {
         "id": "426.8",
-        "status": "pending",
+        "status": "done",
         "title": "Error checking: dispatch failure, missing correlation tag on reply, and hub-unreachable states surface as distinct errors with the task id, never a bare failure"
       },
       {
         "id": "426.9",
-        "status": "pending",
+        "status": "done",
         "title": "Cargo test coverage: picker entry, bus routing to cobblejr, dispatch listener tag format, return-watcher tag match and mismatch, guardrail (no ladder entry, no silent fallback)"
       },
       {
         "id": "426.10",
-        "status": "pending",
+        "status": "done",
         "title": "Documentation: cobble-jr backend setup, correlation-tag protocol, guardrails, and known limits (routines out of scope, no auto-fail, 2h pickup cron vs chat_watch)"
       },
       {
