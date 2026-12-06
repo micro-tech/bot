@@ -11254,10 +11254,10 @@
     {
       "dependencies": [],
       "description": "BUG (John, 2026-12-06 02:45 EST): the 05:00 nightly network report has been inconclusive 7 days running - the desktop backend cannot locate the 24h capture data (hub msgs 985/986/987 pattern). Root cause found by survey: the dispatch prompt describes data that does not exist. The 05:00 cron (~/workspace/goals/helix-nightly-network-report/crons/daily/helix-nightly-network-report__daily@05:00:00.md:18,24) says continuous network monitor (50-packet captures every 60s on ens18) and names no file. Reality: the capture logger (task 376, PR #73) is HOURLY - routine network-capture-log fires every hour, runs one mcp_wire capture (50 packets, 10s) and appends one summary line to a single file <runtime>/logs/network_capture.log (48-line cap, 48h) via run_capture_cycle (src/network_capture.rs, src/cpu/mod.rs:540, src/cron/registry.rs:308-318). There are no per-minute capture files. The backend hunts for files that never existed.",
-      "details": "Survey (Surveyor 1, Dec 6 02:46 EST, main checkout ~/workspace/bot-repo, base 49d2990). 1. Logger: src/network_capture.rs:1-35 - one hourly capture, reduced to counts (pkts, retransmissions, resets, dupacks, out-of-order), appended to <runtime>/logs/network_capture.log by append_capture_line; the doc says the file is what the loops read_log can read back as logs/network_capture.log for the nightly report - so the intended read path exists, the prompt just never names it. 2. Routine: network-capture-log seeded in src/cron/registry.rs:308-318, hourly; routine_network_capture_log (src/cpu/mod.rs:540) runs run_capture_cycle in-process, fail-soft. 3. Prompt: the 05:00 cron file line 18 states the false premise (continuous monitor, 50-packet captures every 60s) and line 24 is the envelope text with the same wording and no file path. 4. The prompt text is duplicated as literals in two tests (src/chat_command/envelope.rs:564, src/persona.rs:739 - task 390) - those tests lock the OLD text and must be updated with the corrected prompt. 5. Fix direction: rewrite the 05:00 cron prompt to name logs/network_capture.log and the true hourly cadence (and what each line holds), make the report read that file via read_log instead of hunting the filesystem, and update the two task-390 test literals to the corrected prompt.",
+      "details": "Survey (Surveyor 1, Dec 6 02:46 EST, main checkout ~/workspace/bot-repo, base 49d2990). 1. Logger: src/network_capture.rs:1-35 - one hourly capture, reduced to counts (pkts, retransmissions, resets, dupacks, out-of-order), appended to <runtime>/logs/network_capture.log by append_capture_line; the doc says the file is what the loops read_log can read back as logs/network_capture.log for the nightly report - so the intended read path exists, the prompt just never names it. 2. Routine: network-capture-log seeded in src/cron/registry.rs:308-318, hourly; routine_network_capture_log (src/cpu/mod.rs:540) runs run_capture_cycle in-process, fail-soft. 3. Prompt: the 05:00 cron file line 18 states the false premise (continuous monitor, 50-packet captures every 60s) and line 24 is the envelope text with the same wording and no file path. 4. The prompt text is duplicated as literals in two tests (src/chat_command/envelope.rs:564, src/persona.rs:739 - task 390) - those tests lock the OLD text and must be updated with the corrected prompt. 5. Fix direction: rewrite the 05:00 cron prompt to name logs/network_capture.log and the true hourly cadence (and what each line holds), make the report read that file via read_log instead of hunting the filesystem, and update the two task-390 test literals to the corrected prompt. Build (Code Ranger 1, Dec 6 2026): 433.2 prompt fixed — the helix-nightly-network-report cron was updated via cron.update (next run Sun Dec 6 05:00 EST): it now names logs/network_capture.log, the hourly cadence, the per-line fields, and tells the backend to read the last 24 lines with read_log and to report no capture data plainly instead of hunting the filesystem. The two task-390 test literals (envelope.rs, persona.rs) now carry the same corrected text verbatim. 433.3/433.5 typed reader added in network_capture.rs: parse_capture_line plus read_recent_capture_lines (missing file means missing true, empty means no lines, malformed skipped with a count, never fatal, never fabricated; no_data_line for the report). Note: the Dec 6 05:00 run already uses the corrected prompt (the cron fix is live now, before merge) — 433.4 verifies that run report is grounded.",
       "id": 433,
       "priority": "high",
-      "status": "pending",
+      "status": "in_progress",
       "subtasks": [
         {
           "dependencies": [],
@@ -11270,7 +11270,7 @@
             "433.1"
           ],
           "id": "433.2",
-          "status": "pending",
+          "status": "done",
           "title": "Fix the dispatch prompt: rewrite the 05:00 cron prompt (hourly cadence, named file logs/network_capture.log, what each summary line holds) and update the two task-390 test literals (envelope.rs, persona.rs) to the corrected prompt"
         },
         {
@@ -11278,7 +11278,7 @@
             "433.2"
           ],
           "id": "433.3",
-          "status": "pending",
+          "status": "done",
           "title": "Build: the nightly report reads logs/network_capture.log via read_log (last 24 hourly lines); a missing or empty log yields a clear no-capture-data line, never a filesystem hunt"
         },
         {
@@ -11294,7 +11294,7 @@
             "433.3"
           ],
           "id": "433.5",
-          "status": "pending",
+          "status": "done",
           "title": "Error checking: missing/empty/stale capture log is reported as no data (never fabricated), malformed lines are skipped with a count, never fatal"
         },
         {
@@ -11302,7 +11302,7 @@
             "433.3"
           ],
           "id": "433.6",
-          "status": "pending",
+          "status": "done",
           "title": "Cargo test coverage: unit tests for the prompt text (names the file and the hourly cadence) and the report reader (empty log, missing log, 24h of lines, malformed line skipped)"
         },
         {
@@ -11310,7 +11310,7 @@
             "433.3"
           ],
           "id": "433.7",
-          "status": "pending",
+          "status": "done",
           "title": "Documentation: the capture pipeline (hourly logger, single file, read_log path for the report) recorded in code comments (network_capture.rs, cron registry seed)"
         }
       ],

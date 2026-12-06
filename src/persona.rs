@@ -736,7 +736,7 @@ mod tests {
         // the payload and must never be dropped by composition.
         let _l = dir_lock();
         let _d = use_temp_dir("nightly390");
-        let task = "Compile the nightly network report from the continuous monitoring data collected over the last 24 hours (50-packet captures every 60 seconds on interface ens18). Summarize interface status and uptime, any packet errors, retransmissions, or dropped packets, latency or instability patterns, and an overall verdict on network health. Report the completed report back in this room.";
+        let task = "Compile the nightly network report from the hourly network-capture log at logs/network_capture.log on the R630 (one summary line per hour: timestamp, interface, pkts, retr, rst, dupack, ooo). Read the last 24 lines with the read_log tool. Summarize interface status and uptime, any packet errors, retransmissions, or dropped packets, latency or instability patterns, and an overall verdict on network health. If the log is missing or empty, say plainly there is no capture data — do not hunt the filesystem for capture files. Report the completed report back in this room.";
         // GIVEN the production chat-task-read role file:
         let mut allowlist: Vec<String> = Vec::new();
         allowlist.extend(

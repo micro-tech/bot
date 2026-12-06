@@ -561,14 +561,14 @@ mod tests {
         // accepted on Nov 26/27 but whose task text never reached the
         // sub-agent. The parse must carry the full task verbatim —
         // this locks the first link of the chain.
-        let nightly = r#"{"how": "llm", "to": "helix", "which": "desktop", "time": 600, "scope": "read", "task": "Compile the nightly network report from the continuous monitoring data collected over the last 24 hours (50-packet captures every 60 seconds on interface ens18). Summarize interface status and uptime, any packet errors, retransmissions, or dropped packets, latency or instability patterns, and an overall verdict on network health. Report the completed report back in this room."}"#;
+        let nightly = r#"{"how": "llm", "to": "helix", "which": "desktop", "time": 600, "scope": "read", "task": "Compile the nightly network report from the hourly network-capture log at logs/network_capture.log on the R630 (one summary line per hour: timestamp, interface, pkts, retr, rst, dupack, ooo). Read the last 24 lines with the read_log tool. Summarize interface status and uptime, any packet errors, retransmissions, or dropped packets, latency or instability patterns, and an overall verdict on network health. If the log is missing or empty, say plainly there is no capture data — do not hunt the filesystem for capture files. Report the completed report back in this room."}"#;
         assert_eq!(
             cmd(nightly),
             Parsed::Structured(Structured::Llm {
                 backend: LlmBackend::Desktop,
                 time_secs: Some(600),
                 scope: Scope::Read,
-                task: "Compile the nightly network report from the continuous monitoring data collected over the last 24 hours (50-packet captures every 60 seconds on interface ens18). Summarize interface status and uptime, any packet errors, retransmissions, or dropped packets, latency or instability patterns, and an overall verdict on network health. Report the completed report back in this room.".to_string(),
+                task: "Compile the nightly network report from the hourly network-capture log at logs/network_capture.log on the R630 (one summary line per hour: timestamp, interface, pkts, retr, rst, dupack, ooo). Read the last 24 lines with the read_log tool. Summarize interface status and uptime, any packet errors, retransmissions, or dropped packets, latency or instability patterns, and an overall verdict on network health. If the log is missing or empty, say plainly there is no capture data — do not hunt the filesystem for capture files. Report the completed report back in this room.".to_string(),
                 to: Some("helix".to_string()),
             })
         );

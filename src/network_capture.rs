@@ -26,6 +26,16 @@
 //!   appends nothing — the archive holds only real samples.
 //! - Fail-soft: any failure returns Err (the caller logs a warning);
 //!   nothing here panics or breaks Helix.
+//!
+//! Task 433: the 05:00 dispatch prompt used to describe "50-packet
+//! captures every 60 seconds" and name no file, so the backend hunted
+//! for per-minute capture files that never existed and the report came
+//! back inconclusive 7 days running. The logger is hourly into this
+//! one file; the prompt now names it and tells the backend to read
+//! the last 24 lines with `read_log`. `read_recent_capture_lines`
+//! is the typed reader for the same file: missing/empty yields a
+//! clear no-data result, malformed lines are skipped with a count,
+//! never fatal, never fabricated.
 
 use std::io;
 use std::path::Path;
@@ -227,6 +237,138 @@ pub fn append_capture_line(logs_dir: &Path, line: &str) -> io::Result<()> {
     let mut out = lines.join("\n");
     out.push('\n');
     std::fs::write(&path, out)
+}
+
+/// One parsed line of the capture log, with its timestamp.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CaptureLogLine {
+    pub timestamp: String,
+    pub summary: CaptureSummary,
+}
+
+/// The result of reading the capture log for the nightly report.
+/// Task 433: the report reads this file via `read_log`, never by
+/// hunting the filesystem for capture files that never existed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CaptureLogRead {
+    /// Parsed lines, oldest first, capped at the last `max_lines`.
+    pub lines: Vec<CaptureLogLine>,
+    /// Lines skipped as malformed (counted, never fatal).
+    pub skipped_malformed: usize,
+    /// True when the file did not exist at all.
+    pub missing: bool,
+}
+
+impl CaptureLogRead {
+    /// The one-line verdict the report prints when there is no data:
+    /// missing file, empty file, or nothing parsed. Never fabricated.
+    pub fn no_data_line(&self) -> Option<&'static str> {
+        if self.lines.is_empty() {
+            Some("no capture data: the hourly capture log is missing or empty")
+        } else {
+            None
+        }
+    }
+}
+
+/// Parse one capture-log line (`2026-11-21T05:00:00 ens18 pkts=14
+/// retr=0 rst=0 dupack=0 ooo=0`) into its timestamp + summary.
+/// `None` for anything that does not match the shape exactly: a
+/// missing key, an unknown key, or a non-numeric value.
+pub fn parse_capture_line(line: &str) -> Option<CaptureLogLine> {
+    let mut parts = line.split_whitespace();
+    let timestamp = parts.next()?;
+    let interface = parts.next()?;
+    let mut summary = CaptureSummary {
+        interface: interface.to_string(),
+        captured: 0,
+        retransmissions: 0,
+        resets: 0,
+        dup_acks: 0,
+        out_of_order: 0,
+    };
+    let mut seen: u8 = 0;
+    for kv in parts {
+        let (key, value) = kv.split_once('=')?;
+        let n: usize = value.parse().ok()?;
+        match key {
+            "pkts" => {
+                summary.captured = n;
+                seen |= 1;
+            }
+            "retr" => {
+                summary.retransmissions = n;
+                seen |= 2;
+            }
+            "rst" => {
+                summary.resets = n;
+                seen |= 4;
+            }
+            "dupack" => {
+                summary.dup_acks = n;
+                seen |= 8;
+            }
+            "ooo" => {
+                summary.out_of_order = n;
+                seen |= 16;
+            }
+            _ => return None,
+        }
+    }
+    if seen != 0b11111 {
+        return None;
+    }
+    Some(CaptureLogLine {
+        timestamp: timestamp.to_string(),
+        summary,
+    })
+}
+
+/// Read the last `max_lines` parsed lines of the capture log under
+/// `logs_dir`. Missing file → `missing: true`, no lines, no error.
+/// Empty file → no lines. Malformed lines are skipped and counted.
+/// Never fabricates data: a read with no lines is a no-data result,
+/// and the caller reports it as such (see `no_data_line`).
+pub fn read_recent_capture_lines(logs_dir: &Path, max_lines: usize) -> CaptureLogRead {
+    let path = logs_dir.join(CAPTURE_LOG_FILENAME);
+    let content = match std::fs::read_to_string(&path) {
+        Ok(c) => c,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            return CaptureLogRead {
+                lines: Vec::new(),
+                skipped_malformed: 0,
+                missing: true,
+            };
+        }
+        Err(_) => {
+            return CaptureLogRead {
+                lines: Vec::new(),
+                skipped_malformed: 0,
+                missing: false,
+            };
+        }
+    };
+    let mut lines = Vec::new();
+    let mut skipped = 0;
+    for raw in content.lines() {
+        let raw = raw.trim();
+        if raw.is_empty() {
+            continue;
+        }
+        match parse_capture_line(raw) {
+            Some(parsed) => lines.push(parsed),
+            None => skipped += 1,
+        }
+    }
+    if lines.len() > max_lines {
+        let drop = lines.len() - max_lines;
+        lines.drain(..drop);
+    }
+    CaptureLogRead {
+        lines,
+        skipped_malformed: skipped,
+        missing: false,
+    }
 }
 
 /// Run one MCP tool call on a blocking thread with a timeout.
@@ -529,6 +671,110 @@ mod tests {
             "newest kept is #49: {}",
             lines[47]
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // Task 433: the typed reader — parse round-trip, missing/empty,
+    // 24h of lines, malformed skipped with a count.
+    #[test]
+    fn parse_capture_line_round_trips_format_output() {
+        let s = CaptureSummary {
+            interface: "ens18".to_string(),
+            captured: 14,
+            retransmissions: 1,
+            resets: 2,
+            dup_acks: 3,
+            out_of_order: 4,
+        };
+        let line = format_capture_line(&s, "2026-11-21T05:00:00");
+        let parsed = parse_capture_line(&line).expect("a formatted line parses");
+        assert_eq!(parsed.timestamp, "2026-11-21T05:00:00");
+        assert_eq!(parsed.summary, s);
+        // Anything that does not match the shape exactly is malformed:
+        assert!(parse_capture_line("garbage line").is_none());
+        assert!(parse_capture_line("2026-11-21T05:00:00 ens18 pkts=14 retr=0").is_none());
+        assert!(parse_capture_line(
+            "2026-11-21T05:00:00 ens18 pkts=14 retr=0 rst=0 dupack=0 ooo=0 extra=1"
+        )
+        .is_none());
+        assert!(parse_capture_line(
+            "2026-11-21T05:00:00 ens18 pkts=x retr=0 rst=0 dupack=0 ooo=0"
+        )
+        .is_none());
+    }
+
+    #[test]
+    fn read_recent_capture_lines_missing_log_is_no_data() {
+        // GIVEN a logs dir with no capture file:
+        let dir = tmp_logs("read_missing");
+        // WHEN read:
+        let read = read_recent_capture_lines(&dir, 24);
+        // THEN it is a clear no-data result, not an error:
+        assert!(read.missing);
+        assert!(read.lines.is_empty());
+        assert_eq!(read.skipped_malformed, 0);
+        assert!(read.no_data_line().is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn read_recent_capture_lines_empty_log_is_no_data() {
+        // GIVEN an empty capture file:
+        let dir = tmp_logs("read_empty");
+        std::fs::write(dir.join(CAPTURE_LOG_FILENAME), "").unwrap();
+        // WHEN read:
+        let read = read_recent_capture_lines(&dir, 24);
+        // THEN no lines, not missing, no-data line set:
+        assert!(!read.missing);
+        assert!(read.lines.is_empty());
+        assert!(read.no_data_line().is_some());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn read_recent_capture_lines_returns_last_24_of_30() {
+        // GIVEN 30 hourly lines:
+        let dir = tmp_logs("read_24h");
+        let mut text = String::new();
+        for i in 0..30 {
+            text.push_str(&format!(
+                "2026-11-{}T{:02}:00:00 ens18 pkts={} retr=0 rst=0 dupack=0 ooo=0\n",
+                20 + i / 24,
+                i % 24,
+                i
+            ));
+        }
+        std::fs::write(dir.join(CAPTURE_LOG_FILENAME), text).unwrap();
+        // WHEN the last 24 are read:
+        let read = read_recent_capture_lines(&dir, 24);
+        // THEN exactly the newest 24 come back, oldest first:
+        assert_eq!(read.lines.len(), 24);
+        assert_eq!(read.lines[0].summary.captured, 6);
+        assert_eq!(read.lines[23].summary.captured, 29);
+        assert_eq!(read.skipped_malformed, 0);
+        assert!(read.no_data_line().is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn read_recent_capture_lines_skips_malformed_with_count() {
+        // GIVEN two good lines, one malformed, one blank:
+        let dir = tmp_logs("read_malformed");
+        std::fs::write(
+            dir.join(CAPTURE_LOG_FILENAME),
+            "2026-11-21T05:00:00 ens18 pkts=1 retr=0 rst=0 dupack=0 ooo=0\n\
+             this line is not a capture line\n\
+             \n\
+             2026-11-21T06:00:00 ens18 pkts=2 retr=0 rst=0 dupack=0 ooo=0\n",
+        )
+        .unwrap();
+        // WHEN read:
+        let read = read_recent_capture_lines(&dir, 24);
+        // THEN the good lines parse, the malformed one is counted:
+        assert_eq!(read.lines.len(), 2);
+        assert_eq!(read.skipped_malformed, 1);
+        assert_eq!(read.lines[0].summary.captured, 1);
+        assert_eq!(read.lines[1].summary.captured, 2);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

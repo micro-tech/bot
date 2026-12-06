@@ -313,7 +313,10 @@ fn default_routines() -> Vec<Routine> {
         // to poll (same shape as support-mail-watch). Ships ENABLED —
         // the tick is read-only and fail-soft, so there is nothing to
         // misconfigure. The load_or_seed merge carries it to
-        // deployments seeded by an older binary.
+        // deployments seeded by an older binary. Task 433: the nightly
+        // report reads this file via read_log (last 24 lines) — the
+        // 05:00 prompt names the file and the hourly cadence; there
+        // are no per-minute capture files.
         Routine {
             id: "network-capture-log".to_string(),
             name: "Network capture log (hourly)".to_string(),

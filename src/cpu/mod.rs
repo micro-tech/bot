@@ -2058,12 +2058,15 @@ fn is_counted_error_line(line: &str, now: chrono::NaiveDateTime) -> bool {
 /// Task 276: the shared scan behind check_error_logs_at, over an explicit
 /// path list so tests can point it at fixtures without HOME leaking in.
 /// Task 431: after dual-write the two logs are mirrors — the same line
-/// appears in both files. `total` and `recent` count each identical
-/// line ONCE (tracked in `seen`); the per-file entries still report
-/// each file's own counts, since they are per-file facts.
+/// appears in both files. `total` and `recent` merge per-line counts
+/// across files with MAX: each file holds a subset of the same stream,
+/// so the true count of a line is the largest per-file count. A line
+/// repeating WITHIN one file still counts each time (a repeating error
+/// is N occurrences, not one) — only the cross-file mirror collapses.
+/// Per-file entries still report each file's own counts.
 fn check_error_logs_in(paths: &[std::path::PathBuf], now: chrono::NaiveDateTime) -> ErrorFindings {
-    let mut findings = ErrorFindings::default();
-    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
+    // Pass 1: counted lines per file (missing files skipped, as before).
+    let mut per_file: Vec<(String, Vec<String>, usize)> = Vec::new();
     for path in paths {
         let Ok(content) = std::fs::read_to_string(path) else {
             continue;
@@ -2073,23 +2076,43 @@ fn check_error_logs_in(paths: &[std::path::PathBuf], now: chrono::NaiveDateTime)
             .map(str::trim)
             .filter(|l| !l.is_empty())
             .collect();
-        let counted: Vec<&&str> = lines
+        let counted: Vec<String> = lines
             .iter()
             .filter(|l| is_counted_error_line(l, now))
+            .map(|l| l.to_string())
             .collect();
-        // Task 431: only lines not already seen in an earlier file
-        // (the mirror) count toward the total and the recent list.
-        let fresh: Vec<&&str> = counted
-            .iter()
-            .filter(|l| seen.insert(l.to_string()))
-            .copied()
-            .collect();
-        findings.total += fresh.len();
+        per_file.push((path.display().to_string(), counted, lines.len()));
+    }
+    // The true count of each distinct line is its largest per-file
+    // count (the mirror merge).
+    let mut max_count: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for (_, counted, _) in &per_file {
+        let mut file_counts: std::collections::HashMap<&str, usize> =
+            std::collections::HashMap::new();
+        for line in counted {
+            *file_counts.entry(line.as_str()).or_default() += 1;
+        }
+        for (line, count) in file_counts {
+            let entry = max_count.entry(line.to_string()).or_default();
+            *entry = (*entry).max(count);
+        }
+    }
+    // Pass 2: assemble. `total` is the sum of the merged counts; each
+    // line may appear in `recent` at most its merged count times.
+    let mut findings = ErrorFindings::default();
+    findings.total = max_count.values().sum();
+    let mut emitted: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
+    for (path, counted, total_lines) in &per_file {
         findings
             .files
-            .push((path.display().to_string(), counted.len(), lines.len()));
-        for line in fresh.iter().rev().take(5) {
-            findings.recent.push(truncate_200(line).to_string());
+            .push((path.clone(), counted.len(), *total_lines));
+        for line in counted.iter().rev().take(5) {
+            let allowed = max_count[line.as_str()];
+            let used = emitted.entry(line.clone()).or_default();
+            if *used < allowed {
+                findings.recent.push(truncate_200(line).to_string());
+                *used += 1;
+            }
         }
     }
     findings
