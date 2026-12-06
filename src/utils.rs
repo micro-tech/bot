@@ -32,7 +32,9 @@ pub(crate) fn set_runtime_dir(dir: PathBuf) {
 
 /// The runtime error-log path, when a runtime dir is known.
 pub(crate) fn runtime_error_log_path() -> Option<PathBuf> {
-    RUNTIME_DIR.get().map(|d| d.join("logs").join("error_log.md"))
+    RUNTIME_DIR
+        .get()
+        .map(|d| d.join("logs").join("error_log.md"))
 }
 
 /// The home Helix logs dir (`~/.helix/logs` on Linux/macOS,

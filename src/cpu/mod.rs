@@ -1217,11 +1217,7 @@ where
     /// brief (rule 5). 1800s matches the evaluator cargo timeout
     /// (`EVAL_CARGO_TIMEOUT`, 30 min) and is inside run_shell's
     /// 3600s clamp.
-    async fn nightly_shell_timeout(
-        &self,
-        command: String,
-        timeout_secs: Option<u64>,
-    ) -> String {
+    async fn nightly_shell_timeout(&self, command: String, timeout_secs: Option<u64>) -> String {
         let args = nightly_shell_args(&command, timeout_secs);
         tokio::task::spawn_blocking(move || crate::tools::execute("run_shell", &args))
             .await
@@ -3293,20 +3289,13 @@ mod nightly_tests {
         let recent = chrono::Local::now().format("%Y-%m-%d %I:%M:%S %p");
         // The same two error lines in both files, plus one line only
         // in the second file.
-        let shared = format!(
-            "[{recent}] ERROR: shared boom\n[{recent}] Failed to publish: x\n"
-        );
+        let shared = format!("[{recent}] ERROR: shared boom\n[{recent}] Failed to publish: x\n");
         let runtime = log_dir.join("error_log.md");
         std::fs::write(&runtime, &shared).unwrap();
         let home = log_dir.join("home_error_log.md");
-        std::fs::write(
-            &home,
-            format!("{shared}[{recent}] ERROR: home only\n"),
-        )
-        .unwrap();
+        std::fs::write(&home, format!("{shared}[{recent}] ERROR: home only\n")).unwrap();
 
-        let findings =
-            check_error_logs_in(&[runtime, home], chrono::Local::now().naive_local());
+        let findings = check_error_logs_in(&[runtime, home], chrono::Local::now().naive_local());
 
         // 3 distinct lines, not 5 (the two shared lines counted once).
         assert_eq!(findings.total, 3);

@@ -693,14 +693,16 @@ mod tests {
         // Anything that does not match the shape exactly is malformed:
         assert!(parse_capture_line("garbage line").is_none());
         assert!(parse_capture_line("2026-11-21T05:00:00 ens18 pkts=14 retr=0").is_none());
-        assert!(parse_capture_line(
-            "2026-11-21T05:00:00 ens18 pkts=14 retr=0 rst=0 dupack=0 ooo=0 extra=1"
-        )
-        .is_none());
-        assert!(parse_capture_line(
-            "2026-11-21T05:00:00 ens18 pkts=x retr=0 rst=0 dupack=0 ooo=0"
-        )
-        .is_none());
+        assert!(
+            parse_capture_line(
+                "2026-11-21T05:00:00 ens18 pkts=14 retr=0 rst=0 dupack=0 ooo=0 extra=1"
+            )
+            .is_none()
+        );
+        assert!(
+            parse_capture_line("2026-11-21T05:00:00 ens18 pkts=x retr=0 rst=0 dupack=0 ooo=0")
+                .is_none()
+        );
     }
 
     #[test]
