@@ -369,19 +369,19 @@ fn process_message(
             cfg.asus_user.clone().unwrap_or_default(),
             cfg.asus_key_path.clone().unwrap_or_default(),
         );
-        return run_and_reply(
+        return run_and_reply(RunAndReplyArgs {
             tools,
             cfg,
-            &msg.sender,
-            Target::Asus,
-            &command_text,
-            cfg.command_timeout_secs,
-            || {
+            sender: &msg.sender,
+            target: Target::Asus,
+            command_text: &command_text,
+            timeout_secs: cfg.command_timeout_secs,
+            validate: || {
                 let argv = executor::parse_command(&command_text)?;
                 asus::check_asus_command(&argv)?;
                 Ok(argv)
             },
-            |words| {
+            run: |words| {
                 asus::run_asus_command(
                     ssh_bin,
                     &key,
@@ -392,29 +392,29 @@ fn process_message(
                     cfg.max_output_bytes,
                 )
             },
-        );
+        });
     }
     // 4b. Local target.
-    run_and_reply(
+    run_and_reply(RunAndReplyArgs {
         tools,
         cfg,
-        &msg.sender,
-        Target::Local,
-        &command_text,
-        cfg.command_timeout_secs,
-        || {
+        sender: &msg.sender,
+        target: Target::Local,
+        command_text: &command_text,
+        timeout_secs: cfg.command_timeout_secs,
+        validate: || {
             let argv = executor::parse_command(&command_text)?;
             executor::check_local_command(&argv)?;
             Ok(argv)
         },
-        |words| {
+        run: |words| {
             executor::run_command_with_timeout(
                 words,
                 Duration::from_secs(cfg.command_timeout_secs),
                 cfg.max_output_bytes,
             )
         },
-    )
+    })
 }
 
 /// Shared execute→reply path for local and ASUS targets. `validate`
@@ -460,19 +460,19 @@ fn dispatch_structured(
                     cfg.asus_user.clone().unwrap_or_default(),
                     cfg.asus_key_path.clone().unwrap_or_default(),
                 );
-                return run_and_reply(
+                return run_and_reply(RunAndReplyArgs {
                     tools,
                     cfg,
-                    &msg.sender,
-                    Target::Asus,
-                    &command,
+                    sender: &msg.sender,
+                    target: Target::Asus,
+                    command_text: &command,
                     timeout_secs,
-                    || {
+                    validate: || {
                         let argv = executor::parse_command(&command)?;
                         asus::check_asus_command(&argv)?;
                         Ok(argv)
                     },
-                    |words| {
+                    run: |words| {
                         asus::run_asus_command(
                             ssh_bin,
                             &key,
@@ -483,28 +483,28 @@ fn dispatch_structured(
                             cfg.max_output_bytes,
                         )
                     },
-                );
+                });
             }
-            run_and_reply(
+            run_and_reply(RunAndReplyArgs {
                 tools,
                 cfg,
-                &msg.sender,
-                Target::Local,
-                &command,
+                sender: &msg.sender,
+                target: Target::Local,
+                command_text: &command,
                 timeout_secs,
-                || {
+                validate: || {
                     let argv = executor::parse_command(&command)?;
                     executor::check_local_command(&argv)?;
                     Ok(argv)
                 },
-                |words| {
+                run: |words| {
                     executor::run_command_with_timeout(
                         words,
                         Duration::from_secs(timeout_secs),
                         cfg.max_output_bytes,
                     )
                 },
-            )
+            })
         }
         envelope::Structured::Llm {
             backend,
@@ -513,17 +513,17 @@ fn dispatch_structured(
             task,
             to: _,
         } => {
-            task_handler::submit_llm_task(
+            task_handler::submit_llm_task(task_handler::SubmitLlmTaskArgs {
                 tools,
                 cfg,
                 runtime_dir,
-                &msg.sender,
-                msg.id,
+                sender: &msg.sender,
+                hub_id: msg.id,
                 backend,
-                time_secs.unwrap_or(task_handler::DEFAULT_LLM_TIME_SECS),
+                time_secs: time_secs.unwrap_or(task_handler::DEFAULT_LLM_TIME_SECS),
                 scope,
-                &task,
-            );
+                task: &task,
+            });
             Slot::Command
         }
         envelope::Structured::Mcp {
@@ -554,17 +554,38 @@ fn dispatch_structured(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn run_and_reply(
-    tools: &ResolvedChatTools,
-    cfg: &ChatCommandConfig,
-    sender: &str,
+/// Bundled arguments for `run_and_reply` (task 389: the two `impl FnOnce`
+/// closures stay generic so call sites keep passing inline closures).
+struct RunAndReplyArgs<'a, V, R>
+where
+    V: FnOnce() -> Result<Vec<String>, String>,
+    R: FnOnce(&[String]) -> std::io::Result<executor::ExecutionOutcome>,
+{
+    tools: &'a ResolvedChatTools,
+    cfg: &'a ChatCommandConfig,
+    sender: &'a str,
     target: Target,
-    command_text: &str,
+    command_text: &'a str,
     timeout_secs: u64,
-    validate: impl FnOnce() -> Result<Vec<String>, String>,
-    run: impl FnOnce(&[String]) -> std::io::Result<executor::ExecutionOutcome>,
-) -> Slot {
+    validate: V,
+    run: R,
+}
+
+fn run_and_reply<V, R>(args: RunAndReplyArgs<'_, V, R>) -> Slot
+where
+    V: FnOnce() -> Result<Vec<String>, String>,
+    R: FnOnce(&[String]) -> std::io::Result<executor::ExecutionOutcome>,
+{
+    let RunAndReplyArgs {
+        tools,
+        cfg,
+        sender,
+        target,
+        command_text,
+        timeout_secs,
+        validate,
+        run,
+    } = args;
     let target_name = match target {
         Target::Local => "local",
         Target::Asus => "asus",

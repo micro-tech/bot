@@ -307,7 +307,7 @@ mod tests {
     /// Run a closure with the drafts dir pointed at a temp dir.
     /// Serialized on the test env lock; the runtime-dir override is
     /// process-global.
-    fn with_drafts_dir(name: &str) -> std::sync::MutexGuard<'static, ()> {
+    fn with_drafts_dir(name: &str) -> crate::tools::subagent_tool::TestEnvGuard {
         let guard = crate::tools::subagent_tool::test_env_lock();
         let dir = test_dir(name);
         super::super::override_runtime_dir_for_tests(dir);

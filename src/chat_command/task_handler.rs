@@ -581,18 +581,31 @@ fn post_body(tools: &ResolvedChatTools, room: &str, chunk_bytes: usize, body: &s
 /// Accept an LLM task from the tick: ensure the scope-role file,
 /// then run now or queue, posting exactly one reply (ACK, queued /
 /// busy, or rejection). Never blocks on the agent run.
-#[allow(clippy::too_many_arguments)]
-pub fn submit_llm_task(
-    tools: &ResolvedChatTools,
-    cfg: &ChatCommandConfig,
-    runtime_dir: &Path,
-    sender: &str,
-    hub_id: i64,
-    backend: LlmBackend,
-    time_secs: u64,
-    scope: Scope,
-    task: &str,
-) {
+/// Bundled arguments for `submit_llm_task` (task 389).
+pub struct SubmitLlmTaskArgs<'a> {
+    pub tools: &'a ResolvedChatTools,
+    pub cfg: &'a ChatCommandConfig,
+    pub runtime_dir: &'a Path,
+    pub sender: &'a str,
+    pub hub_id: i64,
+    pub backend: LlmBackend,
+    pub time_secs: u64,
+    pub scope: Scope,
+    pub task: &'a str,
+}
+
+pub fn submit_llm_task(args: SubmitLlmTaskArgs<'_>) {
+    let SubmitLlmTaskArgs {
+        tools,
+        cfg,
+        runtime_dir,
+        sender,
+        hub_id,
+        backend,
+        time_secs,
+        scope,
+        task,
+    } = args;
     let role = role_for(&scope);
     let allowlist = allowlist_for(&scope);
     let role_path = runtime_dir.join("agents").join(format!("{role}.md"));

@@ -254,7 +254,7 @@ mod tests {
         }
     }
 
-    fn with_env(name: &str) -> std::sync::MutexGuard<'static, ()> {
+    fn with_env(name: &str) -> crate::tools::subagent_tool::TestEnvGuard {
         let guard = crate::tools::subagent_tool::test_env_lock();
         let dir = std::env::temp_dir().join(name);
         let _ = std::fs::remove_dir_all(&dir);
@@ -366,7 +366,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[allow(clippy::await_holding_lock)]
     async fn draft_reply_with_stubbed_subagent_stages_draft() {
         // Task 258.4: no Gemini API key needed — the sub-agent dispatch is stubbed.
         let _g = with_env("helix-drafter-test-stub");

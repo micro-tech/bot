@@ -39,7 +39,7 @@ mod tests {
     /// Install an enabled config + a fake-driver session, returning the
     /// test-env lock guard. The overrides are process-global, so tests
     /// that install them must serialize (same pattern as mcp_client).
-    fn fake_browser() -> (std::sync::MutexGuard<'static, ()>, Arc<FakeDriver>) {
+    fn fake_browser() -> (crate::tools::subagent_tool::TestEnvGuard, Arc<FakeDriver>) {
         let guard = crate::tools::subagent_tool::test_env_lock();
         crate::io::browser::clear_test_overrides();
         crate::io::browser::override_config_for_tests(BrowserConfig {

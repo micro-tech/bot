@@ -23,6 +23,7 @@ pub mod network_capture; // task 376: hourly network capture log (24h archive)
 pub mod okf;
 pub mod persona;
 pub mod planning;
+pub mod quota_guard; // task 424: workspace disk-quota guard (probe + stale-target cleanup)
 pub mod reasoning;
 pub mod router;
 pub mod security;

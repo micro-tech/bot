@@ -34,9 +34,13 @@ Reconciled dead code (361):
 - `SkillMarketplace` (`marketplace.rs`) is metadata-only (publish /
   discover / install of `SkillMetadata`); it loads no code, is never
   instantiated, and is NOT the skill system.
-- `sandbox.rs` is a 5-line placeholder with no real sandbox (no WASM,
-  no isolation). Do not claim a sandbox exists. A full sandbox is a
-  prerequisite for any self-deployment — see 366.
+- `sandbox.rs` is the process-level sandbox (task 368): argv-only spawn,
+  fresh temp cwd, scrubbed env, Unix rlimits, timeout with process-group
+  kill, output caps, stdin JSON in / stdout JSON out. It does NOT block
+  same-UID absolute-path reads or outbound network — see
+  `docs/sandbox-design.md` for the honest limits. WASM is the documented
+  target for true no-escape. A full sandbox is still a prerequisite for
+  any self-deployment — see 366.
 
 ## 362 — Loop drafting path
 
@@ -176,11 +180,13 @@ The ordered minimum before John merges a self-authored skill:
 machine checks and reports the human checks as `PendingHuman` — it
 enforces nothing; enforcement stays in `phase3_gate`.
 
-**A full sandbox IS a prerequisite for any self-deployment.** Until
-one exists, every self-authored skill goes through John's merge tap.
-No full sandbox is designed here — that is a separate follow-up
-workstream, filed as task 368 in the task list (pending, high
-priority). The loop never self-deploys by construction.
+**A full sandbox IS a prerequisite for any self-deployment.** A
+process-level sandbox now exists (task 368, `src/skills/sandbox.rs`,
+design in `docs/sandbox-design.md`) — it bounds buggy / runaway skills
+but does NOT block same-UID absolute-path reads or outbound network, so
+it is not yet a full sandbox in the WASM sense. Until a full sandbox
+(or John's explicit call) exists, every self-authored skill still goes
+through John's merge tap. The loop never self-deploys by construction.
 
 ## 367 — Live drill (John's side)
 

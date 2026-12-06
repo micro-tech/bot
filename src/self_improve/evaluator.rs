@@ -445,16 +445,27 @@ pub fn sweep_stale_worktrees(root: &Path, now_ms: u64, max_age_ms: u64) -> Vec<S
 /// report JSON) and persisted via upsert. On `Err`, no evaluation
 /// happened (cap, lock, worktree/commit failure) and the record is
 /// untouched — the caller decides whether to retry.
-#[allow(clippy::too_many_arguments)]
-pub fn evaluate_proposal(
-    repo: &Path,
-    rt_dir: &Path,
-    cfg: &crate::self_improve::SelfImproveConfig,
-    proposal: &mut ProposalRecord,
-    diff_files: &[DiffFile],
-    runner: &mut dyn TestRunner,
-    now_ms: u64,
-) -> Result<EvalReport, String> {
+/// Bundled arguments for `evaluate_proposal` (task 389).
+pub struct EvaluateProposalArgs<'a> {
+    pub repo: &'a Path,
+    pub rt_dir: &'a Path,
+    pub cfg: &'a crate::self_improve::SelfImproveConfig,
+    pub proposal: &'a mut ProposalRecord,
+    pub diff_files: &'a [DiffFile],
+    pub runner: &'a mut dyn TestRunner,
+    pub now_ms: u64,
+}
+
+pub fn evaluate_proposal(args: EvaluateProposalArgs<'_>) -> Result<EvalReport, String> {
+    let EvaluateProposalArgs {
+        repo,
+        rt_dir,
+        cfg,
+        proposal,
+        diff_files,
+        runner,
+        now_ms,
+    } = args;
     let started = std::time::Instant::now();
     // Pre-eval rejections: no diff, or over the line cap. No worktree
     // is created and no test runs for either.
@@ -655,7 +666,15 @@ pub fn evaluate_oldest_proposal(
         return Ok(None);
     }
     let diff = record.diff_files.clone();
-    let report = evaluate_proposal(repo, rt_dir, cfg, &mut record, &diff, runner, now_ms)?;
+    let report = evaluate_proposal(EvaluateProposalArgs {
+        repo,
+        rt_dir,
+        cfg,
+        proposal: &mut record,
+        diff_files: &diff,
+        runner,
+        now_ms,
+    })?;
     Ok(Some(report))
 }
 
@@ -973,8 +992,16 @@ mod tests {
             content: "line one\nline two\nline three\n".to_string(),
         }];
         let mut runner = FakeRunner::passing();
-        let report =
-            evaluate_proposal(&repo, &rt, &cfg, &mut p, &diff, &mut runner, 5_000).unwrap();
+        let report = evaluate_proposal(EvaluateProposalArgs {
+            repo: &repo,
+            rt_dir: &rt,
+            cfg: &cfg,
+            proposal: &mut p,
+            diff_files: &diff,
+            runner: &mut runner,
+            now_ms: 5_000,
+        })
+        .unwrap();
         assert!(report.passed);
         assert!(!report.promoted, "gate closed must never promote");
         assert_eq!(report.promotion_reason, "eval-set-not-approved");
@@ -1018,8 +1045,16 @@ mod tests {
             content: "changed\n".to_string(),
         }];
         let mut runner = FakeRunner::failing_subset();
-        let report =
-            evaluate_proposal(&repo, &rt, &cfg, &mut p, &diff, &mut runner, 5_000).unwrap();
+        let report = evaluate_proposal(EvaluateProposalArgs {
+            repo: &repo,
+            rt_dir: &rt,
+            cfg: &cfg,
+            proposal: &mut p,
+            diff_files: &diff,
+            runner: &mut runner,
+            now_ms: 5_000,
+        })
+        .unwrap();
         assert!(!report.passed);
         assert!(!report.promoted);
         assert_eq!(report.promotion_reason, "subset-failed");
@@ -1048,8 +1083,16 @@ mod tests {
             content: "x\n".to_string(),
         }];
         let mut runner = FakeRunner::passing();
-        let report =
-            evaluate_proposal(&repo, &rt, &cfg, &mut p, &diff, &mut runner, 5_000).unwrap();
+        let report = evaluate_proposal(EvaluateProposalArgs {
+            repo: &repo,
+            rt_dir: &rt,
+            cfg: &cfg,
+            proposal: &mut p,
+            diff_files: &diff,
+            runner: &mut runner,
+            now_ms: 5_000,
+        })
+        .unwrap();
         assert!(report.passed);
         assert!(!report.promoted);
         assert_eq!(report.promotion_reason, "eval-set-not-approved");
@@ -1070,8 +1113,16 @@ mod tests {
             content: "x\n".to_string(),
         }];
         let mut runner = FakeRunner::passing();
-        let report =
-            evaluate_proposal(&repo, &rt, &cfg, &mut p, &diff, &mut runner, 5_000).unwrap();
+        let report = evaluate_proposal(EvaluateProposalArgs {
+            repo: &repo,
+            rt_dir: &rt,
+            cfg: &cfg,
+            proposal: &mut p,
+            diff_files: &diff,
+            runner: &mut runner,
+            now_ms: 5_000,
+        })
+        .unwrap();
         assert!(report.passed);
         assert!(report.promoted);
         assert_eq!(report.promotion_reason, "ok");
@@ -1097,8 +1148,16 @@ mod tests {
             content: "x\n".to_string(),
         }];
         let mut runner = FakeRunner::passing();
-        let report =
-            evaluate_proposal(&repo, &rt, &cfg, &mut p, &diff, &mut runner, 5_000).unwrap();
+        let report = evaluate_proposal(EvaluateProposalArgs {
+            repo: &repo,
+            rt_dir: &rt,
+            cfg: &cfg,
+            proposal: &mut p,
+            diff_files: &diff,
+            runner: &mut runner,
+            now_ms: 5_000,
+        })
+        .unwrap();
         assert!(report.promoted);
         assert!(!p.eval_branch.is_empty());
         assert!(p.eval_branch.starts_with("self-improve/"));
@@ -1134,8 +1193,16 @@ mod tests {
             content: "x\n".to_string(),
         }];
         let mut runner = FakeRunner::passing();
-        let report =
-            evaluate_proposal(&repo, &rt, &cfg, &mut p, &diff, &mut runner, 5_000).unwrap();
+        let report = evaluate_proposal(EvaluateProposalArgs {
+            repo: &repo,
+            rt_dir: &rt,
+            cfg: &cfg,
+            proposal: &mut p,
+            diff_files: &diff,
+            runner: &mut runner,
+            now_ms: 5_000,
+        })
+        .unwrap();
         assert!(!report.promoted);
         assert!(p.eval_branch.is_empty());
         let branches = git(&["branch", "--format=%(refname:short)"], &repo);
@@ -1159,7 +1226,15 @@ mod tests {
             content: big,
         }];
         let mut runner = FakeRunner::passing();
-        let r = evaluate_proposal(&repo, &rt, &cfg, &mut p, &diff, &mut runner, 5_000);
+        let r = evaluate_proposal(EvaluateProposalArgs {
+            repo: &repo,
+            rt_dir: &rt,
+            cfg: &cfg,
+            proposal: &mut p,
+            diff_files: &diff,
+            runner: &mut runner,
+            now_ms: 5_000,
+        });
         assert!(r.is_err());
         assert!(r.unwrap_err().contains("exceeds the 500-line cap"));
         assert!(
@@ -1188,7 +1263,15 @@ mod tests {
             content: "x\n".to_string(),
         }];
         let mut runner = FakeRunner::passing();
-        let r = evaluate_proposal(&repo, &rt, &cfg, &mut p, &diff, &mut runner, 5_000);
+        let r = evaluate_proposal(EvaluateProposalArgs {
+            repo: &repo,
+            rt_dir: &rt,
+            cfg: &cfg,
+            proposal: &mut p,
+            diff_files: &diff,
+            runner: &mut runner,
+            now_ms: 5_000,
+        });
         assert!(r.is_err());
         assert!(r.unwrap_err().contains("already running"));
         assert!(!runner.subset_called);
@@ -1232,7 +1315,15 @@ mod tests {
             content: "evil\n".to_string(),
         }];
         let mut runner = FakeRunner::passing();
-        let r = evaluate_proposal(&repo, &rt, &cfg, &mut p, &diff, &mut runner, 5_000);
+        let r = evaluate_proposal(EvaluateProposalArgs {
+            repo: &repo,
+            rt_dir: &rt,
+            cfg: &cfg,
+            proposal: &mut p,
+            diff_files: &diff,
+            runner: &mut runner,
+            now_ms: 5_000,
+        });
         assert!(r.is_err());
         assert!(!dir.join("evil.txt").exists());
         let _ = std::fs::remove_dir_all(&dir);

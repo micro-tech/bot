@@ -21,12 +21,15 @@
 //! only John can pass them, by reading and by merging.
 //!
 //! Sandbox prerequisite: a FULL sandbox IS a prerequisite for any
-//! self-deployment. Until one exists, every self-authored skill goes
-//! through John's merge tap — the loop never self-deploys by
-//! construction (no code path here writes the live tree, opens a PR
-//! without the gate, or merges anything). No full sandbox is designed
-//! here: that is a separate follow-up workstream, filed as task 368
-//! in the task list (pending, high priority).
+//! self-deployment. A process-level sandbox now exists (task 368,
+//! `src/skills/sandbox.rs`, design in `docs/sandbox-design.md`) — it
+//! bounds buggy / runaway skills but does NOT block same-UID
+//! absolute-path reads or outbound network, so it is not yet a full
+//! sandbox in the WASM sense. Until a full sandbox (or John's explicit
+//! call) exists, every self-authored skill still goes through John's
+//! merge tap — the loop never self-deploys by construction (no code
+//! path here writes the live tree, opens a PR without the gate, or
+//! merges anything).
 
 use crate::self_improve::audit::{AuditOutcome, AuditReport, audit_outcome};
 use crate::self_improve::evaluator::EvalReport;

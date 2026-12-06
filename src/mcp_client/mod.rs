@@ -307,7 +307,7 @@ mod tests {
     /// guard: overrides are process-global (task 256 seams), so tests that
     /// install them must serialize. Bind the return value (`let _lock =`)
     /// to hold it for the whole test body.
-    fn disabled_test_config() -> std::sync::MutexGuard<'static, ()> {
+    fn disabled_test_config() -> crate::tools::subagent_tool::TestEnvGuard {
         let guard = crate::tools::subagent_tool::test_env_lock();
         clear_test_overrides();
         override_config_for_tests(McpConfig::default());

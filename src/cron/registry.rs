@@ -61,6 +61,18 @@ impl Routine {
     }
 }
 
+/// Patch for `RoutineRegistry::update` (task 389). Every field is optional;
+/// `None` means "leave unchanged". `Default` is the all-`None` (no-op) patch.
+#[derive(Default)]
+pub struct RoutineUpdate<'a> {
+    pub name: Option<&'a str>,
+    pub schedule: Option<&'a str>,
+    pub agent_role: Option<&'a str>,
+    pub task: Option<&'a str>,
+    pub backend: Option<&'a str>,
+    pub enabled: Option<bool>,
+}
+
 fn default_routine_backend() -> String {
     "auto".to_string()
 }
@@ -576,17 +588,15 @@ impl RoutineRegistry {
     /// Patch a routine's fields by id. `None` = leave unchanged. A supplied
     /// schedule/backend is validated. Persists. Returns the updated routine
     /// or an error string.
-    #[allow(clippy::too_many_arguments)]
-    pub fn update(
-        &mut self,
-        id: &str,
-        name: Option<&str>,
-        schedule: Option<&str>,
-        agent_role: Option<&str>,
-        task: Option<&str>,
-        backend: Option<&str>,
-        enabled: Option<bool>,
-    ) -> Result<Routine, String> {
+    pub fn update(&mut self, id: &str, patch: RoutineUpdate<'_>) -> Result<Routine, String> {
+        let RoutineUpdate {
+            name,
+            schedule,
+            agent_role,
+            task,
+            backend,
+            enabled,
+        } = patch;
         let idx = self
             .routines
             .iter()
@@ -837,7 +847,6 @@ mod registry_tests {
     }
 
     #[tokio::test]
-    #[allow(clippy::await_holding_lock)]
     async fn cron_agent_job_end_to_end_via_stub() {
         // Task 218.3 (headless): an every-2m routine carrying an agent payload
         // fires, the payload reaches the shared dispatch helper, and a
@@ -1472,12 +1481,14 @@ mod registry_tests {
         let u = reg
             .update(
                 &r.id,
-                Some("New name"),
-                Some("daily 09:30"),
-                None,
-                Some("Do things."),
-                Some("gemini"),
-                Some(false),
+                RoutineUpdate {
+                    name: Some("New name"),
+                    schedule: Some("daily 09:30"),
+                    task: Some("Do things."),
+                    backend: Some("gemini"),
+                    enabled: Some(false),
+                    ..Default::default()
+                },
             )
             .expect("update");
         assert_eq!(u.name, "New name");
@@ -1487,17 +1498,29 @@ mod registry_tests {
         assert!(!u.enabled);
         // Partial update keeps untouched fields.
         let u2 = reg
-            .update(&r.id, None, None, None, None, None, None)
+            .update(&r.id, RoutineUpdate::default())
             .expect("noop update");
         assert_eq!(u2.name, "New name");
         // Bad schedule / unknown id rejected.
         assert!(
-            reg.update(&r.id, None, Some("never"), None, None, None, None)
-                .is_err()
+            reg.update(
+                &r.id,
+                RoutineUpdate {
+                    schedule: Some("never"),
+                    ..Default::default()
+                }
+            )
+            .is_err()
         );
         assert!(
-            reg.update("nope", Some("x"), None, None, None, None, None)
-                .is_err()
+            reg.update(
+                "nope",
+                RoutineUpdate {
+                    name: Some("x"),
+                    ..Default::default()
+                }
+            )
+            .is_err()
         );
         let _ = std::fs::remove_file(&path);
     }

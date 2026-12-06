@@ -7069,38 +7069,38 @@
       "id": 340,
       "title": "Artifact retention: cap artifacts dir (nightly cleanup)",
       "description": "Later task (NOT in the morning-PR critical path): artifacts/ grows without bound since every chart/map is a file. Add a nightly cleanup that deletes artifacts older than 30 days (or keeps the newest 100, whichever is smaller) and logs the count.",
-      "status": "pending",
+      "status": "done",
       "dependencies": [
         335
       ],
       "priority": "medium",
-      "details": "Reuse the nightly_maintenance seeded routine (task 314). Config: [artifacts] max_age_days = 30, max_files = 100 (defaults; 0 = keep forever). Never delete files younger than max_age; log deletions. Unit test with a temp dir (old file deleted, new file kept, cap respected).",
+      "details": "Reuse the nightly_maintenance seeded routine (task 314). Config: [artifacts] max_age_days = 30, max_files = 100 (defaults; 0 = keep forever). Never delete files younger than max_age; log deletions. Unit test with a temp dir (old file deleted, new file kept, cap respected). RESOLVED Dec 6 (Ranger, batch commit): new src/config/artifacts.rs (ArtifactsConfig, [artifacts] max_age_days=30 / max_files=100, 0=keep forever) loaded in main.rs; prune_artifacts_dir in src/tools/file_tools.rs hooked into Cpu::nightly_maintenance (prunes runtime_dir/artifacts, logs counts when deletions > 0, logs failures); [artifacts] section added to example.config.toml. Semantics resolved: retained = younger than max_age AND among the newest max_files (description's 'whichever is smaller'); the age pass alone never deletes a young file, the cap only ever deletes the oldest files. Missing dir prunes to zero stats (fail-soft); files whose mtime cannot be read are kept; subdirs are skipped; a failed removal counts the file as kept. CAVEAT: write_artifact_file writes CWD-relative artifacts/ while the prune resolves against runtime_dir; they coincide in production (WorkingDirectory=/home/cobble/helix). Cpu::new grew an 8th param, which tripped clippy::too_many_arguments, so its params are now bundled in a CpuArgs struct (same rule task 389 applied elsewhere; no allow added). Tests: 4 prune unit tests + 2 config tests + 1 nightly-routine wiring test, all green; clippy -D warnings clean; fmt clean.",
       "subtasks": [
         {
           "id": "340.1",
-          "status": "pending",
+          "status": "done",
           "title": "Cleanup routine + config knobs + logging"
         },
         {
           "id": "340.2",
-          "status": "pending",
+          "status": "done",
           "title": "Unit test with temp dir (old deleted, new kept, cap respected)"
         },
         {
           "id": "340.3",
-          "status": "pending",
+          "status": "done",
           "title": "Error checking: backfilled by M29 (task-list hygiene)"
         },
         {
           "dependencies": ["340.3"],
           "id": "340.4",
-          "status": "pending",
+          "status": "done",
           "title": "Cargo test coverage: backfilled by M29 (task-list hygiene)"
         },
         {
           "dependencies": ["340.4"],
           "id": "340.5",
-          "status": "pending",
+          "status": "done",
           "title": "Documentation: backfilled by M29 (task-list hygiene)"
         }
       ],
@@ -7110,21 +7110,21 @@
       "id": 341,
       "title": "Network map v2: overlay live hosts from wire capture",
       "description": "Later task (NOT in the morning-PR critical path): the v1 map (task 338) shows interfaces only. Add a live-host overlay: run wire capture (short, e.g. 30s) and list distinct source hosts seen, then add them as nodes on the map with a 'seen in traffic' badge. BLOCKED on capture being live-tested on the R630 first (not yet done — needs sudo usermod -a -G wireshark cobble + Helix restart; interfaces and analyze_pcap do not need it).",
-      "status": "pending",
+      "status": "in_progress",
       "dependencies": [
         338
       ],
       "priority": "medium",
-      "details": "Extend create_network_map (or add a capture_hosts step before it): call wire capture for a bounded window, parse distinct source IPs/MACs, add them as map nodes. Keep the capture window short and the host count capped so the SVG stays readable. If capture is unavailable (permissions), fall back to the interfaces-only map and say so in the return string.",
+      "details": "Extend create_network_map (or add a capture_hosts step before it): call wire capture for a bounded window, parse distinct source IPs/MACs, add them as map nodes. Keep the capture window short and the host count capped so the SVG stays readable. If capture is unavailable (permissions), fall back to the interfaces-only map and say so in the return string. RESOLVED Dec 6 (Ranger, batch commit): 341.1/341.2 built — capture_live_hosts in src/tools/file_tools.rs picks the primary interface via network_capture::pick_primary_interface, calls mcp__wire__capture {interface, count 200, duration_secs 30}, parses distinct LAN source IPs with parse_capture_hosts (deduped, sorted, capped at 12 — MAP_MAX_HOSTS); render_network_map_svg takes live_hosts: Option<&[String]> and draws a 3-per-row 'seen in traffic' chip grid + capture footer (Some(&[]) = capture ran, no hosts; None = unavailable, old footer). Fallback appends '(wire capture unavailable: <reason> — interfaces-only map)' to the return string. MAC gap documented: the flattened capture summary carries src/dst IPs only — MACs live in raw tshark layers the tool does not return, so the overlay is IPs in practice. Found + fixed in passing: parse_wire_interfaces only accepted string addresses, but live mcp_wire emits objects {family, address, prefixlen} (from ip -j address), so the v1 map rendered 'no addresses' on live data — both shapes now accepted. is_lan_ipv4 + is_tool_error made pub(crate) in network_capture.rs; MAP_CAPTURE_COUNT/DURATION_SECS/MAX_HOSTS constants there. Worst-case capture wall time ~60s, inside the 150s mcp_client bridge timeout. Tests: parse (dedup/LAN-filter/cap) + live-shape parser + render section (3 states) + 2 end-to-end create_network_map tests (overlay with capture-call args asserted; fallback with permission-denied stub), all green; clippy -D warnings clean; fmt clean. 341.3 PENDING: live test on the R630 after capture works there (John: sudo usermod -a -G wireshark cobble + Helix restart, then ask Helix for a network map and confirm live hosts appear).",
       "subtasks": [
         {
           "id": "341.1",
-          "status": "pending",
+          "status": "done",
           "title": "Capture call + distinct-host parse (unit test with canned capture output)"
         },
         {
           "id": "341.2",
-          "status": "pending",
+          "status": "done",
           "title": "Map overlay + fallback when capture is unavailable"
         },
         {
@@ -7134,19 +7134,19 @@
         },
         {
           "id": "341.4",
-          "status": "pending",
+          "status": "done",
           "title": "Error checking: backfilled by M29 (task-list hygiene)"
         },
         {
           "dependencies": ["341.4"],
           "id": "341.5",
-          "status": "pending",
+          "status": "done",
           "title": "Cargo test coverage: backfilled by M29 (task-list hygiene)"
         },
         {
           "dependencies": ["341.5"],
           "id": "341.6",
-          "status": "pending",
+          "status": "done",
           "title": "Documentation: backfilled by M29 (task-list hygiene)"
         }
       ],
@@ -7156,21 +7156,21 @@
       "id": 342,
       "title": "Render Mermaid diagrams in chat (generate_mermaid_project_map output)",
       "description": "Later task (NOT in the morning-PR critical path): generate_mermaid_project_map already returns Mermaid text, but appendChat is textContent-only so it shows as raw text. Add a client-side Mermaid renderer that detects ```mermaid fences in agent replies and renders them to SVG inline.",
-      "status": "pending",
+      "status": "in_progress",
       "dependencies": [
         337
       ],
       "priority": "medium",
-      "details": "Vendor mermaid.js locally (NO CDN — the page is served from the R630 with no external deps). index.html is a single include_str! file, so either inline the lib or add a second served file — decide in implementation, prefer the smallest change that keeps the page self-contained. Fence detection in appendChat, render on append, keep the raw text as a fallback under a <details> if rendering fails. XSS review: Mermaid HTML labels must be sanitised or disabled via securityLevel:'strict' — model content is data, never markup.",
+      "details": "Vendor mermaid.js locally (NO CDN — the page is served from the R630 with no external deps). index.html is a single include_str! file, so either inline the lib or add a second served file — decide in implementation, prefer the smallest change that keeps the page self-contained. Fence detection in appendChat, render on append, keep the raw text as a fallback under a <details> if rendering fails. XSS review: Mermaid HTML labels must be sanitised or disabled via securityLevel:'strict' — model content is data, never markup. RESOLVED Dec 6 (Ranger, batch commit): implementation choice — second served file, NOT inlined (the lib is 2.5 MB; inlining would triple index.html and the browser caches a separate file). mermaid.js 11.4.0 vendored at src/io/web_server/static/mermaid.min.js (pinned, from unpkg), served at GET /mermaid.min.js as application/javascript via include_str! (MERMAID_JS const) + serve_mermaid in src/io/web_server/mod.rs; index.html loads it with <script src=\"/mermaid.min.js\"> before the main script. appendChat now calls appendChatSegments: splitMermaidFences (pure, MERMAID-PURE markers, own node test file mermaid.test.js) splits replies into text/mermaid segments — opening fence must be a line that is exactly ```mermaid (case-insensitive), unclosed/empty/other fences stay plain text. renderMermaidInto inserts the raw-text <details> fallback first, then mermaid.render(id, code) with securityLevel 'strict' swaps in the SVG on success; on failure (or no lib) the fallback stays. XSS: fence code reaches the DOM only via mermaid.render under strict (HTML labels sanitised by mermaid) or as textContent in the fallback; no innerHTML of model text elsewhere on the path. Sandbox verification: node --check on the vendored bundle + the extracted main script; mermaid.test.js 7 checks green; voice node suites still green; bundle loaded in node with DOM stubs — global mermaid with initialize/render functions, initialize({startOnLoad:false, securityLevel:'strict'}) OK; bundle contains no runtime fetches (only chevrotain doc URLs inside error strings). Rust tests: serve_mermaid content-type + bundle marker, MAIN_HTML script tag + strict + no-CDN assertions. clippy -D warnings clean; fmt clean. 342.3 PENDING (live half): on the R630 after pull + restart, ask Helix for a project map and confirm the diagram renders inline in chat (John's step).",
       "subtasks": [
         {
           "id": "342.1",
-          "status": "pending",
+          "status": "done",
           "title": "Vendor mermaid.js + fence detection + render path in appendChat"
         },
         {
           "id": "342.2",
-          "status": "pending",
+          "status": "done",
           "title": "Fallback to raw text on render failure; strict securityLevel"
         },
         {
@@ -7180,19 +7180,19 @@
         },
         {
           "id": "342.4",
-          "status": "pending",
+          "status": "done",
           "title": "Error checking: backfilled by M29 (task-list hygiene)"
         },
         {
           "dependencies": ["342.4"],
           "id": "342.5",
-          "status": "pending",
+          "status": "done",
           "title": "Cargo test coverage: backfilled by M29 (task-list hygiene)"
         },
         {
           "dependencies": ["342.5"],
           "id": "342.6",
-          "status": "pending",
+          "status": "done",
           "title": "Documentation: backfilled by M29 (task-list hygiene)"
         }
       ],
@@ -8402,43 +8402,43 @@
       "id": 368,
       "title": "Self-skills follow-up: full sandbox for self-deployment (design + build)",
       "description": "Design and build a real sandbox for executing self-authored skill code (the prerequisite task 366 names for any self-deployment). Helix runs shell as the user with safety rules but no isolation - flagged Oct 19 as the biggest structural gap; src/skills/sandbox.rs is a 5-line placeholder from Task 40 (run_in_sandbox just formats a string, no WASM). Until this lands, every self-authored skill goes through John's merge tap and the loop never self-deploys by construction. Scope: isolation mechanism (WASM or process-level), resource limits, no network/filesystem escape, and the eval bar that proves it. Separate workstream, not built in 361-366.",
-      "status": "pending",
+      "status": "done",
       "dependencies": [
         366
       ],
       "priority": "high",
-      "details": "Filed by task 366 (2026-11-16) as the named follow-up for the sandbox prerequisite. Do not start until John taps it - it is a large workstream of its own.",
+      "details": "Filed by task 366 (2026-11-16) as the named follow-up for the sandbox prerequisite. Do not start until John taps it - it is a large workstream of its own. RESOLVED Dec 6 (Ranger, batch commit; John tapped Dec 5 23:20 EST). 368.1 DECISION: process-level sandbox now, WASM as the documented target architecture — no wasmtime/wasmer in the offline cargo registry cache (only wasm-bindgen), and self-authored skills are Rust source needing a whole wasm32 build pipeline; process-level is enforceable and testable now with std + libc. Full design in docs/sandbox-design.md. 368.2 BUILT: src/skills/sandbox.rs replaces the 5-line placeholder (run_in_sandbox deleted, no callers) with run_sandboxed + run_skill_json (stdin JSON in, stdout JSON out, exit 0 required): argv-only spawn (no shell), fresh temp cwd (removed after), scrubbed env (PATH=/usr/bin:/bin only + explicit allowlist), Unix RLIMIT_CPU 10s / RLIMIT_AS 256 MiB / RLIMIT_NPROC 64 in pre_exec, wall-clock timeout 30s with process-group SIGKILL, 64 KiB/stream output caps, no Helix tool bridge inside. Drain and kill helpers reused from chat_command::executor (made pub(crate)) instead of duplicated. 368.3 EVAL BAR: 9 sandbox tests green — e2e skill (compiled from Rust source with rustc in the test) with stdin JSON in / stdout JSON out, fresh temp cwd removed afterwards, child env exactly PATH (+ allowlist case); timeout kill; CPU-limit kill (Unix); memory-limit kill (Unix; fixture uses argv-sized alloc + observable writes because rustc -O folds a constant all-zero vec away); output cap; empty argv / non-JSON stdout / nonzero exit rejected; and a documented-limitation test asserting the child CAN read outside files by absolute path. HONEST LIMITS (not enforced, documented in the module docs + design doc): same-UID absolute-path reads, outbound network (no net namespace), no seccomp, no UID separation — this sandbox bounds buggy/runaway skills, not a determined malicious local actor; true no-escape needs WASM or UID separation. FORK TEST CAVEAT: the NPROC test skips when run as root (kernel exempts root from RLIMIT_NPROC); this sandbox runs tests as root, so the fork limit is proven on Linux CI (non-root runner) and the R630 (cobble), not here. 368.6 DOCS: stale 'no sandbox exists' claims updated in src/skills/mod.rs, src/self_improve/review.rs, docs/self-skills-contract.md. NOT changed on purpose: the review gate still requires John's merge tap — building the sandbox does NOT enable self-deployment; that is a separate decision for John. clippy -D warnings clean; fmt clean; validator passes.",
       "subtasks": [
         {
           "id": "368.1",
-          "status": "pending",
+          "status": "done",
           "title": "Pick the isolation mechanism (WASM vs process-level) and write the design"
         },
         {
           "id": "368.2",
-          "status": "pending",
+          "status": "done",
           "title": "Build the sandbox with resource limits and no escape"
         },
         {
           "id": "368.3",
-          "status": "pending",
+          "status": "done",
           "title": "Eval bar: escape tests plus resource-limit tests, all green"
         },
         {
           "id": "368.4",
-          "status": "pending",
+          "status": "done",
           "title": "Error checking: backfilled by M29 (task-list hygiene)"
         },
         {
           "dependencies": ["368.4"],
           "id": "368.5",
-          "status": "pending",
+          "status": "done",
           "title": "Cargo test coverage: backfilled by M29 (task-list hygiene)"
         },
         {
           "dependencies": ["368.5"],
           "id": "368.6",
-          "status": "pending",
+          "status": "done",
           "title": "Documentation: backfilled by M29 (task-list hygiene)"
         }
       ],
@@ -8514,28 +8514,28 @@
       "id": 371,
       "title": "Warning-free bar: 3 unused-dep manifest warnings + 2 unused-import warnings in unix_socket_test",
       "description": "Nightly Quartermaster 2026-11-18 found `cargo build` (with a temporary config.toml copy masking known task 262) passing but NOT warning-free on PreRelese 2454ee3: 3x `cargo::unused_dependencies` manifest warnings \u2014 `pulldown-cmark` (Cargo.toml:71; only reference is a commented-out `use` in src/config/manifest.rs:3), `tower-http` (Cargo.toml:45, cors feature; no code reference \u2014 CORS was removed Oct 4), `tracing-subscriber` (Cargo.toml:41; no code reference). Plus 2x unused-import warnings in tests/unix_socket_test.rs (`tokio::net::UnixStream`; `AsyncBufReadExt`, `AsyncWriteExt`, `BufReader`). Surveyor 1 verified 2026-11-18 by re-running `cargo build` (3 manifest warnings reproduced) and `cargo check --test unix_socket_test` (2 import warnings reproduced). Renumbered from 369 to 371 on 2026-11-18 to avoid colliding with H1/H2 tasks 369/370 on branch ranger-helix-h1h2.",
-      "status": "pending",
+      "status": "done",
       "dependencies": [],
       "priority": "low",
-      "details": "Verified zero-reference (Surveyor 1, 2026-11-18): grep over src/, tests/, build.rs and Cargo.toml finds `pulldown-cmark` only at Cargo.toml:71 and the commented-out `use` in src/config/manifest.rs:3; `tower-http` only at Cargo.toml:45; `tracing-subscriber` only at Cargo.toml:41. No benches/ dir exists; examples/ holds only project_scanner_config.toml (not Rust); build.rs references none of the three. No [features] entry pulls any of them, and the only `cors` mentions left are comments stating CORS was removed (src/io/web_server/mod.rs:483, :2192; src/voice/mod.rs:7). The `tracing` crate itself is used widely (tracing::{info, warn, debug} across src/) and STAYS \u2014 only `tracing-subscriber` goes. `tracing-subscriber` is not re-exported by `tracing`, and removing a direct dep leaves any transitive copy intact, so no other crate is affected.\n\nFix: (1) delete the three dep lines from Cargo.toml; delete the stale commented-out `// use pulldown_cmark::Parser;` line in src/config/manifest.rs:3 so nothing references the removed crate; run `cargo check` so Cargo.lock drops them and commit the lockfile change. (2) In tests/unix_socket_test.rs delete the two unused imports (lines 5-6). The test body is a placeholder (asserts on a string literal, no socket code \u2014 the real socket test was never written), so the imports are simply dead; do not expand the placeholder test here, that is separate work.\n\nRuled out: NOT a build or test failure \u2014 lib 773 passed / 0 failed / 6 ignored, bin helix 748 / 0 / 6, integration 35 / 0, doctests 1 / 0 / 1, all green; PR #63 (diagrams only) changed no code, so these warnings pre-date this run's HEAD and are not a regression. Do NOT fix task 262 here \u2014 the installer include_str! failure is a separate, already-filed issue; this task only covers the warnings. (Task 262 workaround for verification: temporary config.toml copy, removed afterwards \u2014 same as the Quartermaster run.) (Update 2026-11-25, Quartermaster: H18 / PR #76 removed the 2 unused imports from tests/unix_socket_test.rs, so only the 3 unused-dependency manifest warnings remain; the import half of this task is done.)",
+      "details": "Verified zero-reference (Surveyor 1, 2026-11-18): grep over src/, tests/, build.rs and Cargo.toml finds `pulldown-cmark` only at Cargo.toml:71 and the commented-out `use` in src/config/manifest.rs:3; `tower-http` only at Cargo.toml:45; `tracing-subscriber` only at Cargo.toml:41. No benches/ dir exists; examples/ holds only project_scanner_config.toml (not Rust); build.rs references none of the three. No [features] entry pulls any of them, and the only `cors` mentions left are comments stating CORS was removed (src/io/web_server/mod.rs:483, :2192; src/voice/mod.rs:7). The `tracing` crate itself is used widely (tracing::{info, warn, debug} across src/) and STAYS \u2014 only `tracing-subscriber` goes. `tracing-subscriber` is not re-exported by `tracing`, and removing a direct dep leaves any transitive copy intact, so no other crate is affected.\n\nFix: (1) delete the three dep lines from Cargo.toml; delete the stale commented-out `// use pulldown_cmark::Parser;` line in src/config/manifest.rs:3 so nothing references the removed crate; run `cargo check` so Cargo.lock drops them and commit the lockfile change. (2) In tests/unix_socket_test.rs delete the two unused imports (lines 5-6). The test body is a placeholder (asserts on a string literal, no socket code \u2014 the real socket test was never written), so the imports are simply dead; do not expand the placeholder test here, that is separate work.\n\nRuled out: NOT a build or test failure \u2014 lib 773 passed / 0 failed / 6 ignored, bin helix 748 / 0 / 6, integration 35 / 0, doctests 1 / 0 / 1, all green; PR #63 (diagrams only) changed no code, so these warnings pre-date this run's HEAD and are not a regression. Do NOT fix task 262 here \u2014 the installer include_str! failure is a separate, already-filed issue; this task only covers the warnings. (Task 262 workaround for verification: temporary config.toml copy, removed afterwards \u2014 same as the Quartermaster run.) (Update 2026-11-25, Quartermaster: H18 / PR #76 removed the 2 unused imports from tests/unix_socket_test.rs, so only the 3 unused-dependency manifest warnings remain; the import half of this task is done.)\n\nRESOLVED (Code Ranger 1, 2026-12-06, batch build): removed the three deps from Cargo.toml and the stale commented use from src/config/manifest.rs:3 (import order fixed so rustfmt stays clean); cargo check --all-targets exit 0 with 0 warnings; Cargo.lock drops the three crates plus their now-orphaned transitive deps (getopts, matchers, nu-ansi-term, pulldown-cmark-escape, sharded-slab, thread_local, tracing-log, unicode-width, valuable) -- transitive tower-http 0.6.11 stays, it belongs to another crate; the tracing crate itself is untouched. 371.2 done on the Nov 25 H18/PR #76 evidence (unix_socket_test.rs has no imports). Full suite 1971 passed / 0 failed / 13 ignored (all-targets 1970/0/12 + doctests 1/0/1), baseline-exact; clippy -D warnings clean; fmt clean.",
       "testStrategy": "`cargo check --lib --test unix_socket_test` emits 0 warnings; `cargo build` (with temporary config.toml copy per task 262, removed after) emits 0 warnings including 0 unused-dependency manifest warnings; `cargo test --lib --bin helix` stays green; `git diff Cargo.lock` shows only the three removed crates.",
       "subtasks": [
         {
           "id": 371.1,
           "title": "Remove pulldown-cmark, tower-http, tracing-subscriber from Cargo.toml (+ stale commented use in src/config/manifest.rs:3); update Cargo.lock",
-          "status": "pending",
+          "status": "done",
           "dependencies": []
         },
         {
           "id": 371.2,
           "title": "Drop the 2 unused imports in tests/unix_socket_test.rs:5-6",
-          "status": "pending",
+          "status": "done",
           "dependencies": []
         },
         {
           "id": 371.3,
           "title": "Verify: check/build 0 warnings, lib+bin tests green, lockfile diff clean",
-          "status": "pending",
+          "status": "done",
           "dependencies": [
             371.1,
             371.2
@@ -8543,19 +8543,19 @@
         },
         {
           "id": "371.4",
-          "status": "pending",
+          "status": "done",
           "title": "Error checking: backfilled by M29 (task-list hygiene)"
         },
         {
           "dependencies": ["371.4"],
           "id": "371.5",
-          "status": "pending",
+          "status": "done",
           "title": "Cargo test coverage: backfilled by M29 (task-list hygiene)"
         },
         {
           "dependencies": ["371.5"],
           "id": "371.6",
-          "status": "pending",
+          "status": "done",
           "title": "Documentation: backfilled by M29 (task-list hygiene)"
         }
       ]
@@ -9233,38 +9233,38 @@
         388
       ],
       "description": "Task 388 cleared the clippy gate with targeted #[allow] on the two judgment-call buckets that are real refactors, not mechanical fixes. (1) await_holding_lock, 27 sites, ALL in tests: every site holds the guard from test_env_lock() (src/tools/subagent_tool.rs:623, returns std::sync::MutexGuard<'static, ()> from a OnceLock<Mutex<()>> TEST_LOCK) across .await by design to serialize env-mutating tests. Production code has zero await_holding_lock sites. (2) too_many_arguments, 5 functions: run_and_reply (src/chat_command/mod.rs), call_ollama_tools (src/io/ollama/mod.rs), deliver_promoted_proposal + request_pr_open (src/self_improve/pr.rs), walk_local_directory (src/tools/project_scanner.rs). Removing the allows means doing the underlying refactors.",
-      "details": "389.1 await_holding_lock refactor: replace the MutexGuard-returning test_env_lock() helper with a wrapper guard type (or an async-aware lock) so the guard is not a std MutexGuard held across .await. Scope: 12+ helper functions with explicit -> std::sync::MutexGuard<'static, ()> return types (a2a_handler.rs:401, acp/agent.rs:278, subagent_registry.rs:326, browser/tool.rs:42, web_server/mod.rs:2960 and 4013, mcp_client/mod.rs:270, persona.rs:604, spend.rs:352, drafter.rs:255, drafts.rs:310) plus spend.rs:359 which takes &MutexGuard as a parameter. Then remove the 27 #[allow(clippy::await_holding_lock)] attributes added by task 388 (a2a_handler x2, acp/agent x2, cpu/mod x9, cron/registry x1, llm_gemini x2, web_server x5, drafter x1, support_watch/mod x1, subagent_tool x4) and confirm clippy stays green. 389.2 too_many_arguments refactor: bundle each flagged function's parameters into a params struct (run_and_reply 8 args, call_ollama_tools 8, deliver_promoted_proposal 8, request_pr_open 7, walk_local_directory 7), update all call sites, then remove the 5 #[allow(clippy::too_many_arguments)] attributes added by task 388. Keep -D warnings in CI throughout; both subtasks verify with cargo clippy --all-targets -- -D warnings (exit 0) + cargo test --all-targets (1707 baseline).",
+      "details": "389.1 await_holding_lock refactor: replace the MutexGuard-returning test_env_lock() helper with a wrapper guard type (or an async-aware lock) so the guard is not a std MutexGuard held across .await. Scope: 12+ helper functions with explicit -> std::sync::MutexGuard<'static, ()> return types (a2a_handler.rs:401, acp/agent.rs:278, subagent_registry.rs:326, browser/tool.rs:42, web_server/mod.rs:2960 and 4013, mcp_client/mod.rs:270, persona.rs:604, spend.rs:352, drafter.rs:255, drafts.rs:310) plus spend.rs:359 which takes &MutexGuard as a parameter. Then remove the 27 #[allow(clippy::await_holding_lock)] attributes added by task 388 (a2a_handler x2, acp/agent x2, cpu/mod x9, cron/registry x1, llm_gemini x2, web_server x5, drafter x1, support_watch/mod x1, subagent_tool x4) and confirm clippy stays green. 389.2 too_many_arguments refactor: bundle each flagged function's parameters into a params struct (run_and_reply 8 args, call_ollama_tools 8, deliver_promoted_proposal 8, request_pr_open 7, walk_local_directory 7), update all call sites, then remove the 5 #[allow(clippy::too_many_arguments)] attributes added by task 388. Keep -D warnings in CI throughout; both subtasks verify with cargo clippy --all-targets -- -D warnings (exit 0) + cargo test --all-targets (1707 baseline).\n\nRESOLVED (Code Ranger 1, 2026-12-06, batch build). Counts GREW since filing: await_holding_lock 40 sites (task said 27 -- new in src/io/browser/session.rs x5, extra in web_server/mod.rs 12 total and llm_gemini/mod.rs 3); too_many_arguments 8 sites (task said 5 -- new in task_handler.rs:584, cron/registry.rs:552, evaluator.rs:448). All 48 allows removed; grep confirms 0 remaining in src/ + tests/. 389.1: new wrapper type TestEnvGuard in src/tools/subagent_tool.rs (holds the std MutexGuard privately; test_env_lock() now returns it; doc records the hold-across-await as intentional test serialization per M23/task 411). 9 helpers converted to return it (a2a_handler, acp/agent, browser/tool tuple, web_server x2, mcp_client, drafter, drafts) plus spend.rs with_test_file taking &TestEnvGuard; M23 scanner updated to match TestEnvGuard. 3 own-lock helpers KEPT their std MutexGuard return type (they lock module-private locks, never hold across await, and carry no allows): subagent_registry tlock, persona dir_lock, chat_mcp_install lock_build (which must stay std: chat_mcp_install.rs also compiles into the installer bin crate where crate::tools does not exist). 389.2: params structs RunAndReplyArgs, SubmitLlmTaskArgs, RoutineUpdate, CallOllamaToolsArgs, EvaluateProposalArgs, DeliverPromotedProposalArgs, RequestPrOpenArgs; walk_local_directory itself has only 4 params, but the outer allow also suppressed the lint on its nested recursive walk fn (8 args), so the inner fn got WalkArgs. Verified: cargo clippy --all-targets -- -D warnings exit 0; fmt clean; full suite 1971 passed / 0 failed / 13 ignored (all-targets 1970/0/12 + doctests 1/0/1), baseline-exact.",
       "id": 389,
       "priority": "low",
-      "status": "pending",
+      "status": "done",
       "subtasks": [
         {
           "dependencies": [],
           "id": 389.1,
-          "status": "pending",
+          "status": "done",
           "title": "Refactor test_env_lock() to a non-MutexGuard guard type; remove the 27 #[allow(clippy::await_holding_lock)] attributes; clippy -D warnings stays green"
         },
         {
           "dependencies": [],
           "id": 389.2,
-          "status": "pending",
+          "status": "done",
           "title": "Bundle the 5 too_many_arguments functions' params into structs; remove the 5 #[allow(clippy::too_many_arguments)] attributes; clippy -D warnings stays green"
         },
         {
           "id": "389.3",
-          "status": "pending",
+          "status": "done",
           "title": "Error checking: backfilled by M29 (task-list hygiene)"
         },
         {
           "dependencies": ["389.3"],
           "id": "389.4",
-          "status": "pending",
+          "status": "done",
           "title": "Cargo test coverage: backfilled by M29 (task-list hygiene)"
         },
         {
           "dependencies": ["389.4"],
           "id": "389.5",
-          "status": "pending",
+          "status": "done",
           "title": "Documentation: backfilled by M29 (task-list hygiene)"
         }
       ],
@@ -10666,19 +10666,19 @@
     {
     "dependencies": [],
     "description": "2026-12-02 nightly: `cargo build --all-targets` on bot-repo at a74fc27 FAILED exit 101: could not compile `helix` (bin \"helix\" test), `linking with cc failed`, `ld terminated with signal 7 [Bus error]`, plus `Disk quota exceeded (os error 122)` in the build log. NOT a code failure: `cargo check --all-targets` passed on the same tree and ubuntu CI linked + tested the same tip green (5m03s). Root cause: the ~/workspace disk quota (invisible to df; known from 2026-11-16) tripped while linking the test binaries. Fix applied this run: deleted ~41G of stale, regenerable worktree target/ dirs for already-merged work (grok-cli-build, qm-fixbin-bot, bot-loop-binfix, qm-prerelese-bot, bot-loop-survey, bot-293, bot-276, gemini-crate-review, rustrecon-review, chat-hub-build, grok-api-review); rebuild then went green 1953/0/13. Ruled out: code/link error (check green, CI ubuntu green); parallel cargo contention (no other cargo session running at link time). The quota will trip again as caches regrow (bot-repo/target alone is 43G, grok-cli-cache/target 16G) unless the nightly run guards it.",
-    "details": "424.1 Add a quota probe to the nightly Quartermaster run BEFORE the builds: e.g. write a probe file in bot-repo/target (or sum du of the big target dirs) and warn/abort with a clear message when headroom is low, instead of failing mid-link with a misleading cc error. 424.2 Periodic cleanup of stale worktree target/ dirs (one-off task worktrees for already-merged work) as part of the nightly run or a weekly job; never touch the live repos' target dirs or any non-regenerable files. 424.3 Verify on the next nightly run: probe reports headroom, build + tests go green without manual cleanup.",
+    "details": "424.1 Add a quota probe to the nightly Quartermaster run BEFORE the builds: e.g. write a probe file in bot-repo/target (or sum du of the big target dirs) and warn/abort with a clear message when headroom is low, instead of failing mid-link with a misleading cc error. 424.2 Periodic cleanup of stale worktree target/ dirs (one-off task worktrees for already-merged work) as part of the nightly run or a weekly job; never touch the live repos' target dirs or any non-regenerable files. 424.3 Verify on the next nightly run: probe reports headroom, build + tests go green without manual cleanup.\n\nRESOLVED in part (Code Ranger 1, 2026-12-06, batch build). Design: the QM run is a scheduled agent run, not bot-repo code, so the guard is split in two -- (a) repo-side testable Rust, new src/quota_guard.rs + thin bin src/bin/quota_guard.rs (probe by writing a real probe file and sync_all-ing it, which forces the quota to trip now with a clear message instead of mid-link; df/statvfs cannot see the quota), and (b) a step-0 addition to the nightly-quartermaster cron (probe before builds; cleanup when low; abort with a clear message if still low) plus a Quota guard section in ~/workspace/agent-definitions/quartermaster.md. Cleanup selection is qm-work-only, dirs named exactly target, containing CACHEDIR.TAG, older than 7 days; the live repos target dirs and non-regenerable files are never touched; dry-run is the default. Verified in sandbox: 7 unit tests green (quota classification incl. raw OS error 122, probe success + probe-file removal, stale-dir selection, dry-run vs apply); clippy -D warnings clean; fmt clean; bin exercised end to end (256 MiB probe OK in the worktree target dir, exit 0, probe file removed; cleanup dry-run listed only the stale qm-work target and excluded a fresh one and the live bot-repo target; --apply removed it and reported the freed bytes). 424.3 stays PENDING: it needs a real nightly run post-merge.",
     "id": 424,
     "priority": "medium",
-    "status": "pending",
+    "status": "in_progress",
     "subtasks": [
       {
         "id": "424.1",
-        "status": "pending",
+        "status": "done",
         "title": "Quota probe before nightly builds (clear warning, not a mid-link cc failure)"
       },
       {
         "id": "424.2",
-        "status": "pending",
+        "status": "done",
         "title": "Periodic cleanup of stale worktree target/ dirs (merged work only)"
       },
       {
@@ -10688,17 +10688,17 @@
       },
       {
         "id": "424.4",
-        "status": "pending",
+        "status": "done",
         "title": "Error checking: probe failure modes return a clear quota warning, not a misleading cc link error"
       },
       {
         "id": "424.5",
-        "status": "pending",
+        "status": "done",
         "title": "Cargo test coverage: probe + cleanup unit tests (quota detection, stale-dir selection)"
       },
       {
         "id": "424.6",
-        "status": "pending",
+        "status": "done",
         "title": "Documentation: nightly-run docs describe the quota probe and cleanup policy"
       }
     ],

@@ -602,16 +602,16 @@ async fn call_ollama(
     on_token: Option<std::sync::Arc<dyn Fn(String) + Send + Sync>>,
 ) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
     let tool_defs = crate::tools::tool_definitions();
-    tools::call_ollama_tools(
+    tools::call_ollama_tools(tools::CallOllamaToolsArgs {
         client,
         base_url,
         model,
         prompt,
-        tool_defs,
+        tools: tool_defs,
         bus,
         backend_from,
         on_token,
-    )
+    })
     .await
 }
 
@@ -865,17 +865,31 @@ pub mod tools {
         });
     }
 
-    #[allow(clippy::too_many_arguments)]
+    /// Bundled arguments for `call_ollama_tools` (task 389).
+    pub struct CallOllamaToolsArgs<'a> {
+        pub client: &'a Client,
+        pub base_url: &'a str,
+        pub model: &'a str,
+        pub prompt: &'a str,
+        pub tools: Value,
+        pub bus: &'a Arc<Bus>,
+        pub backend_from: &'a str,
+        pub on_token: Option<std::sync::Arc<dyn Fn(String) + Send + Sync>>,
+    }
+
     pub async fn call_ollama_tools(
-        client: &Client,
-        base_url: &str,
-        model: &str,
-        prompt: &str,
-        tools: Value,
-        bus: &Arc<Bus>,
-        backend_from: &str,
-        on_token: Option<std::sync::Arc<dyn Fn(String) + Send + Sync>>,
+        args: CallOllamaToolsArgs<'_>,
     ) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
+        let CallOllamaToolsArgs {
+            client,
+            base_url,
+            model,
+            prompt,
+            tools,
+            bus,
+            backend_from,
+            on_token,
+        } = args;
         // Task 215: commander system prompt — the model needs to know it
         // should delegate via spawn_subagent instead of chatting.
         let mut messages = Vec::new();

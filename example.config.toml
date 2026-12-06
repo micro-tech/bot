@@ -31,6 +31,15 @@ tls_enabled = true
 cert_path = "cert.pem"
 key_path = "key.pem"
 
+# ─────────────────────────────────────────────────────────────────────────────
+# Artifact retention (task 340) — the nightly_maintenance routine prunes
+# artifacts/ nightly: files older than max_age_days are deleted, then the
+# oldest beyond the newest max_files go. 0 disables that knob (keep forever).
+# ─────────────────────────────────────────────────────────────────────────────
+[artifacts]
+max_age_days = 30
+max_files = 100
+
 [logging]
 # Log file paths (must be relative and start with "logs/" for the sandbox).
 # These are used by read_log, web UI, and internal logging.

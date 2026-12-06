@@ -1,7 +1,6 @@
+use similar::TextDiff;
 use std::collections::HashMap;
 use std::fs;
-// use pulldown_cmark::Parser;
-use similar::TextDiff;
 
 #[derive(Debug, Clone)]
 #[allow(dead_code)]

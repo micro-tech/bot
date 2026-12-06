@@ -275,7 +275,7 @@ mod tests {
     /// panics on the current-thread test runtime — install a hermetic
     /// disabled config instead. Bind the return value to hold the lock for
     /// the whole test body.
-    fn hermetic_mcp_disabled() -> std::sync::MutexGuard<'static, ()> {
+    fn hermetic_mcp_disabled() -> crate::tools::subagent_tool::TestEnvGuard {
         let guard = crate::tools::subagent_tool::test_env_lock();
         crate::mcp_client::clear_test_overrides();
         crate::mcp_client::override_config_for_tests(crate::config::mcp::McpConfig::default());
@@ -325,7 +325,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[allow(clippy::await_holding_lock)]
     async fn run_prompt_produces_final_answer() {
         let _lock = hermetic_mcp_disabled();
         // GIVEN an agent and a session:
@@ -342,7 +341,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[allow(clippy::await_holding_lock)]
     async fn run_prompt_unknown_session_still_runs() {
         let _lock = hermetic_mcp_disabled();
         // GIVEN an agent with no such session:
