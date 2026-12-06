@@ -604,6 +604,9 @@ pub async fn start_web_server(
         .with_state(state.clone());
     let main_app = Router::new()
         .route("/", get(serve_index))
+        // Task 342: vendored mermaid.js for the chat renderer — a static
+        // asset of the page, same public posture as `/` itself.
+        .route("/mermaid.min.js", get(serve_mermaid))
         .route("/ws", get(ws_handler))
         .route("/logs/chat", get(serve_chat_log))
         .route("/logs/error", get(serve_error_log))
@@ -1870,6 +1873,18 @@ async fn serve_index() -> Html<String> {
     Html(MAIN_HTML.to_string())
 }
 
+/// GET /mermaid.min.js — the vendored mermaid.js bundle (task 342),
+/// served same-origin so the chat page has no external dependencies.
+/// `application/javascript`; the bundle is baked in at compile time.
+async fn serve_mermaid() -> impl IntoResponse {
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        header::CONTENT_TYPE,
+        header::HeaderValue::from_static("application/javascript"),
+    );
+    (StatusCode::OK, headers, MERMAID_JS.as_bytes().to_vec())
+}
+
 // ── Log file handlers ────────────────────────────────────────────────────────
 
 /// GET /artifacts/{name} — public read-only artifact download (task 336).
@@ -2154,6 +2169,12 @@ fn read_heartbeat_status(config_path: &str) -> Option<(u64, String, u64, u64)> {
 }
 
 const MAIN_HTML: &str = include_str!("static/index.html");
+
+/// Vendored mermaid.js 11.4.0 (task 342), committed under static/.
+/// Served at /mermaid.min.js so the chat page renders diagrams with no
+/// external (CDN) dependency. Verified in the sandbox with node --check
+/// plus a stub-DOM load (global `mermaid` with `initialize`/`render`).
+const MERMAID_JS: &str = include_str!("static/mermaid.min.js");
 
 // ── Ops endpoints: web UI self-update + restart (tasks 228, 229) ─────────────
 // Both mutate the host, so both are auth-gated with http_token_ok — the same
@@ -4855,6 +4876,56 @@ mod tests {
             .await
             .into_response();
         assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+    }
+
+    // ── Task 342: vendored mermaid.js ──────────────────────────────────
+
+    #[tokio::test]
+    async fn serve_mermaid_returns_vendored_bundle_as_javascript() {
+        // The /mermaid.min.js route serves the pinned bundle baked in at
+        // compile time, same-origin, with a JS content type.
+        use axum::body::to_bytes;
+        let resp = serve_mermaid().await.into_response();
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert_eq!(
+            resp.headers()
+                .get(header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok()),
+            Some("application/javascript")
+        );
+        let body = to_bytes(resp.into_body(), usize::MAX).await.unwrap();
+        assert!(
+            body.len() > 1_000_000,
+            "vendored bundle must be the full build, got {} bytes",
+            body.len()
+        );
+        let text = std::str::from_utf8(&body).expect("bundle is UTF-8");
+        assert!(
+            text.contains("globalThis.mermaid"),
+            "bundle must set the global mermaid object"
+        );
+    }
+
+    #[test]
+    fn main_html_loads_vendored_mermaid_and_wires_the_renderer() {
+        // The page pulls the lib from the same origin (no CDN) and
+        // appendChat splits mermaid fences for inline rendering.
+        assert!(
+            MAIN_HTML.contains(r#"<script src="/mermaid.min.js"></script>"#),
+            "page must load the vendored bundle"
+        );
+        assert!(
+            MAIN_HTML.contains("appendChatSegments"),
+            "appendChat must call the segment renderer"
+        );
+        assert!(
+            MAIN_HTML.contains("securityLevel: \"strict\""),
+            "mermaid must initialize with strict security"
+        );
+        assert!(
+            !MAIN_HTML.contains("unpkg.com") && !MAIN_HTML.contains("cdn.jsdelivr"),
+            "page must not reference a CDN for mermaid"
+        );
     }
 
     // Unix-only: the symlink is only created on Unix (#[cfg(unix)]); Windows symlinks need privileges and behave differently.

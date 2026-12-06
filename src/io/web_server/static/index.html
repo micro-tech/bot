@@ -258,6 +258,22 @@
                 border: 1px solid #0f3460;
                 border-top-right-radius: 4px;
             }
+            /* Task 342: Mermaid diagrams rendered inline in chat. The
+               SVG gets a white backing so diagram text stays readable
+               on the dark agent bubble. */
+            .mermaid-wrap {
+                margin: 8px 0 4px;
+            }
+            .mermaid-svg svg {
+                max-width: 100%;
+                height: auto;
+                background: #ffffff;
+                border-radius: 8px;
+            }
+            .mermaid-raw pre {
+                white-space: pre-wrap;
+                font-size: 12px;
+            }
             .new-divider {
                 text-align: center;
                 color: var(--accent);
@@ -1305,6 +1321,10 @@
             </aside>
         </div>
 
+        <!-- Task 342: vendored mermaid.js (no CDN) for inline diagram
+             rendering in chat. Loads before the main script so appendChat
+             can render on append. -->
+        <script src="/mermaid.min.js"></script>
         <script>
             let ws;
             let selectedLlm = "";
@@ -2872,6 +2892,129 @@
                 div.scrollTop = div.scrollHeight;
             }
 
+            // ==== MERMAID-PURE-START ====
+            // Task 342: split a chat reply into plain-text and ```mermaid
+            // fenced segments. Pure (no DOM) so the node test can extract
+            // it verbatim from this file. Rules: the opening fence is a
+            // line that is exactly ```mermaid (case-insensitive, leading
+            // whitespace allowed); the closing fence is a line that is
+            // exactly ```. An unclosed fence, an empty fence, or any other
+            // fence (```json, plain ```) stays plain text — nothing is
+            // ever lost to the renderer.
+            function splitMermaidFences(text) {
+                const lines = text.split("\n");
+                const segments = [];
+                let buf = [];
+                let mermaidBuf = null; // null when outside a fence
+                let fenceLine = "";
+                const flushText = () => {
+                    if (buf.length) {
+                        segments.push({ type: "text", content: buf.join("\n") });
+                        buf = [];
+                    }
+                };
+                for (const line of lines) {
+                    const trimmed = line.trim();
+                    if (mermaidBuf === null) {
+                        if (/^```mermaid\s*$/i.test(trimmed)) {
+                            flushText();
+                            mermaidBuf = [];
+                            fenceLine = line;
+                        } else {
+                            buf.push(line);
+                        }
+                    } else if (/^```\s*$/.test(trimmed)) {
+                        const code = mermaidBuf.join("\n");
+                        if (code.trim() === "") {
+                            buf.push(fenceLine, ...mermaidBuf, line);
+                        } else {
+                            segments.push({ type: "mermaid", content: code });
+                        }
+                        mermaidBuf = null;
+                    } else {
+                        mermaidBuf.push(line);
+                    }
+                }
+                if (mermaidBuf !== null) {
+                    // Unclosed fence: raw text, nothing is lost.
+                    buf.push(fenceLine, ...mermaidBuf);
+                }
+                flushText();
+                return segments;
+            }
+            // ==== MERMAID-PURE-END ====
+
+            // Task 342: render ```mermaid fenced blocks in a chat reply.
+            // Plain-text segments stay textContent spans (the old safe
+            // path); mermaid segments render to SVG via the vendored
+            // mermaid.js. Rendering is async; the raw-text fallback
+            // (<details>) is inserted first and swapped out on success,
+            // so a slow or failed render never blanks the message.
+            // XSS: the fence code is model output — data, never markup.
+            // It reaches the DOM only through mermaid.render with
+            // securityLevel 'strict' (HTML labels sanitised by mermaid)
+            // or as textContent in the fallback. No innerHTML of model
+            // text anywhere else on this path.
+            let mermaidSeq = 0;
+            let mermaidInitDone = false;
+            function appendChatSegments(container, text) {
+                const segments = splitMermaidFences(text);
+                for (const seg of segments) {
+                    if (seg.type === "text") {
+                        const span = document.createElement("span");
+                        span.textContent = seg.content;
+                        container.appendChild(span);
+                    } else {
+                        renderMermaidInto(container, seg.content);
+                    }
+                }
+            }
+
+            function renderMermaidInto(container, code) {
+                const wrap = document.createElement("div");
+                wrap.className = "mermaid-wrap";
+                const details = document.createElement("details");
+                details.className = "mermaid-raw";
+                const summary = document.createElement("summary");
+                summary.textContent = "Mermaid source (render failed)";
+                const pre = document.createElement("pre");
+                pre.textContent = code;
+                details.appendChild(summary);
+                details.appendChild(pre);
+                wrap.appendChild(details);
+                container.appendChild(wrap);
+                // No mermaid lib (script blocked or failed to load) — the
+                // raw fallback above is the whole story.
+                if (typeof window.mermaid === "undefined") return;
+                if (!mermaidInitDone) {
+                    try {
+                        window.mermaid.initialize({
+                            startOnLoad: false,
+                            securityLevel: "strict",
+                        });
+                        mermaidInitDone = true;
+                    } catch (e) {
+                        return;
+                    }
+                }
+                const id =
+                    "mermaid-" + Date.now().toString(36) + "-" + mermaidSeq++;
+                window.mermaid
+                    .render(id, code)
+                    .then(({ svg }) => {
+                        const holder = document.createElement("div");
+                        holder.className = "mermaid-svg";
+                        // svg here is mermaid's own output under
+                        // securityLevel 'strict', not model markup.
+                        holder.innerHTML = svg;
+                        wrap.replaceChild(holder, details);
+                    })
+                    .catch(() => {
+                        // Keep the raw-text <details> fallback; the render
+                        // failure is visible, the message is not lost.
+                    });
+            }
+
             function appendChat(msg) {
                 console.log("[Chat] Appending message:", msg);
                 const div = document.getElementById("chat-messages");
@@ -2974,14 +3117,11 @@
                     divider.textContent = "— NEW —";
                     div.appendChild(divider);
                 }
-                // Use textContent on a span to guarantee we never get [object Object]
-                const senderSpan = document.createElement("span");
-                senderSpan.className = "sender";
-                senderSpan.textContent = sender + ": ";
-                const textSpan = document.createElement("span");
-                textSpan.textContent = text;
+                // Task 342: split ```mermaid fences out of the reply and
+                // render them to SVG inline; plain text stays a textContent
+                // span (the old safe path).
                 p.appendChild(senderSpan);
-                p.appendChild(textSpan);
+                appendChatSegments(p, text);
                 // Task 267.4: Speak button on agent replies (not user, not
                 // error). Browser -> Helix -> voice box proxy.
                 if (!isUser && !isError) {

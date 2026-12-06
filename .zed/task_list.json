@@ -7156,21 +7156,21 @@
       "id": 342,
       "title": "Render Mermaid diagrams in chat (generate_mermaid_project_map output)",
       "description": "Later task (NOT in the morning-PR critical path): generate_mermaid_project_map already returns Mermaid text, but appendChat is textContent-only so it shows as raw text. Add a client-side Mermaid renderer that detects ```mermaid fences in agent replies and renders them to SVG inline.",
-      "status": "pending",
+      "status": "in_progress",
       "dependencies": [
         337
       ],
       "priority": "medium",
-      "details": "Vendor mermaid.js locally (NO CDN — the page is served from the R630 with no external deps). index.html is a single include_str! file, so either inline the lib or add a second served file — decide in implementation, prefer the smallest change that keeps the page self-contained. Fence detection in appendChat, render on append, keep the raw text as a fallback under a <details> if rendering fails. XSS review: Mermaid HTML labels must be sanitised or disabled via securityLevel:'strict' — model content is data, never markup.",
+      "details": "Vendor mermaid.js locally (NO CDN — the page is served from the R630 with no external deps). index.html is a single include_str! file, so either inline the lib or add a second served file — decide in implementation, prefer the smallest change that keeps the page self-contained. Fence detection in appendChat, render on append, keep the raw text as a fallback under a <details> if rendering fails. XSS review: Mermaid HTML labels must be sanitised or disabled via securityLevel:'strict' — model content is data, never markup. RESOLVED Dec 6 (Ranger, batch commit): implementation choice — second served file, NOT inlined (the lib is 2.5 MB; inlining would triple index.html and the browser caches a separate file). mermaid.js 11.4.0 vendored at src/io/web_server/static/mermaid.min.js (pinned, from unpkg), served at GET /mermaid.min.js as application/javascript via include_str! (MERMAID_JS const) + serve_mermaid in src/io/web_server/mod.rs; index.html loads it with <script src=\"/mermaid.min.js\"> before the main script. appendChat now calls appendChatSegments: splitMermaidFences (pure, MERMAID-PURE markers, own node test file mermaid.test.js) splits replies into text/mermaid segments — opening fence must be a line that is exactly ```mermaid (case-insensitive), unclosed/empty/other fences stay plain text. renderMermaidInto inserts the raw-text <details> fallback first, then mermaid.render(id, code) with securityLevel 'strict' swaps in the SVG on success; on failure (or no lib) the fallback stays. XSS: fence code reaches the DOM only via mermaid.render under strict (HTML labels sanitised by mermaid) or as textContent in the fallback; no innerHTML of model text elsewhere on the path. Sandbox verification: node --check on the vendored bundle + the extracted main script; mermaid.test.js 7 checks green; voice node suites still green; bundle loaded in node with DOM stubs — global mermaid with initialize/render functions, initialize({startOnLoad:false, securityLevel:'strict'}) OK; bundle contains no runtime fetches (only chevrotain doc URLs inside error strings). Rust tests: serve_mermaid content-type + bundle marker, MAIN_HTML script tag + strict + no-CDN assertions. clippy -D warnings clean; fmt clean. 342.3 PENDING (live half): on the R630 after pull + restart, ask Helix for a project map and confirm the diagram renders inline in chat (John's step).",
       "subtasks": [
         {
           "id": "342.1",
-          "status": "pending",
+          "status": "done",
           "title": "Vendor mermaid.js + fence detection + render path in appendChat"
         },
         {
           "id": "342.2",
-          "status": "pending",
+          "status": "done",
           "title": "Fallback to raw text on render failure; strict securityLevel"
         },
         {
@@ -7180,19 +7180,19 @@
         },
         {
           "id": "342.4",
-          "status": "pending",
+          "status": "done",
           "title": "Error checking: backfilled by M29 (task-list hygiene)"
         },
         {
           "dependencies": ["342.4"],
           "id": "342.5",
-          "status": "pending",
+          "status": "done",
           "title": "Cargo test coverage: backfilled by M29 (task-list hygiene)"
         },
         {
           "dependencies": ["342.5"],
           "id": "342.6",
-          "status": "pending",
+          "status": "done",
           "title": "Documentation: backfilled by M29 (task-list hygiene)"
         }
       ],
