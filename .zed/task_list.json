@@ -10969,6 +10969,72 @@
     ],
     "testStrategy": "Unit tests for entity decoding (named + numeric entities, pipe-after-decode, unknown entities untouched, malformed entities pass through); full lib + bin + integration suite green, clippy clean, rustfmt clean, BIN target compiles. Live R630 drill (Johns step, 428.3): re-upload AccountHistory3.csv, confirm the Classification column reads Electronics & Software with a plain ampersand; verify by looking at the UI table, never by the backend saying done.",
     "title": "CSV display shows bank HTML entities literally (&amp; instead of &)"
+  },
+  {
+    "dependencies": [],
+    "description": "2026-12-06 live drill, right after the 422.7 table render passed: John asked both backends 'look in AccountHistory3.csv for the largest debit'. Desktop backend (Ollama desktop, .196, gemma4:e4b) answered correctly: $663.70, 11/5/2026, Select Portfolio, Mortgage & Rent. Server backend (Ollama server, .149, gpt-oss:20b) replied the file 'doesn't exist in the current directory' and asked John to re-upload or confirm the name. The file is at uploads/AccountHistory3.csv and the same server backend had just rendered it as a table (Page 1 of 27) at 00:43 EST, but that render was the browser preview card, not the model. Surveyed Dec 6 by Surveyor 1: the model is never told about an upload, so a follow-up question leaves it guessing which tool and path to use; the server model guessed wrong, the desktop model guessed right. This closes the second half of 422.7 ('the model can answer questions about it') on the server backend. Priority medium.",
+    "details": "Survey (Surveyor 1, Dec 6 00:54 EST, main checkout ~/workspace/bot-repo, base 6d7b55d). 1. Upload flow is UI-only, src/io/web_server/static/index.html uploadFile (~line 2644): POST /api/upload, sets a DOM status line ('Uploaded X (N bytes) -> uploads/X'), calls previewUpload(j.path). No chat message is sent to the model. previewUpload (~line 2685) fetches GET /api/display directly from the browser and builds the table with textContent, appending the 'Page X of Y - ask Helix to display page N for more' line (index.html:2741). The 00:43 table John saw was this browser card; the model was never involved. 2. No 'uploads' string exists anywhere in src/agent/, src/llm/, or the chat-loop system prompt (grep, Dec 6): the model's only upload knowledge is the display_file tool description in src/tools/mod.rs (~line 228), which says to use the bare filename or the uploads/<name> / artifacts/<name> form. 3. display_file itself is sound: resolve_display_path (src/tools/file_display.rs:316) accepts a bare filename and tries runtime_dir()/uploads first, so display_file('AccountHistory3.csv') would have found it. Its not-found error is 'Error reading ...: not found.' - NOT the server's wording. 4. The server's wording ('doesn't exist in the current directory') matches no code string in src/ (grep, Dec 6): it is the model's paraphrase. The likely wrong tool is repo_read (src/tools/file_tools.rs:756): it resolves against std::env::current_dir() (the Helix WorkingDirectory /home/cobble/helix), where no AccountHistory3.csv exists, and returns 'Error reading ...: No such file or directory (os error 2)'. repo_read's description ('Read a file ... from the repository') says nothing about uploads/ or display_file, so a model with no upload context has no reason to prefer display_file. 5. No per-backend tool filtering exists in the Ollama path (grep for tool filtering in src/llm and src/agent returns nothing; only filter_loop_worker_tools for the self-improve loop worker): both backends get the same tool definitions, so the divergence is model choice under zero context, not a code-path difference. The desktop model picked display_file; the server model picked the repo tool (or none) and failed. Fix direction (Ranger picks the exact mechanism): (a) inject upload context into the model's conversation - after a successful upload, record the file (name + uploads/<name> path) so the next user message carries it, e.g. a context line the server appends to the chat history ('User uploaded AccountHistory3.csv -> uploads/AccountHistory3.csv'); (b) safety net in the prompt or errors: the chat system prompt (or repo_read's not-found error) should state uploaded files live in uploads/ and display_file is the tool for them. Prefer (a) as the real fix; (b) alone still leaves the model guessing the filename. Keep the injection server-side (web_server/chat history), not a DOM-only status line. Out of scope: task 428 entity decoding (independent render fix); the desktop backend already answers correctly and needs no change.",
+    "id": 429,
+    "priority": "medium",
+    "status": "pending",
+    "subtasks": [
+      {
+        "id": "429.1",
+        "status": "done",
+        "title": "Survey: trace the upload-to-model context path (uploadFile, previewUpload, chat history, tool descriptions, repo_read vs display_file resolution) and prove the server failure is missing upload context, not a display_file path bug (Surveyor 1, Dec 6)"
+      },
+      {
+        "dependencies": [
+          "429.1"
+        ],
+        "id": "429.2",
+        "status": "pending",
+        "title": "Fix: inject upload context into the model conversation (server-side record of uploaded name + uploads/<name> path attached to the next user message, so a follow-up question names the file the model can resolve)"
+      },
+      {
+        "dependencies": [
+          "429.1"
+        ],
+        "id": "429.3",
+        "status": "pending",
+        "title": "Safety net: system prompt or repo_read not-found error steers the model to display_file for uploaded files (uploads/ lives outside the repo root)"
+      },
+      {
+        "dependencies": [
+          "429.2",
+          "429.3"
+        ],
+        "id": "429.4",
+        "status": "pending",
+        "title": "Live R630 drill (Johns step): upload AccountHistory3.csv, ask the server backend for the largest debit in November, confirm it answers $663.70 Select Portfolio 11/5 without re-upload"
+      },
+      {
+        "dependencies": [
+          "429.2"
+        ],
+        "id": "429.5",
+        "status": "pending",
+        "title": "Error checking: upload-context injection never leaks paths outside uploads/ or artifacts/, survives a restart mid-conversation without stale entries, and a missing file still errors cleanly through display_file"
+      },
+      {
+        "dependencies": [
+          "429.2"
+        ],
+        "id": "429.6",
+        "status": "pending",
+        "title": "Cargo test coverage: unit tests for the upload-context record (injection present, path confined to uploads/, stale entries pruned) plus a repo_read-vs-display_file routing test"
+      },
+      {
+        "dependencies": [
+          "429.2"
+        ],
+        "id": "429.7",
+        "status": "pending",
+        "title": "Documentation: upload-to-model context flow recorded in code comments (web_server upload handler and chat history assembly)"
+      }
+    ],
+    "testStrategy": "Unit tests for upload-context injection (record present after upload, path confined, stale pruning, no leak of absolute paths); full lib + bin + integration suite green, clippy clean, rustfmt clean, BIN target compiles. Live R630 drill (Johns step, 429.4): upload AccountHistory3.csv, ask the server backend for the largest debit in November, confirm $663.70 Select Portfolio 11/5 with no re-upload; verify by reading the reply, never by the backend saying done.",
+    "title": "Server backend cannot find an uploaded file when answering questions about it (no upload context reaches the model)"
   }
   ]
 }
