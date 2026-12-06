@@ -452,10 +452,44 @@ async fn run_helix() {
                         if routine_id.is_empty() {
                             continue;
                         }
+                        // Task 425: an agent-job routine carries its marching
+                        // orders in the payload (task/backend/agent_role plus
+                        // the per-routine budget and local-only pin). A
+                        // non-empty task goes to the CPU job-pump
+                        // (handle_agent_routine_run -> dispatch_spawn);
+                        // without this the payload was dropped on the floor
+                        // — handle_routine_run only knows hardcoded ids —
+                        // and an agent routine (e.g. the finance receipt
+                        // ingest) would fire every night and do nothing.
+                        // Legacy routines (empty task) keep the old path.
+                        let task = payload["task"].as_str().unwrap_or("").to_string();
                         let cpu_clone = routine_cpu.clone();
                         tokio::spawn(async move {
                             let mut guard = cpu_clone.lock().await;
-                            guard.handle_routine_run(&routine_id, &routine_name).await;
+                            if task.trim().is_empty() {
+                                guard.handle_routine_run(&routine_id, &routine_name).await;
+                            } else {
+                                let spec = crate::tools::subagent_tool::SpawnSpec {
+                                    task,
+                                    backend: payload["backend"]
+                                        .as_str()
+                                        .unwrap_or("auto")
+                                        .to_string(),
+                                    role_hint: payload["agent_role"]
+                                        .as_str()
+                                        .unwrap_or("")
+                                        .to_string(),
+                                    // 600s: a routine batch on the slow
+                                    // server backend (gpt-oss:20b, CPU-only)
+                                    // can take minutes; the 300s tool
+                                    // default would cut a 10-message
+                                    // extraction short.
+                                    timeout_secs: 600,
+                                    max_tool_rounds: payload["max_tool_rounds"].as_u64(),
+                                    local_only: payload["local_only"].as_bool().unwrap_or(false),
+                                };
+                                guard.handle_agent_routine_run(spec).await;
+                            }
                         });
                     }
                 });

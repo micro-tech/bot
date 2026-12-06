@@ -43,6 +43,15 @@ pub struct Routine {
     /// Backend for the agent run: local_ollama | lan_ollama | gemini | grok | auto.
     #[serde(default = "default_routine_backend")]
     pub backend: String,
+    /// Per-routine tool-round budget for the sub-agent Ollama loop (task
+    /// 425.3). None = the `OllamaLlmImpl` default (25).
+    #[serde(default)]
+    pub max_tool_rounds: Option<u64>,
+    /// Task 425.2: when true the backend ladder never crosses into Gemini
+    /// (or any cloud backend) — a local-only job fails loudly instead of
+    /// silently falling back. Finance routines set this.
+    #[serde(default)]
+    pub local_only: bool,
 }
 
 /// True when this routine carries an agent job (vs. a legacy hardcoded id).
@@ -227,6 +236,8 @@ fn default_routines() -> Vec<Routine> {
             agent_role: String::new(),
             task: String::new(),
             backend: default_routine_backend(),
+            max_tool_rounds: None,
+            local_only: false,
         },
         Routine {
             id: "error_log_review".to_string(),
@@ -238,6 +249,8 @@ fn default_routines() -> Vec<Routine> {
             agent_role: String::new(),
             task: String::new(),
             backend: default_routine_backend(),
+            max_tool_rounds: None,
+            local_only: false,
         },
         // Task 314: nightly log maintenance — `Cpu::nightly_maintenance`
         // was dead code (zero callers), so logs grew without bound.
@@ -256,6 +269,8 @@ fn default_routines() -> Vec<Routine> {
             agent_role: String::new(),
             task: String::new(),
             backend: default_routine_backend(),
+            max_tool_rounds: None,
+            local_only: false,
         },
         // Task 216: John's twice-daily mail check as a payload routine —
         // the template for "agent starts, does a task, stops".
@@ -270,6 +285,8 @@ fn default_routines() -> Vec<Routine> {
             task: "Check the Gmail inbox for urgent or actionable mail (bills,                    township business, customer issues). Summarize anything needing                    John's attention; do not send replies without his approval."
                 .to_string(),
             backend: "auto".to_string(),
+            max_tool_rounds: None,
+            local_only: false,
         },
         // Task 256 (SYSADMIN-01): the support@ watcher tick. Fires every
         // minute; the support_watch state machine inside decides whether a
@@ -286,6 +303,8 @@ fn default_routines() -> Vec<Routine> {
             agent_role: String::new(),
             task: String::new(),
             backend: default_routine_backend(),
+            max_tool_rounds: None,
+            local_only: false,
         },
         // Task 295 (chat-command loop): the chat-hub command watch.
         // Fires every minute; the chat_command state machine inside
@@ -304,6 +323,8 @@ fn default_routines() -> Vec<Routine> {
             agent_role: String::new(),
             task: String::new(),
             backend: default_routine_backend(),
+            max_tool_rounds: None,
+            local_only: false,
         },
         // Task 376: hourly network capture log — the 24h archive for
         // the nightly network report. Fires every hour; the CPU runs
@@ -324,6 +345,8 @@ fn default_routines() -> Vec<Routine> {
             agent_role: String::new(),
             task: String::new(),
             backend: default_routine_backend(),
+            max_tool_rounds: None,
+            local_only: false,
         },
         // Task 281 (self-improving loop, Phase 1): one nightly cycle.
         // Ships DISABLED — John enables it when Phase 0's ledger has a
@@ -342,6 +365,8 @@ fn default_routines() -> Vec<Routine> {
             agent_role: String::new(),
             task: String::new(),
             backend: default_routine_backend(),
+            max_tool_rounds: None,
+            local_only: false,
         },
     ]
 }
@@ -532,6 +557,8 @@ impl RoutineRegistry {
             agent_role: agent_role.to_string(),
             task: task.to_string(),
             backend,
+            max_tool_rounds: None,
+            local_only: false,
         };
         self.routines.push(r.clone());
         self.refresh_next_runs(crate::utils::now_ms());
@@ -689,6 +716,10 @@ pub fn spawn_scheduler(bus: Arc<Bus>, registry: Arc<RwLock<RoutineRegistry>>) {
                         "agent_role": r.agent_role,
                         "task": r.task,
                         "backend": r.backend,
+                        // Task 425: per-routine tool-round budget + local-only
+                        // pin, carried to the CPU job-pump with the payload.
+                        "max_tool_rounds": r.max_tool_rounds,
+                        "local_only": r.local_only,
                     })
                     .to_string(),
                     timestamp: crate::utils::now_ms(),
@@ -766,6 +797,8 @@ mod registry_tests {
                 agent_role: "quartermaster".to_string(),
                 task: "Check the inbox.".to_string(),
                 backend: "auto".to_string(),
+                max_tool_rounds: None,
+                local_only: false,
             }],
         };
         reg.save().expect("save");
@@ -823,6 +856,8 @@ mod registry_tests {
             agent_role: "e2e-role".to_string(),
             task: "trivial e2e task: reply ok".to_string(),
             backend: default_routine_backend(),
+            max_tool_rounds: None,
+            local_only: false,
         });
 
         // The scheduler fires it...
@@ -838,6 +873,8 @@ mod registry_tests {
             backend: r.backend.clone(),
             role_hint: r.agent_role.clone(),
             timeout_secs: 30,
+            max_tool_rounds: r.max_tool_rounds,
+            local_only: r.local_only,
         };
         // SAFETY: test holds the shared env lock.
         unsafe { std::env::set_var("HELIX_SUBAGENT_TEST_STUB", "1") };
@@ -1111,6 +1148,8 @@ mod registry_tests {
             agent_role: String::new(),
             task: String::new(),
             backend: default_routine_backend(),
+            max_tool_rounds: None,
+            local_only: false,
         });
         // refresh_next_runs (as load_or_seed runs it) leaves next_run_ms None:
         reg.refresh_next_runs(crate::utils::now_ms());
@@ -1228,6 +1267,8 @@ mod registry_tests {
             agent_role: String::new(),
             task: String::new(),
             backend: default_routine_backend(),
+            max_tool_rounds: None,
+            local_only: false,
         });
         reg.save().expect("save");
         // THEN no temp file remains:
@@ -1341,6 +1382,8 @@ mod registry_tests {
             agent_role: String::new(),
             task: String::new(),
             backend: default_routine_backend(),
+            max_tool_rounds: None,
+            local_only: false,
         });
 
         // WHEN due jobs fire:

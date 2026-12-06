@@ -1,0 +1,1337 @@
+{
+ "messages": [
+  {
+   "from": {
+    "email": "noreply@ressupply.com",
+    "name": "RESsupply.com"
+   },
+   "to": [
+    {
+     "email": "john.microtech@gmail.com",
+     "name": null
+    }
+   ],
+   "cc": null,
+   "reply_to": [
+    {
+     "email": "noreply@ressupply.com",
+     "name": "RESsupply.com"
+    }
+   ],
+   "subject": "RESsupply.com - Order 28352 Tracking",
+   "date": "Wed, 2 Dec 2026 16:27:48 +0000",
+   "message_sent_at": {
+    "user_local": "2026-12-02T11:27:48.000-05:00",
+    "user_timezone": "America/New_York",
+    "utc": "2026-12-02T16:27:48.000Z"
+   },
+   "attachment_count": 1,
+   "attachments": [
+    {
+     "filename": "Invoice-263560.pdf",
+     "mime_type": "application/pdf",
+     "size": 54182,
+     "content_id": "",
+     "disposition": "attachment; filename=Invoice-263560.pdf",
+     "download_reference": "1a237956ab6e25b3/1",
+     "part_id": "1"
+    }
+   ],
+   "attachments_inline_complete": true,
+   "attachments_coverage": "full",
+   "body_text_inline_complete": false,
+   "body_coverage": "full",
+   "message_file": {
+    "bytes": 6645,
+    "lines": 169,
+    "path": "/home/hatch/workspace/email/gmail/19d0b76591d15ed3f1daa4a33655520670c4be218e04692678bc03693ce4ece8.md"
+   },
+   "body_text": "RES Supply\n\n ![]()\n\n| |\n| |\n\n ![]()\n\n| |\n\nHello john,\n\nOrder 28352 has shipped and a copy of your Invoice is attached to this message.\n\n**Delivery Address:**\n\njohn mcconnell\n\n700 knepp rd\n\nfairview, Michigan 48621\n\n**Do not sign the delivery receipt until you inspect the shipment. Please follow the Receiving Instructions\u00a0below.**\n\n| Carrier: | |\n\n**Tracking Number(s):** 385787182711\n\n**Tracking Link(s):**\n\n[https://www.fedex.com/fedextrack/?trknbr=385787182711](https://www.fedex.com/fedextrack/?trknbr=385787182711)\n\nPlease note that it may take several hours before tracking information is ava",
+   "body_format": "markdown",
+   "id": "1a237956ab6e25b3",
+   "message_id": "010001a23795689b-f95f646b-f910-4dcf-93c0-5a41b97ec42e-000000@email.amazonses.com",
+   "references": [],
+   "retrieved_at": {
+    "user_local": "2026-12-02T21:23:34.305-05:00",
+    "user_timezone": "America/New_York",
+    "utc": "2026-12-03T02:23:34.305Z"
+   },
+   "thread_id": "1a237956ab6e25b3"
+  },
+  {
+   "from": {
+    "email": "support@privacy.com",
+    "name": "Team Privacy"
+   },
+   "to": [
+    {
+     "email": "john.microtech@gmail.com",
+     "name": null
+    }
+   ],
+   "cc": null,
+   "reply_to": null,
+   "subject": "2 of your Privacy Cards are expiring soon",
+   "date": "Mon, 30 Nov 2026 12:03:43 +0000",
+   "message_sent_at": {
+    "user_local": "2026-11-30T07:03:43.000-05:00",
+    "user_timezone": "America/New_York",
+    "utc": "2026-11-30T12:03:43.000Z"
+   },
+   "attachment_count": 0,
+   "attachments": [],
+   "attachments_inline_complete": true,
+   "attachments_coverage": "full",
+   "body_text_inline_complete": false,
+   "body_coverage": "full",
+   "message_file": {
+    "bytes": 2272,
+    "lines": 45,
+    "path": "/home/hatch/workspace/email/gmail/f9410bef3bf223d9f5be762b1461ea3ac3a3c7260e9b45b45a1e9d7b49125169.md"
+   },
+   "body_text": "Replace your cards now and update your payment details to prevent any disruption in spending \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007",
+   "body_format": "markdown",
+   "id": "1a22c56eaf4502c4",
+   "message_id": "20261130120343.ca5ddf6c5c620d81@cio23134.privacy.com",
+   "references": [],
+   "retrieved_at": {
+    "user_local": "2026-12-02T21:23:34.305-05:00",
+    "user_timezone": "America/New_York",
+    "utc": "2026-12-03T02:23:34.305Z"
+   },
+   "thread_id": "1a22c56eaf4502c4"
+  },
+  {
+   "from": {
+    "email": "support@privacy.com",
+    "name": "Team Privacy"
+   },
+   "to": [
+    {
+     "email": "john.microtech@gmail.com",
+     "name": null
+    }
+   ],
+   "cc": null,
+   "reply_to": null,
+   "subject": "We just processed a payment for your recent Privacy.com transactions",
+   "date": "Sat, 28 Nov 2026 23:38:36 +0000",
+   "message_sent_at": {
+    "user_local": "2026-11-28T18:38:36.000-05:00",
+    "user_timezone": "America/New_York",
+    "utc": "2026-11-28T23:38:36.000Z"
+   },
+   "attachment_count": 0,
+   "attachments": [],
+   "attachments_inline_complete": true,
+   "attachments_coverage": "full",
+   "body_text_inline_complete": false,
+   "body_coverage": "full",
+   "message_file": {
+    "bytes": 1564,
+    "lines": 57,
+    "path": "/home/hatch/workspace/email/gmail/6b5ecbedefd862157f1374ba65e92f07c07cf6f291d26cbb4f9e2f1c1443f333.md"
+   },
+   "body_text": "| |\n\n| |\n\n| We just processed a payment from your Debit Card for your recent Privacy Card transactions. |\n\n November 25\n\n AMAZON RETA* 5A69C0SW3\n\n Amazon\u2022\u2022\u2022\u20224794\n\n $13.62\n\n Amount paid to Privacy.com:\n\n $13.62\n\n| |\n\n Email Text Box\n\n### What does this mean?\n\n We process these payments from your funding debit card after your related Privacy Card transactions from the same day have all fully settled by the associated merchants. Positive amounts are charges, while negative amounts are refunds or credits to your account.\n\n You can see more detailed information about each transaction in you",
+   "body_format": "markdown",
+   "id": "1a22486628e18fea",
+   "message_id": "20261128233836.215c164c9f80ada1@cio23134.privacy.com",
+   "references": [],
+   "retrieved_at": {
+    "user_local": "2026-12-02T21:23:34.305-05:00",
+    "user_timezone": "America/New_York",
+    "utc": "2026-12-03T02:23:34.305Z"
+   },
+   "thread_id": "1a22486628e18fea"
+  },
+  {
+   "from": {
+    "email": "noreply@ressupply.com",
+    "name": "RES Supply"
+   },
+   "to": [
+    {
+     "email": "john.microtech@gmail.com",
+     "name": null
+    }
+   ],
+   "cc": null,
+   "reply_to": [
+    {
+     "email": "noreply@ressupply.com",
+     "name": "RES Supply"
+    }
+   ],
+   "subject": "RESsupply.com - Order 28352",
+   "date": "Sat, 28 Nov 2026 22:25:37 +0000",
+   "message_sent_at": {
+    "user_local": "2026-11-28T17:25:37.000-05:00",
+    "user_timezone": "America/New_York",
+    "utc": "2026-11-28T22:25:37.000Z"
+   },
+   "attachment_count": 0,
+   "attachments": [],
+   "attachments_inline_complete": true,
+   "attachments_coverage": "full",
+   "body_text_inline_complete": false,
+   "body_coverage": "full",
+   "message_file": {
+    "bytes": 1960,
+    "lines": 71,
+    "path": "/home/hatch/workspace/email/gmail/bedc794452da36fe30440828d2f8baf1cf0f5b8c1fc0abef2d59e4b628b81ef9.md"
+   },
+   "body_text": "RES Supply\n\n ![]()\n\n| |\n| |\n\n ![]()\n\n| |\n\nThank you for shopping at RESsupply.com. We appreciate your business!\n\nPlease review your order below and contact us immediately if any changes need to be made. If you paid with credit, your card has only been authorized and will not be charged until your order ships.\n\nYour order should be ready to ship within 1-2 business days. The Order Status will change from \"Pending\" to \"Processed\" once inventory has been allocated. Tracking information and a copy of your Invoice will be sent as soon as your order ships.\n\nHave a question or need to change your ord",
+   "body_format": "markdown",
+   "id": "1a22443901f0200c",
+   "message_id": "010001a224438f56-c5d8be0b-ed3b-4b9e-bbbe-45ce5f4b5954-000000@email.amazonses.com",
+   "references": [],
+   "retrieved_at": {
+    "user_local": "2026-12-02T21:23:34.305-05:00",
+    "user_timezone": "America/New_York",
+    "utc": "2026-12-03T02:23:34.305Z"
+   },
+   "thread_id": "1a22443901f0200c"
+  },
+  {
+   "from": {
+    "email": "support@privacy.com",
+    "name": "Team Privacy"
+   },
+   "to": [
+    {
+     "email": "john.microtech@gmail.com",
+     "name": null
+    }
+   ],
+   "cc": null,
+   "reply_to": null,
+   "subject": "Transaction decline notification",
+   "date": "Sat, 28 Nov 2026 22:15:56 +0000",
+   "message_sent_at": {
+    "user_local": "2026-11-28T17:15:56.000-05:00",
+    "user_timezone": "America/New_York",
+    "utc": "2026-11-28T22:15:56.000Z"
+   },
+   "attachment_count": 0,
+   "attachments": [],
+   "attachments_inline_complete": true,
+   "attachments_coverage": "full",
+   "body_text_inline_complete": false,
+   "body_coverage": "full",
+   "message_file": {
+    "bytes": 1186,
+    "lines": 39,
+    "path": "/home/hatch/workspace/email/gmail/3a677dd77e8a497ae9b2fa6a2a3c0e3a5e967380d2261c3252e21387be7fb864.md"
+   },
+   "body_text": "| |\n\n| |\n\n| $492.94 charge at\u00a0IN *SUN SUPPLY PV, INC was declined on your 556310XXXXXX5542 card because the transaction is over the card spend limit of $100.00 forever. |\n\n| Manage Card Rules |\n\n### What does this mean?\n\n ** IN *SUN SUPPLY PV, INC ** just attempted to charge ** $492.94 ** to your ** 556310XXXXXX5542 ** card, but the charge was declined because the transaction is over the card spend limit of $100.00 forever.\n\n If you have any questions or don't recognize this charge, don't hesitate to reach out by replying directly to this email.\n\n| Change notification settings |\n\n| Lithic, In",
+   "body_format": "markdown",
+   "id": "1a2243ab67d57732",
+   "message_id": "20261128221556.959e0e27db843029@cio23134.privacy.com",
+   "references": [],
+   "retrieved_at": {
+    "user_local": "2026-12-02T21:23:34.305-05:00",
+    "user_timezone": "America/New_York",
+    "utc": "2026-12-03T02:23:34.305Z"
+   },
+   "thread_id": "1a2243ab67d57732"
+  },
+  {
+   "from": {
+    "email": "support@privacy.com",
+    "name": "Team Privacy"
+   },
+   "to": [
+    {
+     "email": "john.microtech@gmail.com",
+     "name": null
+    }
+   ],
+   "cc": null,
+   "reply_to": null,
+   "subject": "Transaction notification",
+   "date": "Wed, 25 Nov 2026 12:44:29 +0000",
+   "message_sent_at": {
+    "user_local": "2026-11-25T07:44:29.000-05:00",
+    "user_timezone": "America/New_York",
+    "utc": "2026-11-25T12:44:29.000Z"
+   },
+   "attachment_count": 0,
+   "attachments": [],
+   "attachments_inline_complete": true,
+   "attachments_coverage": "full",
+   "body_text_inline_complete": false,
+   "body_coverage": "full",
+   "message_file": {
+    "bytes": 1233,
+    "lines": 45,
+    "path": "/home/hatch/workspace/email/gmail/b16e458f43febfe6102736a2ee73bfebb7c0cb10bf5d55a37aeccce3f18b8f28.md"
+   },
+   "body_text": "| |\n\n| |\n\n| $13.62 was authorized at AMAZON RETAIL on your Amazon card. |\n\n| View Transactions |\n\n Email Text Box\n\n### What does this mean?\n\n Your Privacy **Amazon** card was just used to make a payment for **$13.62**.\n\n The transaction hasn't yet been completed by the merchant, and ** the final amount may be less than this, or the charge may be cancelled entirely.**\n\n If you have any questions or don't recognize this charge, don't hesitate to reach out by replying directly to this email.\n\n| Change notification settings |\n\n| Lithic, Inc. (DBA Privacy.com) \u2022 228 Park Ave S, PMB 57488, New Yor",
+   "body_format": "markdown",
+   "id": "1a212bc73f048cd2",
+   "message_id": "20261125124429.59274582c952a75d@cio23134.privacy.com",
+   "references": [],
+   "retrieved_at": {
+    "user_local": "2026-12-02T21:23:34.305-05:00",
+    "user_timezone": "America/New_York",
+    "utc": "2026-12-03T02:23:34.305Z"
+   },
+   "thread_id": "1a212bc73f048cd2"
+  },
+  {
+   "from": {
+    "email": "noreply@alerts.consumersenergy.com",
+    "name": "Consumers Energy"
+   },
+   "to": [
+    {
+     "email": "john.microtech@gmail.com",
+     "name": null
+    }
+   ],
+   "cc": null,
+   "reply_to": null,
+   "subject": "Consumers Energy: Bill Ready",
+   "date": "Sat, 21 Nov 2026 22:03:30 +0000 (UTC)",
+   "message_sent_at": {
+    "user_local": "2026-11-21T17:03:30.000-05:00",
+    "user_timezone": "America/New_York",
+    "utc": "2026-11-21T22:03:30.000Z"
+   },
+   "attachment_count": 0,
+   "attachments": [],
+   "attachments_inline_complete": true,
+   "attachments_coverage": "full",
+   "body_text_inline_complete": false,
+   "body_coverage": "full",
+   "message_file": {
+    "bytes": 2427,
+    "lines": 71,
+    "path": "/home/hatch/workspace/email/gmail/ed1fe6beec5ba7a62944dbf2ef0c2f5e60ee92d95f9f4df13ddcf7410c8e9f62.md"
+   },
+   "body_text": "Bill ReadyYour bill is available to view and pay.\n\n| |\n\nAccount ending in 1631\n700 KNEPP RD FAIRVIEW MI 48621-9730Your Bill is ReadyAmount Due$155.57 Due Date: December 14th, 2026\n| Pay Bill |\n\n Previous Bill Amount $148.28 Compared to last month:\nYou used about **10% more electricity.**\n| Download PDF Version of Bill |\n\nFor your records only. Not valid for mail payment.\n| Weather can have a significant impact on energy use throughout the year. |\n\nYour Energy InsightsMonthly Electric ![Monthly Electric Usage Chart](https://s3.amazonaws.com/consumers-prod-notifi/images/61282fb0-dd04-4ca8-b6ca-4",
+   "body_format": "markdown",
+   "id": "1a20022cf935aeb6",
+   "message_id": "QGV7c1tbTo2_noA6-wC0qg@geopod-ismtpd-33",
+   "references": [],
+   "retrieved_at": {
+    "user_local": "2026-12-02T21:23:34.305-05:00",
+    "user_timezone": "America/New_York",
+    "utc": "2026-12-03T02:23:34.305Z"
+   },
+   "thread_id": "1a20022cf935aeb6"
+  },
+  {
+   "from": {
+    "email": "support@privacy.com",
+    "name": "Team Privacy"
+   },
+   "to": [
+    {
+     "email": "john.microtech@gmail.com",
+     "name": null
+    }
+   ],
+   "cc": null,
+   "reply_to": null,
+   "subject": "We just processed a payment for your recent Privacy.com transactions",
+   "date": "Thu, 19 Nov 2026 00:29:32 +0000",
+   "message_sent_at": {
+    "user_local": "2026-11-18T19:29:32.000-05:00",
+    "user_timezone": "America/New_York",
+    "utc": "2026-11-19T00:29:32.000Z"
+   },
+   "attachment_count": 0,
+   "attachments": [],
+   "attachments_inline_complete": true,
+   "attachments_coverage": "full",
+   "body_text_inline_complete": false,
+   "body_coverage": "full",
+   "message_file": {
+    "bytes": 1553,
+    "lines": 57,
+    "path": "/home/hatch/workspace/email/gmail/6618a32ca3670bd4a04b50777971003129b42f070176997b0afbbdd205ed1bc9.md"
+   },
+   "body_text": "| |\n\n| |\n\n| We just processed a payment from your Debit Card for your recent Privacy Card transactions. |\n\n November 18\n\n ZED INDUSTRIES\n\n zed\u2022\u2022\u2022\u20226173\n\n $11.04\n\n Amount paid to Privacy.com:\n\n $11.04\n\n| |\n\n Email Text Box\n\n### What does this mean?\n\n We process these payments from your funding debit card after your related Privacy Card transactions from the same day have all fully settled by the associated merchants. Positive amounts are charges, while negative amounts are refunds or credits to your account.\n\n You can see more detailed information about each transaction in your Activity ",
+   "body_format": "markdown",
+   "id": "1a1f1356e7202d35",
+   "message_id": "20261119002932.ffefcd76f80be798@cio23134.privacy.com",
+   "references": [],
+   "retrieved_at": {
+    "user_local": "2026-12-02T21:23:34.305-05:00",
+    "user_timezone": "America/New_York",
+    "utc": "2026-12-03T02:23:34.305Z"
+   },
+   "thread_id": "1a1f10d8c54a77be"
+  },
+  {
+   "from": {
+    "email": "support@privacy.com",
+    "name": "Team Privacy"
+   },
+   "to": [
+    {
+     "email": "john.microtech@gmail.com",
+     "name": null
+    }
+   ],
+   "cc": null,
+   "reply_to": null,
+   "subject": "We just processed a payment for your recent Privacy.com transactions",
+   "date": "Wed, 18 Nov 2026 23:45:59 +0000",
+   "message_sent_at": {
+    "user_local": "2026-11-18T18:45:59.000-05:00",
+    "user_timezone": "America/New_York",
+    "utc": "2026-11-18T23:45:59.000Z"
+   },
+   "attachment_count": 0,
+   "attachments": [],
+   "attachments_inline_complete": true,
+   "attachments_coverage": "full",
+   "body_text_inline_complete": false,
+   "body_coverage": "full",
+   "message_file": {
+    "bytes": 1564,
+    "lines": 57,
+    "path": "/home/hatch/workspace/email/gmail/bfbd200ae9c39b684e2dd62da1d2e429fdf59ee3ef4eb141069f4e4d217d1396.md"
+   },
+   "body_text": "| |\n\n| |\n\n| We just processed a payment from your Debit Card for your recent Privacy Card transactions. |\n\n November 17\n\n AMAZON MKTPL*399E00XT3\n\n Amazon\u2022\u2022\u2022\u20224794\n\n $48.83\n\n Amount paid to Privacy.com:\n\n $48.83\n\n| |\n\n Email Text Box\n\n### What does this mean?\n\n We process these payments from your funding debit card after your related Privacy Card transactions from the same day have all fully settled by the associated merchants. Positive amounts are charges, while negative amounts are refunds or credits to your account.\n\n You can see more detailed information about each transaction in you",
+   "body_format": "markdown",
+   "id": "1a1f10d8c54a77be",
+   "message_id": "20261118234559.1c6a1c8ed7579f1a@cio23134.privacy.com",
+   "references": [],
+   "retrieved_at": {
+    "user_local": "2026-12-02T21:23:34.305-05:00",
+    "user_timezone": "America/New_York",
+    "utc": "2026-12-03T02:23:34.305Z"
+   },
+   "thread_id": "1a1f10d8c54a77be"
+  },
+  {
+   "from": {
+    "email": "support@privacy.com",
+    "name": "Team Privacy"
+   },
+   "to": [
+    {
+     "email": "john.microtech@gmail.com",
+     "name": null
+    }
+   ],
+   "cc": null,
+   "reply_to": null,
+   "subject": "Transaction notification",
+   "date": "Wed, 18 Nov 2026 12:15:12 +0000",
+   "message_sent_at": {
+    "user_local": "2026-11-18T07:15:12.000-05:00",
+    "user_timezone": "America/New_York",
+    "utc": "2026-11-18T12:15:12.000Z"
+   },
+   "attachment_count": 0,
+   "attachments": [],
+   "attachments_inline_complete": true,
+   "attachments_coverage": "full",
+   "body_text_inline_complete": false,
+   "body_coverage": "full",
+   "message_file": {
+    "bytes": 1228,
+    "lines": 45,
+    "path": "/home/hatch/workspace/email/gmail/fa4def60b54e7bdd5d09fa4882d3b63bf1686c1bbc090d3b642e8f402a15b0b5.md"
+   },
+   "body_text": "| |\n\n| |\n\n| $11.04 was authorized at ZED INDUSTRIES on your zed card. |\n\n| View Transactions |\n\n Email Text Box\n\n### What does this mean?\n\n Your Privacy **zed** card was just used to make a payment for **$11.04**.\n\n The transaction hasn't yet been completed by the merchant, and ** the final amount may be less than this, or the charge may be cancelled entirely.**\n\n If you have any questions or don't recognize this charge, don't hesitate to reach out by replying directly to this email.\n\n| Change notification settings |\n\n| Lithic, Inc. (DBA Privacy.com) \u2022 228 Park Ave S, PMB 57488, New York, NY",
+   "body_format": "markdown",
+   "id": "1a1ee95239da8327",
+   "message_id": "20261118121512.b87af0e02f3fd362@cio23134.privacy.com",
+   "references": [],
+   "retrieved_at": {
+    "user_local": "2026-12-02T21:23:34.305-05:00",
+    "user_timezone": "America/New_York",
+    "utc": "2026-12-03T02:23:34.305Z"
+   },
+   "thread_id": "1a1ee95239da8327"
+  },
+  {
+   "from": {
+    "email": "support@privacy.com",
+    "name": "Team Privacy"
+   },
+   "to": [
+    {
+     "email": "john.microtech@gmail.com",
+     "name": null
+    }
+   ],
+   "cc": null,
+   "reply_to": null,
+   "subject": "Transaction notification",
+   "date": "Tue, 17 Nov 2026 00:24:41 +0000",
+   "message_sent_at": {
+    "user_local": "2026-11-16T19:24:41.000-05:00",
+    "user_timezone": "America/New_York",
+    "utc": "2026-11-17T00:24:41.000Z"
+   },
+   "attachment_count": 0,
+   "attachments": [],
+   "attachments_inline_complete": true,
+   "attachments_coverage": "full",
+   "body_text_inline_complete": false,
+   "body_coverage": "full",
+   "message_file": {
+    "bytes": 1240,
+    "lines": 45,
+    "path": "/home/hatch/workspace/email/gmail/b14882a3e0f31a5145067de3ad85aa43dc321083e03ca019c8ee47cd14003d60.md"
+   },
+   "body_text": "| |\n\n| |\n\n| $48.83 was authorized at AMAZON MKTPLACE PMTS on your Amazon card. |\n\n| View Transactions |\n\n Email Text Box\n\n### What does this mean?\n\n Your Privacy **Amazon** card was just used to make a payment for **$48.83**.\n\n The transaction hasn't yet been completed by the merchant, and ** the final amount may be less than this, or the charge may be cancelled entirely.**\n\n If you have any questions or don't recognize this charge, don't hesitate to reach out by replying directly to this email.\n\n| Change notification settings |\n\n| Lithic, Inc. (DBA Privacy.com) \u2022 228 Park Ave S, PMB 57488, ",
+   "body_format": "markdown",
+   "id": "1a1e6e4442893c33",
+   "message_id": "20261117002441.a1151b7fb5f9366d@cio23134.privacy.com",
+   "references": [],
+   "retrieved_at": {
+    "user_local": "2026-12-02T21:23:34.305-05:00",
+    "user_timezone": "America/New_York",
+    "utc": "2026-12-03T02:23:34.305Z"
+   },
+   "thread_id": "1a1e6e4442893c33"
+  },
+  {
+   "from": {
+    "email": "support@privacy.com",
+    "name": "Team Privacy"
+   },
+   "to": [
+    {
+     "email": "john.microtech@gmail.com",
+     "name": null
+    }
+   ],
+   "cc": null,
+   "reply_to": null,
+   "subject": "We just processed a payment for your recent Privacy.com transactions",
+   "date": "Sun, 15 Nov 2026 00:14:47 +0000",
+   "message_sent_at": {
+    "user_local": "2026-11-14T19:14:47.000-05:00",
+    "user_timezone": "America/New_York",
+    "utc": "2026-11-15T00:14:47.000Z"
+   },
+   "attachment_count": 0,
+   "attachments": [],
+   "attachments_inline_complete": true,
+   "attachments_coverage": "full",
+   "body_text_inline_complete": false,
+   "body_coverage": "full",
+   "message_file": {
+    "bytes": 1554,
+    "lines": 57,
+    "path": "/home/hatch/workspace/email/gmail/a7448f92b9225be7128c634c3d666ef21d1e998ffbd3246da7f7fcae740b8ce3.md"
+   },
+   "body_text": "| |\n\n| |\n\n| We just processed a payment from your Debit Card for your recent Privacy Card transactions. |\n\n November 14\n\n Starlink\n\n Untitled\u2022\u2022\u2022\u20226908\n\n $130.00\n\n Amount paid to Privacy.com:\n\n $130.00\n\n| |\n\n Email Text Box\n\n### What does this mean?\n\n We process these payments from your funding debit card after your related Privacy Card transactions from the same day have all fully settled by the associated merchants. Positive amounts are charges, while negative amounts are refunds or credits to your account.\n\n You can see more detailed information about each transaction in your Activity",
+   "body_format": "markdown",
+   "id": "1a1dc8e7d7819892",
+   "message_id": "20261115001447.3cef097149f3e42c@cio23134.privacy.com",
+   "references": [],
+   "retrieved_at": {
+    "user_local": "2026-12-02T21:23:34.305-05:00",
+    "user_timezone": "America/New_York",
+    "utc": "2026-12-03T02:23:34.305Z"
+   },
+   "thread_id": "1a1dc8e7d7819892"
+  },
+  {
+   "from": {
+    "email": "support@privacy.com",
+    "name": "Team Privacy"
+   },
+   "to": [
+    {
+     "email": "john.microtech@gmail.com",
+     "name": null
+    }
+   ],
+   "cc": null,
+   "reply_to": null,
+   "subject": "Transaction notification",
+   "date": "Sat, 14 Nov 2026 01:26:39 +0000",
+   "message_sent_at": {
+    "user_local": "2026-11-13T20:26:39.000-05:00",
+    "user_timezone": "America/New_York",
+    "utc": "2026-11-14T01:26:39.000Z"
+   },
+   "attachment_count": 0,
+   "attachments": [],
+   "attachments_inline_complete": true,
+   "attachments_coverage": "full",
+   "body_text_inline_complete": false,
+   "body_coverage": "full",
+   "message_file": {
+    "bytes": 1234,
+    "lines": 45,
+    "path": "/home/hatch/workspace/email/gmail/cbd39ae7a12927898952497214a97bc3cfd6a6a96fea3a07642b761898ecd260.md"
+   },
+   "body_text": "| |\n\n| |\n\n| $130.00 was authorized at Starlink on your Untitled card. |\n\n| View Transactions |\n\n Email Text Box\n\n### What does this mean?\n\n Your Privacy **Untitled** card was just used to make a payment for **$130.00**.\n\n The transaction hasn't yet been completed by the merchant, and ** the final amount may be less than this, or the charge may be cancelled entirely.**\n\n If you have any questions or don't recognize this charge, don't hesitate to reach out by replying directly to this email.\n\n| Change notification settings |\n\n| Lithic, Inc. (DBA Privacy.com) \u2022 228 Park Ave S, PMB 57488, New Yo",
+   "body_format": "markdown",
+   "id": "1a1d7a9ee3fe0f39",
+   "message_id": "20261114012639.3c23e3a5925c308d@cio23134.privacy.com",
+   "references": [],
+   "retrieved_at": {
+    "user_local": "2026-12-02T21:23:34.305-05:00",
+    "user_timezone": "America/New_York",
+    "utc": "2026-12-03T02:23:34.305Z"
+   },
+   "thread_id": "1a1d7a9ee3fe0f39"
+  },
+  {
+   "from": {
+    "email": "support@privacy.com",
+    "name": "Team Privacy"
+   },
+   "to": [
+    {
+     "email": "john.microtech@gmail.com",
+     "name": null
+    }
+   ],
+   "cc": null,
+   "reply_to": null,
+   "subject": "Transaction decline notification",
+   "date": "Sat, 14 Nov 2026 01:23:39 +0000",
+   "message_sent_at": {
+    "user_local": "2026-11-13T20:23:39.000-05:00",
+    "user_timezone": "America/New_York",
+    "utc": "2026-11-14T01:23:39.000Z"
+   },
+   "attachment_count": 0,
+   "attachments": [],
+   "attachments_inline_complete": true,
+   "attachments_coverage": "full",
+   "body_text_inline_complete": false,
+   "body_coverage": "full",
+   "message_file": {
+    "bytes": 1276,
+    "lines": 45,
+    "path": "/home/hatch/workspace/email/gmail/e00e926368eb810b5c16237fd9c0c57ad774d6f2b1e687fcc30800522ca1cdb0.md"
+   },
+   "body_text": "| |\n\n| |\n\n| $130.00 charge at\u00a0Starlink was declined on your Xai card because it was already in use at GROK XAI. Cards can only be used at a single merchant. |\n\n| |\n\n| You can prevent future declines by allowing this merchant through for future transactions. |\n\n| Allow on Next Transaction |\n\n| |\n\n### What does this mean?\n\n ** Starlink ** just attempted to charge ** $130.00 ** to your ** Xai ** card, but the charge was declined because it was already in use at GROK XAI. Cards can only be used at a single merchant.\n\n If you have any questions or don't recognize this charge, don't hesitate to rea",
+   "body_format": "markdown",
+   "id": "1a1d7a7310d809ed",
+   "message_id": "20261114012339.284708feb914e7dc@cio23134.privacy.com",
+   "references": [],
+   "retrieved_at": {
+    "user_local": "2026-12-02T21:23:34.305-05:00",
+    "user_timezone": "America/New_York",
+    "utc": "2026-12-03T02:23:34.305Z"
+   },
+   "thread_id": "1a1d6d69330f8604"
+  },
+  {
+   "from": {
+    "email": "support@privacy.com",
+    "name": "Team Privacy"
+   },
+   "to": [
+    {
+     "email": "john.microtech@gmail.com",
+     "name": null
+    }
+   ],
+   "cc": null,
+   "reply_to": null,
+   "subject": "Transaction decline notification",
+   "date": "Sat, 14 Nov 2026 01:23:38 +0000",
+   "message_sent_at": {
+    "user_local": "2026-11-13T20:23:38.000-05:00",
+    "user_timezone": "America/New_York",
+    "utc": "2026-11-14T01:23:38.000Z"
+   },
+   "attachment_count": 0,
+   "attachments": [],
+   "attachments_inline_complete": true,
+   "attachments_coverage": "full",
+   "body_text_inline_complete": false,
+   "body_coverage": "full",
+   "message_file": {
+    "bytes": 1276,
+    "lines": 45,
+    "path": "/home/hatch/workspace/email/gmail/b5c3e948a4827d441d8ecb054cee03f8bb5617be964da695f210182f0a2cacbd.md"
+   },
+   "body_text": "| |\n\n| |\n\n| $130.00 charge at\u00a0Starlink was declined on your Xai card because it was already in use at GROK XAI. Cards can only be used at a single merchant. |\n\n| |\n\n| You can prevent future declines by allowing this merchant through for future transactions. |\n\n| Allow on Next Transaction |\n\n| |\n\n### What does this mean?\n\n ** Starlink ** just attempted to charge ** $130.00 ** to your ** Xai ** card, but the charge was declined because it was already in use at GROK XAI. Cards can only be used at a single merchant.\n\n If you have any questions or don't recognize this charge, don't hesitate to rea",
+   "body_format": "markdown",
+   "id": "1a1d7a72adca6c58",
+   "message_id": "20261114012338.0a996e10ff1b93b0@cio23134.privacy.com",
+   "references": [],
+   "retrieved_at": {
+    "user_local": "2026-12-02T21:23:34.305-05:00",
+    "user_timezone": "America/New_York",
+    "utc": "2026-12-03T02:23:34.305Z"
+   },
+   "thread_id": "1a1d6d69330f8604"
+  },
+  {
+   "from": {
+    "email": "support@privacy.com",
+    "name": "Team Privacy"
+   },
+   "to": [
+    {
+     "email": "john.microtech@gmail.com",
+     "name": null
+    }
+   ],
+   "cc": null,
+   "reply_to": null,
+   "subject": "Transaction decline notification",
+   "date": "Fri, 13 Nov 2026 21:35:48 +0000",
+   "message_sent_at": {
+    "user_local": "2026-11-13T16:35:48.000-05:00",
+    "user_timezone": "America/New_York",
+    "utc": "2026-11-13T21:35:48.000Z"
+   },
+   "attachment_count": 0,
+   "attachments": [],
+   "attachments_inline_complete": true,
+   "attachments_coverage": "full",
+   "body_text_inline_complete": false,
+   "body_coverage": "full",
+   "message_file": {
+    "bytes": 1294,
+    "lines": 45,
+    "path": "/home/hatch/workspace/email/gmail/5f01d8b41e675f36651249b1e96b822c5d527ec3e09a9ff10b7996e650166c14.md"
+   },
+   "body_text": "| |\n\n| |\n\n| $130.00 charge at\u00a0STARLINK INTERNET was declined on your Xai card because it was already in use at GROK XAI. Cards can only be used at a single merchant. |\n\n| |\n\n| You can prevent future declines by allowing this merchant through for future transactions. |\n\n| Allow on Next Transaction |\n\n| |\n\n### What does this mean?\n\n ** STARLINK INTERNET ** just attempted to charge ** $130.00 ** to your ** Xai ** card, but the charge was declined because it was already in use at GROK XAI. Cards can only be used at a single merchant.\n\n If you have any questions or don't recognize this charge, don",
+   "body_format": "markdown",
+   "id": "1a1d6d697380b161",
+   "message_id": "20261113213548.1cd6019a8d3da876@cio23134.privacy.com",
+   "references": [],
+   "retrieved_at": {
+    "user_local": "2026-12-02T21:23:34.305-05:00",
+    "user_timezone": "America/New_York",
+    "utc": "2026-12-03T02:23:34.305Z"
+   },
+   "thread_id": "1a1d6d69330f8604"
+  },
+  {
+   "from": {
+    "email": "support@privacy.com",
+    "name": "Team Privacy"
+   },
+   "to": [
+    {
+     "email": "john.microtech@gmail.com",
+     "name": null
+    }
+   ],
+   "cc": null,
+   "reply_to": null,
+   "subject": "Transaction decline notification",
+   "date": "Fri, 13 Nov 2026 21:35:48 +0000",
+   "message_sent_at": {
+    "user_local": "2026-11-13T16:35:48.000-05:00",
+    "user_timezone": "America/New_York",
+    "utc": "2026-11-13T21:35:48.000Z"
+   },
+   "attachment_count": 0,
+   "attachments": [],
+   "attachments_inline_complete": true,
+   "attachments_coverage": "full",
+   "body_text_inline_complete": false,
+   "body_coverage": "full",
+   "message_file": {
+    "bytes": 1276,
+    "lines": 45,
+    "path": "/home/hatch/workspace/email/gmail/ef82ec63ee77e27b87d6fe9cd3f23c02b8fc0751624ca8e4bd02b2459fb77552.md"
+   },
+   "body_text": "| |\n\n| |\n\n| $130.00 charge at\u00a0Starlink was declined on your Xai card because it was already in use at GROK XAI. Cards can only be used at a single merchant. |\n\n| |\n\n| You can prevent future declines by allowing this merchant through for future transactions. |\n\n| Allow on Next Transaction |\n\n| |\n\n### What does this mean?\n\n ** Starlink ** just attempted to charge ** $130.00 ** to your ** Xai ** card, but the charge was declined because it was already in use at GROK XAI. Cards can only be used at a single merchant.\n\n If you have any questions or don't recognize this charge, don't hesitate to rea",
+   "body_format": "markdown",
+   "id": "1a1d6d69330f8604",
+   "message_id": "20261113213548.591c172d29e88fd7@cio23134.privacy.com",
+   "references": [],
+   "retrieved_at": {
+    "user_local": "2026-12-02T21:23:34.305-05:00",
+    "user_timezone": "America/New_York",
+    "utc": "2026-12-03T02:23:34.305Z"
+   },
+   "thread_id": "1a1d6d69330f8604"
+  },
+  {
+   "from": {
+    "email": "support@privacy.com",
+    "name": "Team Privacy"
+   },
+   "to": [
+    {
+     "email": "john.microtech@gmail.com",
+     "name": null
+    }
+   ],
+   "cc": null,
+   "reply_to": null,
+   "subject": "We just processed a payment for your recent Privacy.com transactions",
+   "date": "Thu, 12 Nov 2026 00:07:36 +0000",
+   "message_sent_at": {
+    "user_local": "2026-11-11T19:07:36.000-05:00",
+    "user_timezone": "America/New_York",
+    "utc": "2026-11-12T00:07:36.000Z"
+   },
+   "attachment_count": 0,
+   "attachments": [],
+   "attachments_inline_complete": true,
+   "attachments_coverage": "full",
+   "body_text_inline_complete": false,
+   "body_coverage": "full",
+   "message_file": {
+    "bytes": 1547,
+    "lines": 57,
+    "path": "/home/hatch/workspace/email/gmail/6ada68d8f84ae20c203ea32d8189db974daaa19fe4abf01c9058af85c20ca4b7.md"
+   },
+   "body_text": "| |\n\n| |\n\n| We just processed a payment from your Debit Card for your recent Privacy Card transactions. |\n\n November 10\n\n GROK XAI\n\n Xai\u2022\u2022\u2022\u20229766\n\n $23.46\n\n Amount paid to Privacy.com:\n\n $23.46\n\n| |\n\n Email Text Box\n\n### What does this mean?\n\n We process these payments from your funding debit card after your related Privacy Card transactions from the same day have all fully settled by the associated merchants. Positive amounts are charges, while negative amounts are refunds or credits to your account.\n\n You can see more detailed information about each transaction in your Activity vire o",
+   "body_format": "markdown",
+   "id": "1a1cd14d55e862c3",
+   "message_id": "20261112000736.a43adaa69975adb6@cio23134.privacy.com",
+   "references": [],
+   "retrieved_at": {
+    "user_local": "2026-12-02T21:23:34.305-05:00",
+    "user_timezone": "America/New_York",
+    "utc": "2026-12-03T02:23:34.305Z"
+   },
+   "thread_id": "1a1cd14d55e862c3"
+  },
+  {
+   "from": {
+    "email": "support@privacy.com",
+    "name": "Team Privacy"
+   },
+   "to": [
+    {
+     "email": "john.microtech@gmail.com",
+     "name": null
+    }
+   ],
+   "cc": null,
+   "reply_to": null,
+   "subject": "We just processed a payment for your recent Privacy.com transactions",
+   "date": "Wed, 11 Nov 2026 00:06:01 +0000",
+   "message_sent_at": {
+    "user_local": "2026-11-10T19:06:01.000-05:00",
+    "user_timezone": "America/New_York",
+    "utc": "2026-11-11T00:06:01.000Z"
+   },
+   "attachment_count": 0,
+   "attachments": [],
+   "attachments_inline_complete": true,
+   "attachments_coverage": "full",
+   "body_text_inline_complete": false,
+   "body_coverage": "full",
+   "message_file": {
+    "bytes": 1552,
+    "lines": 57,
+    "path": "/home/hatch/workspace/email/gmail/a409addfd6c6610c4ee87492996890df5868e6606d957d58b8f19bf5765e047d.md"
+   },
+   "body_text": "| |\n\n| |\n\n| We just processed a payment from your Debit Card for your recent Privacy Card transactions. |\n\n November 9\n\n ZED INDUSTRIES\n\n zed\u2022\u2022\u2022\u20226173\n\n $10.31\n\n Amount paid to Privacy.com:\n\n $10.31\n\n| |\n\n Email Text Box\n\n### What does this mean?\n\n We process these payments from your funding debit card after your related Privacy Card transactions from the same day have all fully settled by the associated merchants. Positive amounts are charges, while negative amounts are refunds or credits to your account.\n\n You can see more detailed information about each transaction in your Activity v",
+   "body_format": "markdown",
+   "id": "1a1c7ed0523c1122",
+   "message_id": "20261111000601.1fabe24e818788f0@cio23134.privacy.com",
+   "references": [],
+   "retrieved_at": {
+    "user_local": "2026-12-02T21:23:34.305-05:00",
+    "user_timezone": "America/New_York",
+    "utc": "2026-12-03T02:23:34.305Z"
+   },
+   "thread_id": "1a1c7ed0523c1122"
+  },
+  {
+   "from": {
+    "email": "receipts+acct_1PksddHJohyvID2c@stripe.com",
+    "name": "Grok xAI"
+   },
+   "to": [
+    {
+     "email": "john.microtech@gmail.com",
+     "name": null
+    }
+   ],
+   "cc": null,
+   "reply_to": [
+    {
+     "email": "support@x.ai",
+     "name": "Grok xAI"
+    }
+   ],
+   "subject": "Your Grok xAI receipt [#1671-3036]",
+   "date": "Tue, 10 Nov 2026 23:00:25 +0000",
+   "message_sent_at": {
+    "user_local": "2026-11-10T18:00:25.000-05:00",
+    "user_timezone": "America/New_York",
+    "utc": "2026-11-10T23:00:25.000Z"
+   },
+   "attachment_count": 0,
+   "attachments": [],
+   "attachments_inline_complete": true,
+   "attachments_coverage": "full",
+   "body_text_inline_complete": false,
+   "body_coverage": "full",
+   "message_file": {
+    "bytes": 2636,
+    "lines": 101,
+    "path": "/home/hatch/workspace/email/gmail/328a4c41e12f260958894e7db6991209534124bf6c95905a8a040eb7d9cf870c.md"
+   },
+   "body_text": "Your Grok xAI receipt [#1671-3036]\n\n Receipt from Grok xAI [#1671-3036] Amount paid $23.46 Date paid November 10, 2026 at 2:59:04 PM PST\n\n \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f\n \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f\n \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f\n \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f\n \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f\n \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f\n \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f\n \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f\n \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007\u034f \u2007",
+   "body_format": "markdown",
+   "id": "1a1c7b0f6babfad5",
+   "message_id": "010101a1c7b0f5d3-aa7a1e2c-8b94-46ec-8537-de9010343842-000000@us-west-2.amazonses.com",
+   "references": [],
+   "retrieved_at": {
+    "user_local": "2026-12-02T21:23:34.305-05:00",
+    "user_timezone": "America/New_York",
+    "utc": "2026-12-03T02:23:34.305Z"
+   },
+   "thread_id": "1a1c7b0f6babfad5"
+  },
+  {
+   "from": {
+    "email": "support@privacy.com",
+    "name": "Team Privacy"
+   },
+   "to": [
+    {
+     "email": "john.microtech@gmail.com",
+     "name": null
+    }
+   ],
+   "cc": null,
+   "reply_to": null,
+   "subject": "Transaction notification",
+   "date": "Tue, 10 Nov 2026 22:59:37 +0000",
+   "message_sent_at": {
+    "user_local": "2026-11-10T17:59:37.000-05:00",
+    "user_timezone": "America/New_York",
+    "utc": "2026-11-10T22:59:37.000Z"
+   },
+   "attachment_count": 0,
+   "attachments": [],
+   "attachments_inline_complete": true,
+   "attachments_coverage": "full",
+   "body_text_inline_complete": true,
+   "body_coverage": "full",
+   "message_file": {
+    "bytes": 1222,
+    "lines": 45,
+    "path": "/home/hatch/workspace/email/gmail/f19a4a5ab7da036f8e1d4dd6803cd7266bc18d9cb6eb807d627c37c901ef7c8c.md"
+   },
+   "body_text": "| |\n\n| |\n\n| $23.46 was authorized at GROK XAI on your Xai card. |\n\n| View Transactions |\n\n Email Text Box\n\n### What does this mean?\n\n Your Privacy **Xai** card was just used to make a payment for **$23.46**.\n\n The transaction hasn't yet been completed by the merchant, and ** the final amount may be less than this, or the charge may be cancelled entirely.**\n\n If you have any questions or don't recognize this charge, don't hesitate to reach out by replying directly to this email.\n\n| Change notification settings |\n\n| Lithic, Inc. (DBA Privacy.com) \u2022 228 Park Ave S, PMB 57488, New York, NY 10013-1502 \u2022 Privacy.com |\n\n ![](https://links.privacy.com/e/o/eyJlbWFpbF9pZCI6ImRnU00tQUlCQU5udlR0anZUZ0doeDdBNGlJOUZhNUR5WjhzN3d0WT0ifQ==)",
+   "body_format": "markdown",
+   "id": "1a1c7b03e7dd7f8c",
+   "message_id": "20261110225937.12e375c74717d2d1@cio23134.privacy.com",
+   "references": [],
+   "retrieved_at": {
+    "user_local": "2026-12-02T21:23:49.863-05:00",
+    "user_timezone": "America/New_York",
+    "utc": "2026-12-03T02:23:49.863Z"
+   },
+   "thread_id": "1a1c7b03e7dd7f8c"
+  },
+  {
+   "from": {
+    "email": "support@privacy.com",
+    "name": "Team Privacy"
+   },
+   "to": [
+    {
+     "email": "john.microtech@gmail.com",
+     "name": null
+    }
+   ],
+   "cc": null,
+   "reply_to": null,
+   "subject": "Transaction notification",
+   "date": "Mon, 09 Nov 2026 21:46:01 +0000",
+   "message_sent_at": {
+    "user_local": "2026-11-09T16:46:01.000-05:00",
+    "user_timezone": "America/New_York",
+    "utc": "2026-11-09T21:46:01.000Z"
+   },
+   "attachment_count": 0,
+   "attachments": [],
+   "attachments_inline_complete": true,
+   "attachments_coverage": "full",
+   "body_text_inline_complete": true,
+   "body_coverage": "full",
+   "message_file": {
+    "bytes": 1228,
+    "lines": 45,
+    "path": "/home/hatch/workspace/email/gmail/3deaae536e04aa841b007ea3a3f5d9a856a6ff1755e41aa01e332ddff5b293fb.md"
+   },
+   "body_text": "| |\n\n| |\n\n| $10.31 was authorized at ZED INDUSTRIES on your zed card. |\n\n| View Transactions |\n\n Email Text Box\n\n### What does this mean?\n\n Your Privacy **zed** card was just used to make a payment for **$10.31**.\n\n The transaction hasn't yet been completed by the merchant, and ** the final amount may be less than this, or the charge may be cancelled entirely.**\n\n If you have any questions or don't recognize this charge, don't hesitate to reach out by replying directly to this email.\n\n| Change notification settings |\n\n| Lithic, Inc. (DBA Privacy.com) \u2022 228 Park Ave S, PMB 57488, New York, NY 10013-1502 \u2022 Privacy.com |\n\n ![](https://links.privacy.com/e/o/eyJlbWFpbF9pZCI6ImRnU00tQUlCQU5udlR0anZUZ0dod2taNWxIMG91ZGxNXy0xcElQVT0ifQ==)",
+   "body_format": "markdown",
+   "id": "1a1c2467ebdb3b4d",
+   "message_id": "20261109214601.0e99458f8e07fa19@cio23134.privacy.com",
+   "references": [],
+   "retrieved_at": {
+    "user_local": "2026-12-02T21:23:49.863-05:00",
+    "user_timezone": "America/New_York",
+    "utc": "2026-12-03T02:23:49.863Z"
+   },
+   "thread_id": "1a1c2467ebdb3b4d"
+  },
+  {
+   "from": {
+    "email": "support@privacy.com",
+    "name": "Team Privacy"
+   },
+   "to": [
+    {
+     "email": "john.microtech@gmail.com",
+     "name": null
+    }
+   ],
+   "cc": null,
+   "reply_to": null,
+   "subject": "Transaction decline notification",
+   "date": "Sun, 08 Nov 2026 09:59:26 +0000",
+   "message_sent_at": {
+    "user_local": "2026-11-08T04:59:26.000-05:00",
+    "user_timezone": "America/New_York",
+    "utc": "2026-11-08T09:59:26.000Z"
+   },
+   "attachment_count": 0,
+   "attachments": [],
+   "attachments_inline_complete": true,
+   "attachments_coverage": "full",
+   "body_text_inline_complete": true,
+   "body_coverage": "full",
+   "message_file": {
+    "bytes": 1050,
+    "lines": 39,
+    "path": "/home/hatch/workspace/email/gmail/1169816bac97a99e7aedfe3725b3634d461b9d7e93c7aa9e14c760abb6a39c31.md"
+   },
+   "body_text": "| |\n\n| |\n\n| $130.00 charge at\u00a0Starlink was declined on your Space X card because the card is paused. |\n\n| Manage Card Rules |\n\n### What does this mean?\n\n ** Starlink ** just attempted to charge ** $130.00 ** to your ** Space X ** card, but the charge was declined because the card is paused.\n\n If you have any questions or don't recognize this charge, don't hesitate to reach out by replying directly to this email.\n\n| Change notification settings |\n\n| Lithic, Inc. (DBA Privacy.com) \u2022 228 Park Ave S, PMB 57488, New York, NY 10013-1502 \u2022 Privacy.com |",
+   "body_format": "markdown",
+   "id": "1a1ba993c954502d",
+   "message_id": "20261108095926.90e0e39ba66ff2d7@cio23134.privacy.com",
+   "references": [],
+   "retrieved_at": {
+    "user_local": "2026-12-02T21:23:49.863-05:00",
+    "user_timezone": "America/New_York",
+    "utc": "2026-12-03T02:23:49.863Z"
+   },
+   "thread_id": "1a1ba993c954502d"
+  },
+  {
+   "from": {
+    "email": "noreply@alerts.consumersenergy.com",
+    "name": "Consumers Energy"
+   },
+   "to": [
+    {
+     "email": "john.microtech@gmail.com",
+     "name": null
+    }
+   ],
+   "cc": null,
+   "reply_to": null,
+   "subject": "Consumers Energy: Payment Posted",
+   "date": "Sat, 07 Nov 2026 16:21:54 +0000 (UTC)",
+   "message_sent_at": {
+    "user_local": "2026-11-07T11:21:54.000-05:00",
+    "user_timezone": "America/New_York",
+    "utc": "2026-11-07T16:21:54.000Z"
+   },
+   "attachment_count": 0,
+   "attachments": [],
+   "attachments_inline_complete": true,
+   "attachments_coverage": "full",
+   "body_text_inline_complete": false,
+   "body_coverage": "full",
+   "message_file": {
+    "bytes": 2653,
+    "lines": 52,
+    "path": "/home/hatch/workspace/email/gmail/0aa1d2e68d7584c8a5c279a81e91c840e2dce86ca42002bcd98466a97ced3e83.md"
+   },
+   "body_text": "Payment Posted\n| |\n\n| | Payment Posted | |\n\n**Account Number:** xxxx xxxx 1631\n**Service Address:** 700 KNEPP RD FAIRVIEW MI 48621-9730\n\nHello JOHN,\n\nYour payment for 700 KNEPP RD FAIRVIEW MI 48621-9730 in the amount of $148.28 has been applied on November 07, 2026.\n\nYour confirmation number is: 5284390754.\n\nPlease log into your [online account](http://url3834.alerts.consumersenergy.com/ls/click?upn=u001.bXiIoJMSxH-2BRc7-2FR6S3Z73w9LoemNAtb-2BYCjh0Plcr0vCn8Et0FMijs4GPqtULzMtAG2GUTGzKCZq8CwV46Pv5STEFd9MUMLMEbsvTAVNEUMzICKNEdjzKCCBWe9uGsJNQMi9pXJmUnMAOtAE-2Bm-2FOJsOxro1CfsylVQj84HPqGTBs7z6VBZzFZjasaUm68zRPqzL_TT8V8GKhdJVhuQM7t3qoTZTzTQvHlkqPSRLhEqAVgMLp6GdYqDQJR4V5REMxUAGY8vnomJnuSdwHjxFlbOV0HUkHsAffNoDRMorK2-2FEQ4UvJkW67V-2F-2BjMGPmX-2FjeWfNgyjlbZB8ul-2FLQsZxJdC8HbHMuou1GeAm1Ineobrw2OfDzkbBAPJ-2FhfvDCrS7rEFYIOElYQXrNUxLn3W0lYL2sH-2F8P5jN32fyEXlLbqH0LTYi19l4HNq2WxZkm2KXDHPEtb-2B6N0D3orQ9H3rbRcEYWjmK4PwC-2FX1YJtYARxaDnUYAEPx78m9UvLJ63ybabyGhQcCfaD6-2Fgkq9zRMLB1KoRAMHTJUoryplhI4JjL8Lct3ZJ8bhxRP9F-2BrAWf-2BwZ6MosSvGX7VDE28GF8ejqE1MgBkDIiXXNQDGqMrucGApR24oNs6zt7hvEQt2Q-2BVRfY4pWR-2F8RNR1dQSja7SPZZbZBjP6V0oWVaWmxoXT1-2FbdzJQxBrBmxoZNubxgs8KWbzJFeS1EyVdVAlxaG4STqAUKc0b7r2xq4YgPW3Hqk54dHL-2",
+   "body_format": "markdown",
+   "id": "1a1b6d10762530af",
+   "message_id": "4Z_awjiJQA2t0ICmxwbFbA@geopod-ismtpd-110",
+   "references": [],
+   "retrieved_at": {
+    "user_local": "2026-12-02T21:23:49.863-05:00",
+    "user_timezone": "America/New_York",
+    "utc": "2026-12-03T02:23:49.863Z"
+   },
+   "thread_id": "1a1b6d10762530af"
+  },
+  {
+   "from": {
+    "email": "support@privacy.com",
+    "name": "Team Privacy"
+   },
+   "to": [
+    {
+     "email": "john.microtech@gmail.com",
+     "name": null
+    }
+   ],
+   "cc": null,
+   "reply_to": null,
+   "subject": "We just processed a payment for your recent Privacy.com transactions",
+   "date": "Sat, 07 Nov 2026 00:26:53 +0000",
+   "message_sent_at": {
+    "user_local": "2026-11-06T19:26:53.000-05:00",
+    "user_timezone": "America/New_York",
+    "utc": "2026-11-07T00:26:53.000Z"
+   },
+   "attachment_count": 0,
+   "attachments": [],
+   "attachments_inline_complete": true,
+   "attachments_coverage": "full",
+   "body_text_inline_complete": true,
+   "body_coverage": "full",
+   "message_file": {
+    "bytes": 1570,
+    "lines": 57,
+    "path": "/home/hatch/workspace/email/gmail/928b646409e2907bb4f1f0beb3c5a06f03dc6f8ba70cc53b2cbcf9ef86f819b3.md"
+   },
+   "body_text": "| |\n\n| |\n\n| We just processed a payment from your Debit Card for your recent Privacy Card transactions. |\n\n November 6\n\n CRM* OSCODAHERALD\n\n oscado county hearld\u2022\u2022\u2022\u20222881\n\n $5.99\n\n Amount paid to Privacy.com:\n\n $5.99\n\n| |\n\n Email Text Box\n\n### What does this mean?\n\n We process these payments from your funding debit card after your related Privacy Card transactions from the same day have all fully settled by the associated merchants. Positive amounts are charges, while negative amounts are refunds or credits to your account.\n\n You can see more detailed information about each transaction in your Activity vire on the ** Privacy App** or at ** https://app.privacy.com/transactions**.\n\n If you have any questions or don't recognize a charge, don't hesitate to reach out by replying directly to this email.\n\n| |\n\n| Lithic, Inc. (DBA Privacy.com) \u2022 228 Park Ave S, PMB 57488, New York, NY 10013-1502 \u2022 Privacy.com |\n\n ![](https://links.privacy.com/e/o/eyJlbWFpbF9pZCI6ImRnU00tQUlCQU5udlR0anZUZ0doczJhc3NUdnVvX2lKMVdTd01HWT0ifQ==)",
+   "body_format": "markdown",
+   "id": "1a1b366b19c088dd",
+   "message_id": "20261107002653.908ee435f722ba11@cio23134.privacy.com",
+   "references": [],
+   "retrieved_at": {
+    "user_local": "2026-12-02T21:23:49.863-05:00",
+    "user_timezone": "America/New_York",
+    "utc": "2026-12-03T02:23:49.863Z"
+   },
+   "thread_id": "1a1b366b19c088dd"
+  },
+  {
+   "from": {
+    "email": "support@privacy.com",
+    "name": "Team Privacy"
+   },
+   "to": [
+    {
+     "email": "john.microtech@gmail.com",
+     "name": null
+    }
+   ],
+   "cc": null,
+   "reply_to": null,
+   "subject": "Transaction notification",
+   "date": "Fri, 06 Nov 2026 07:39:06 +0000",
+   "message_sent_at": {
+    "user_local": "2026-11-06T02:39:06.000-05:00",
+    "user_timezone": "America/New_York",
+    "utc": "2026-11-06T07:39:06.000Z"
+   },
+   "attachment_count": 0,
+   "attachments": [],
+   "attachments_inline_complete": true,
+   "attachments_coverage": "full",
+   "body_text_inline_complete": true,
+   "body_coverage": "full",
+   "message_file": {
+    "bytes": 1263,
+    "lines": 45,
+    "path": "/home/hatch/workspace/email/gmail/cad0e1380cdb46374151664b3e04d7f48421ebd0f2f93e2fe50ad331cd84d225.md"
+   },
+   "body_text": "| |\n\n| |\n\n| $5.99 was authorized at CRM* OSCODAHERALD on your oscado county hearld card. |\n\n| View Transactions |\n\n Email Text Box\n\n### What does this mean?\n\n Your Privacy **oscado county hearld** card was just used to make a payment for **$5.99**.\n\n The transaction hasn't yet been completed by the merchant, and ** the final amount may be less than this, or the charge may be cancelled entirely.**\n\n If you have any questions or don't recognize this charge, don't hesitate to reach out by replying directly to this email.\n\n| Change notification settings |\n\n| Lithic, Inc. (DBA Privacy.com) \u2022 228 Park Ave S, PMB 57488, New York, NY 10013-1502 \u2022 Privacy.com |\n\n ![](https://links.privacy.com/e/o/eyJlbWFpbF9pZCI6ImRnU00tQUlCQU5udlR0anZUZ0docjh3RHZpNHRnQ005LUwzaE93QT0ifQ==)",
+   "body_format": "markdown",
+   "id": "1a1afcc0ae335a07",
+   "message_id": "20261106073906.5a36b7daba88dcd0@cio23134.privacy.com",
+   "references": [],
+   "retrieved_at": {
+    "user_local": "2026-12-02T21:23:49.863-05:00",
+    "user_timezone": "America/New_York",
+    "utc": "2026-12-03T02:23:49.863Z"
+   },
+   "thread_id": "1a1afcc0ae335a07"
+  },
+  {
+   "from": {
+    "email": "noreply@x.ai",
+    "name": "SpaceXSI"
+   },
+   "to": [
+    {
+     "email": "john.microtech@gmail.com",
+     "name": null
+    }
+   ],
+   "cc": [
+    {
+     "email": "accountsreceivable@x.ai",
+     "name": null
+    }
+   ],
+   "reply_to": null,
+   "subject": "SpaceXSI API Invoice for 10/2026",
+   "date": "Wed, 04 Nov 2026 22:39:47 +0000 (UTC)",
+   "message_sent_at": {
+    "user_local": "2026-11-04T17:39:47.000-05:00",
+    "user_timezone": "America/New_York",
+    "utc": "2026-11-04T22:39:47.000Z"
+   },
+   "attachment_count": 1,
+   "attachments": [
+    {
+     "filename": "jf8I0nhmAHwuCZYYwpD_pyhB-cL_Cp-gSA4uLn9y2Io=.pdf",
+     "mime_type": "application/pdf",
+     "size": 85877,
+     "content_id": "",
+     "disposition": "attachment; filename=\"jf8I0nhmAHwuCZYYwpD_pyhB-cL_Cp-gSA4uLn9y2Io=.pdf\"",
+     "download_reference": "1a1a8b7ec4c87a37/1",
+     "part_id": "1"
+    }
+   ],
+   "attachments_inline_complete": true,
+   "attachments_coverage": "full",
+   "body_text_inline_complete": true,
+   "body_coverage": "full",
+   "message_file": {
+    "bytes": 1565,
+    "lines": 51,
+    "path": "/home/hatch/workspace/email/gmail/4928fe39dfd3a90a58f50c586ca5002da7adc6bd530c1ed130474e7ad1da377e.md"
+   },
+   "body_text": "An invoice for the usage of SpaceXSI API\n\n| |\n\nHello,\n\nBelow, you can find the SpaceXSI API invoice for your team (ID: 7c485118-ece4-4e3f-9e4d-6cc32cdd3121) associated with Micro-tech:\n\n- Invoice date: Nov 04, 2026\n- Period: 10/2026\n- Invoice reference: V5JA-MU3L-FWTJ\n\nTotal usage amount for the period: 23.46 USD. Prepaid tokens consumed: 0.00 USD. A total of 23.46 USD will be charged to your payment method\n\nYou can find a PDF version of your invoice attached to this email, or download it from the [SpaceXSI API Console](https://console.x.ai/team/7c485118-ece4-4e3f-9e4d-6cc32cdd3121/settings/billing).\n\nFor inquiries, please contact us at [support@x.ai](mailto:support@x.ai).\n\n SpaceXSI Team\n\n \u00a9 2026 SpaceX Super Intelligence LLC\n\n 800 W Cesar Chavez St., Austin, TX 78701, USA\n\n For questions contact\u00a0[support@x.ai](mailto:support@x.ai)",
+   "body_format": "markdown",
+   "id": "1a1a8b7ec4c87a37",
+   "message_id": "Y4-SlkQKQiKJLj64NBMjLA@geopod-ismtpd-7",
+   "references": [],
+   "retrieved_at": {
+    "user_local": "2026-12-02T21:23:49.863-05:00",
+    "user_timezone": "America/New_York",
+    "utc": "2026-12-03T02:23:49.863Z"
+   },
+   "thread_id": "1a1a8b7ec4c87a37"
+  },
+  {
+   "from": {
+    "email": "noreply@speedpay.com",
+    "name": null
+   },
+   "to": [
+    {
+     "email": "john.microtech@gmail.com",
+     "name": null
+    }
+   ],
+   "cc": null,
+   "reply_to": null,
+   "subject": "Ferrellgas Payment Confirmation ****6640",
+   "date": "4 Nov 2026 13:10:40 -0500",
+   "message_sent_at": {
+    "user_local": "2026-11-04T13:10:40.000-05:00",
+    "user_timezone": "America/New_York",
+    "utc": "2026-11-04T18:10:40.000Z"
+   },
+   "attachment_count": 0,
+   "attachments": [],
+   "attachments_inline_complete": true,
+   "attachments_coverage": "full",
+   "body_text_inline_complete": false,
+   "body_coverage": "full",
+   "message_file": {
+    "bytes": 2091,
+    "lines": 42,
+    "path": "/home/hatch/workspace/email/gmail/62f91380f42e2816b792529f5ee187da402a884966264a11e904e8ce1f8352b0.md"
+   },
+   "body_text": "Ferrellgas[]()\nFerrellgas\n PO Box 1003\n Liberty, MO 64069\nThank you for your payment!\nYour one-time bill payment made on 11/04/2026 has been successfully submitted to Ferrellgas.\nConfirmation Number: 4506311\nAccount Name: JOHN MCCONNELL\n Account Number: ****6640\n Your Bank Account or Card #: *0453\nScheduled Payment Date: 11/04/2026\n Payment Amount: $598.86\n Convenience Fee: $0.00\n Total: $598.86\n\n**Payments made after 7 p.m. CST will be applied to your account the next business day following the Scheduled Payment Date.**\nPlease contact Ferrellgas directly at the address listed above, or by calling toll-free to 888-337-7355 if you have questions about the posting of this Payment to Your Ferrellgas account ending with ****6640.\nRetain this information for your records.\nPlease note: This email message was sent from a notification-only address that cannot accept incoming email. Please do not reply to this message. View the Speedpay\u00ae Service Terms and Conditions at [Speedpay.com/terms](https://www.speedpay.com/terms/). View the Speedpay\u00ae Service privacy policy at [Speedpay.com/privacy](https://www.speedpay.com/privacy/). You are receiving this email because of your relationship with F",
+   "body_format": "markdown",
+   "id": "1a1a7c18b8eb50a4",
+   "message_id": "0.0.0.2B3.1DD6C87CD197A62.0@aodmailsvc10.aciondemand.com",
+   "references": [],
+   "retrieved_at": {
+    "user_local": "2026-12-02T21:23:49.863-05:00",
+    "user_timezone": "America/New_York",
+    "utc": "2026-12-03T02:23:49.863Z"
+   },
+   "thread_id": "1a1a7c18b8eb50a4"
+  },
+  {
+   "from": {
+    "email": "support@privacy.com",
+    "name": "Team Privacy"
+   },
+   "to": [
+    {
+     "email": "john.microtech@gmail.com",
+     "name": null
+    }
+   ],
+   "cc": null,
+   "reply_to": null,
+   "subject": "Woo! You've got a refund coming",
+   "date": "Sat, 31 Oct 2026 06:50:46 +0000",
+   "message_sent_at": {
+    "user_local": "2026-10-31T02:50:46.000-04:00",
+    "user_timezone": "America/New_York",
+    "utc": "2026-10-31T06:50:46.000Z"
+   },
+   "attachment_count": 0,
+   "attachments": [],
+   "attachments_inline_complete": true,
+   "attachments_coverage": "full",
+   "body_text_inline_complete": true,
+   "body_coverage": "full",
+   "message_file": {
+    "bytes": 946,
+    "lines": 37,
+    "path": "/home/hatch/workspace/email/gmail/5cf49888204a967a68a9fe7c8dbeb50d0d33db9ecd52d746d0d5bcb429a158dd.md"
+   },
+   "body_text": "| |\n\n| $81.61 was refunded by X CORP. PAID FEATURES BASTROP TXUSA on your X com card. The funds will be available in your funding source within three business days. |\n\n| View Transactions |\n\n| |\n\n| Change notification settings |\n\n| |\n\n| Lithic, Inc. (DBA Privacy.com) \u2022 228 Park Ave S, PMB 57488, New York, NY 10013-1502 \u2022 Privacy.com |\n\n ![](https://links.privacy.com/e/o/eyJlbWFpbF9pZCI6ImRnU00tQUlCQU5udlR0anZUZ0doa0xtZFhYaVphdTJfM3Uycnp3TT0ifQ==)",
+   "body_format": "markdown",
+   "id": "1a190b9a3f2f482e",
+   "message_id": "20261031065046.f1476aee39444dce@cio23134.privacy.com",
+   "references": [],
+   "retrieved_at": {
+    "user_local": "2026-12-02T21:23:49.863-05:00",
+    "user_timezone": "America/New_York",
+    "utc": "2026-12-03T02:23:49.863Z"
+   },
+   "thread_id": "1a190b9a3f2f482e"
+  },
+  {
+   "from": {
+    "email": "support@privacy.com",
+    "name": "Team Privacy"
+   },
+   "to": [
+    {
+     "email": "john.microtech@gmail.com",
+     "name": null
+    }
+   ],
+   "cc": null,
+   "reply_to": null,
+   "subject": "We just processed a payment for your recent Privacy.com transactions",
+   "date": "Fri, 30 Oct 2026 23:18:00 +0000",
+   "message_sent_at": {
+    "user_local": "2026-10-30T19:18:00.000-04:00",
+    "user_timezone": "America/New_York",
+    "utc": "2026-10-30T23:18:00.000Z"
+   },
+   "attachment_count": 0,
+   "attachments": [],
+   "attachments_inline_complete": true,
+   "attachments_coverage": "full",
+   "body_text_inline_complete": true,
+   "body_coverage": "full",
+   "message_file": {
+    "bytes": 1567,
+    "lines": 57,
+    "path": "/home/hatch/workspace/email/gmail/ae5b6171790677f3b3cee6f043729f3f9979e8e86b02d7bd6d96e8aed7bf0b65.md"
+   },
+   "body_text": "| |\n\n| |\n\n| We just processed a payment from your Debit Card for your recent Privacy Card transactions. |\n\n October 30\n\n ESURANCE CAR INSURANCE\n\n Esurance\u2022\u2022\u2022\u20226364\n\n $411.50\n\n Amount paid to Privacy.com:\n\n $411.50\n\n| |\n\n Email Text Box\n\n### What does this mean?\n\n We process these payments from your funding debit card after your related Privacy Card transactions from the same day have all fully settled by the associated merchants. Positive amounts are charges, while negative amounts are refunds or credits to your account.\n\n You can see more detailed information about each transaction in your Activity vire on the ** Privacy App** or at ** https://app.privacy.com/transactions**.\n\n If you have any questions or don't recognize a charge, don't hesitate to reach out by replying directly to this email.\n\n| |\n\n| Lithic, Inc. (DBA Privacy.com) \u2022 228 Park Ave S, PMB 57488, New York, NY 10013-1502 \u2022 Privacy.com |\n\n ![](https://links.privacy.com/e/o/eyJlbWFpbF9pZCI6ImRnU00tQUlCQU5udlR0anZUZ0doanhzWUs3UkhTTjJFN0VYZm5IYz0ifQ==)",
+   "body_format": "markdown",
+   "id": "1a18f1b1a0ad359e",
+   "message_id": "20261030231800.70184183b62cfbfe@cio23134.privacy.com",
+   "references": [],
+   "retrieved_at": {
+    "user_local": "2026-12-02T21:23:49.863-05:00",
+    "user_timezone": "America/New_York",
+    "utc": "2026-12-03T02:23:49.863Z"
+   },
+   "thread_id": "1a18ef530db7c6dd"
+  }
+ ],
+ "exported_at": "2026-12-02",
+ "query": "label:bills-and-receipts",
+ "note": "most recent 30 in label; resultSizeEstimate was 201"
+}

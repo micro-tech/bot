@@ -222,6 +222,8 @@ pub async fn draft_oldest_proposal(
         backend: cfg.draft_backend.clone(),
         role_hint: "loop-drafter".to_string(),
         timeout_secs: cfg.max_cycle_minutes.saturating_mul(60),
+        max_tool_rounds: None,
+        local_only: false,
     };
     let report = crate::tools::subagent_tool::dispatch_spawn(&spec).await;
     let diff_files = parse_draft_response(&report)?;

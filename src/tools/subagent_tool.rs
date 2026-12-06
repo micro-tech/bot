@@ -216,6 +216,13 @@ pub struct SpawnSpec {
     pub backend: String,
     pub role_hint: String,
     pub timeout_secs: u64,
+    /// Per-task tool-round budget for the Ollama loop (task 425.3). None =
+    /// the `OllamaLlmImpl` default (25). Clamped to 1..=100.
+    pub max_tool_rounds: Option<u64>,
+    /// Task 425.2: when true the backend ladder never crosses into Gemini
+    /// (or any cloud backend) — a local-only job fails loudly instead of
+    /// silently falling back. Finance routines set this.
+    pub local_only: bool,
 }
 
 /// Parse tool args into a SpawnSpec. Used by `spawn_subagent` and by
@@ -249,6 +256,14 @@ pub fn parse_spawn_args(args: &Value) -> Result<SpawnSpec, String> {
             .and_then(|v| v.as_u64())
             .unwrap_or(DEFAULT_TIMEOUT_SECS)
             .clamp(1, MAX_TIMEOUT_SECS),
+        max_tool_rounds: args
+            .get("max_tool_rounds")
+            .and_then(|v| v.as_u64())
+            .map(|v| v.clamp(1, crate::io::ollama::llm_impl::MAX_TOOL_ROUNDS_LIMIT as u64)),
+        local_only: args
+            .get("local_only")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
     })
 }
 
@@ -331,8 +346,14 @@ const BACKEND_LADDER: [LLMBackend; 3] = [
 /// is both reachable (Ollama `/api/tags` probe, 60s cache) and allowed (API
 /// spend gate for Gemini). Also returns a note when a fallback happened, so
 /// the commander report always says what actually ran.
+///
+/// Task 425.2: `local_only` pins the walk to local backends — a local-only
+/// job (finance) never crosses into Gemini, even when every local backend
+/// is down. It fails loudly instead of silently violating the local-only
+/// rule (the Dec 2 `auto` re-delegation sent a finance task to Gemini).
 async fn pick_healthy_backend(
     requested: LLMBackend,
+    local_only: bool,
 ) -> Result<(LLMBackend, Option<String>), String> {
     let start = BACKEND_LADDER
         .iter()
@@ -340,6 +361,10 @@ async fn pick_healthy_backend(
         .unwrap_or(0);
     let mut last_err = String::from("unknown");
     for b in &BACKEND_LADDER[start..] {
+        if local_only && *b == LLMBackend::Gemini {
+            last_err = format!("{:?} unreachable and local-only forbids Gemini", requested);
+            continue;
+        }
         match b {
             LLMBackend::LocalOllama | LLMBackend::LanOllama => match resolve_ollama_endpoint(b) {
                 Ok(ep) if crate::io::ollama::ollama_reachable(&ep.url).await => {
@@ -402,7 +427,7 @@ pub async fn dispatch_spawn(spec: &SpawnSpec) -> String {
     };
 
     // Task 217.3: health-aware fallback down the ladder.
-    let (backend, fallback_note) = match pick_healthy_backend(requested).await {
+    let (backend, fallback_note) = match pick_healthy_backend(requested, spec.local_only).await {
         Ok(ok) => ok,
         Err(e) => return format!("Error: {}", e),
     };
@@ -431,7 +456,13 @@ pub async fn dispatch_spawn(spec: &SpawnSpec) -> String {
     // Depth is tracked via task-local so it follows the future across threads.
     let run = SPAWN_DEPTH.scope(
         Cell::new(depth + 1),
-        run_subagent(&task_id, &spec.task, &backend, &spec.role_hint),
+        run_subagent(
+            &task_id,
+            &spec.task,
+            &backend,
+            &spec.role_hint,
+            spec.max_tool_rounds,
+        ),
     );
     // Task 217.3: surface any health fallback in the report so the commander
     // always knows what actually ran.
@@ -554,6 +585,7 @@ async fn run_subagent(
     task: &str,
     backend: &LLMBackend,
     role_hint: &str,
+    max_tool_rounds: Option<u64>,
 ) -> Result<String, String> {
     // Task 233: pre-spawn draft — when the role has no persona file and
     // self-authoring is on, the commander drafts one now (lands as .pending,
@@ -631,8 +663,12 @@ async fn run_subagent(
     match backend {
         LLMBackend::LocalOllama | LLMBackend::LanOllama => {
             let ep = resolve_ollama_endpoint(backend)?;
-            let client =
+            let mut client =
                 crate::io::ollama::llm_impl::OllamaLlmImpl::new(ep.url.clone(), ep.model.clone());
+            // Task 425.3: a per-task round budget overrides the default cap.
+            if let Some(max) = max_tool_rounds {
+                client = client.with_max_tool_rounds(max as usize);
+            }
             // Task 233: sub-agents get a REAL system message when a persona
             // file exists; otherwise the legacy single user message
             // (byte-identical to pre-233).
@@ -822,6 +858,8 @@ mod tests {
             backend: "auto".to_string(),
             role_hint: "quartermaster".to_string(),
             timeout_secs: 30,
+            max_tool_rounds: None,
+            local_only: false,
         };
         let out = dispatch_spawn(&spec).await;
         unsafe { std::env::remove_var("HELIX_SUBAGENT_TEST_STUB") };
@@ -853,7 +891,7 @@ mod tests {
             );
         }
         crate::router::spend::reset_for_tests(); // clean spend -> Gemini allowed
-        let (backend, note) = pick_healthy_backend(LLMBackend::LocalOllama)
+        let (backend, note) = pick_healthy_backend(LLMBackend::LocalOllama, false)
             .await
             .expect("ladder should land on Gemini");
         assert_eq!(backend, LLMBackend::Gemini);
@@ -884,7 +922,7 @@ mod tests {
         // Task 236: cap blocks only in block mode (default is warn+continue).
         crate::router::spend::set_cap_block_on_exceed(true);
         crate::router::spend::note_api_call(&LLMBackend::Gemini); // $0.02 > $0.01
-        let err = pick_healthy_backend(LLMBackend::LocalOllama)
+        let err = pick_healthy_backend(LLMBackend::LocalOllama, false)
             .await
             .expect_err("nothing usable: should error");
         assert!(err.contains("no backend usable"), "got: {}", err);
@@ -951,6 +989,41 @@ mod tests {
     }
 
     #[test]
+    fn parse_spawn_args_reads_budget_and_local_only() {
+        // Task 425.3/425.2: the per-task round budget and the local-only pin
+        // parse from tool args; the budget clamps to 1..=100.
+        let spec = parse_spawn_args(&serde_json::json!({
+            "task": "do the thing",
+            "backend": "lan_ollama",
+            "max_tool_rounds": 40,
+            "local_only": true,
+        }))
+        .unwrap();
+        assert_eq!(spec.max_tool_rounds, Some(40));
+        assert!(spec.local_only);
+        let clamped = parse_spawn_args(&serde_json::json!({
+            "task": "do the thing",
+            "max_tool_rounds": 500,
+        }))
+        .unwrap();
+        assert_eq!(clamped.max_tool_rounds, Some(100));
+        let defaults = parse_spawn_args(&serde_json::json!({"task": "do the thing"})).unwrap();
+        assert_eq!(defaults.max_tool_rounds, None);
+        assert!(!defaults.local_only);
+    }
+
+    #[tokio::test]
+    async fn local_only_never_falls_back_to_gemini() {
+        // Task 425.2: a local-only job pinned at (or past) Gemini fails
+        // loudly instead of silently running on a cloud backend. No
+        // network is touched: the Gemini arm is skipped before any probe.
+        let err = pick_healthy_backend(LLMBackend::Gemini, true)
+            .await
+            .unwrap_err();
+        assert!(err.contains("local-only"), "got: {err}");
+    }
+
+    #[test]
     fn endpoint_env_fallback_works() {
         let _tl = super::test_env_lock();
         // SAFETY: single-threaded test env manipulation.
@@ -986,6 +1059,8 @@ mod tests {
             backend: "local_ollama".to_string(),
             role_hint: "tester".to_string(),
             timeout_secs: 30,
+            max_tool_rounds: None,
+            local_only: false,
         };
         let out = dispatch_spawn(&spec).await;
         unsafe { std::env::remove_var("HELIX_SUBAGENT_TEST_STUB") };

@@ -188,6 +188,8 @@ pub fn draft_spec(prompt: String) -> crate::tools::subagent_tool::SpawnSpec {
         backend: SUPPORT_DRAFT_BACKEND.to_string(),
         role_hint: DRAFTER_ROLE.to_string(),
         timeout_secs: 300,
+        max_tool_rounds: None,
+        local_only: false,
     }
 }
 

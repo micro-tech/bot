@@ -483,6 +483,29 @@ where
         }
     }
 
+    /// Dispatch a fired agent-job routine to a sub-agent (task 425).
+    ///
+    /// The cron payload carries the marching orders (task/backend/
+    /// agent_role plus the per-routine tool-round budget and local-only
+    /// pin); this runs them through the shared `dispatch_spawn` core, the
+    /// same path the commander tool uses. The report's first line goes to
+    /// the log so a routine failure is visible without digging; the full
+    /// report is logged to file.
+    pub async fn handle_agent_routine_run(&mut self, spec: crate::tools::subagent_tool::SpawnSpec) {
+        log_to_file(&format!(
+            "CPU agent routine: task_chars={} backend={} local_only={}",
+            spec.task.chars().count(),
+            spec.backend,
+            spec.local_only
+        ));
+        let report = crate::tools::subagent_tool::dispatch_spawn(&spec).await;
+        log_to_file(&format!(
+            "CPU agent routine report: {}",
+            report.lines().next().unwrap_or("")
+        ));
+        log_to_file(&format!("CPU agent routine full report:\n{}", report));
+    }
+
     /// Task 256 (SYSADMIN-01): one support@ poll tick. Runs the adaptive
     /// state machine in-process — no LLM is spawned for polling (John's
     /// call). Task 258: each fresh message is handed to the Gemini-pinned
@@ -677,6 +700,8 @@ where
             backend: cfg.draft_backend.clone(),
             role_hint: "loop-worker".to_string(),
             timeout_secs: cfg.max_cycle_minutes.saturating_mul(60),
+            max_tool_rounds: None,
+            local_only: false,
         };
         let deadline = crate::self_improve::budgets::CycleDeadline::new(
             crate::utils::now_ms(),

@@ -803,6 +803,8 @@ async fn run_llm_task(
         backend: task.backend.spawn_backend().to_string(),
         role_hint: role,
         timeout_secs: task.time_secs,
+        max_tool_rounds: None,
+        local_only: false,
     };
     crate::utils::log_to_file(&format!(
         "chat-command: task started hub_id={} backend={} budget={}s",

@@ -12,6 +12,7 @@ pub mod file_display;
 pub mod file_tools;
 pub mod network_discovery;
 pub mod project_scanner;
+pub mod receipt_parse;
 pub mod shell_security;
 pub mod shell_tool;
 pub mod subagent_tool;
@@ -78,6 +79,10 @@ pub fn execute(name: &str, args: &Value) -> String {
         // File display (task 422): render an uploaded/artifact file's
         // contents — the model-visible half of the upload button.
         "display_file" => file_display::display_file(args),
+        // Deterministic receipt parsing (task 425.5): the finance routine
+        // agent parses Gmail receipts with the ported receipt_ingest.py
+        // rules instead of hand-parsing with the model.
+        "parse_receipts" => receipt_parse::parse_receipts(args),
         "scan_directory" => file_tools::scan_directory(args),
         "generate_mermaid_project_map" => file_tools::generate_mermaid_project_map(args),
         "generate_okf_project_map_knowledge" => {
@@ -235,6 +240,21 @@ fn static_tool_definitions() -> &'static Vec<Value> {
                             "max_bytes": { "type": "integer", "description": "Cap on the rendered output in bytes (default 700000, never above it)." }
                         },
                         "required": ["path"]
+                    }
+                }
+            }),
+            serde_json::json!({
+                "type": "function",
+                "function": {
+                    "name": "parse_receipts",
+                    "description": "Deterministically parse Gmail receipt messages into register rows + a review queue, using the ported receipt_ingest.py rules (no hand-parsing). Use this for finance receipt extraction: pass the messages you already read via gmail_search/gmail_read as the 'messages' array (the +read export shape: id, subject, from, body_text, message_sent_at, attachments). Ingests ONLY evidence money moved (Privacy settled rows, Privacy refunds, Stripe 'Amount paid', Consumers 'Payment Posted', Ferrellgas confirmations); authorizations, declines, orders, invoices, and bill-ready notices go to the review queue with a reason. Dedups the same charge across families (bank record wins). Returns a summary, the register CSV block (Date,Category,Description,Amount), and the review list. Never guess: a message that matches no rule lands in the review queue.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "messages": { "type": "array", "description": "Gmail message objects as returned by gmail_read (id, subject, from, body_text, message_sent_at, attachments). At most 10 per call — one routine batch." },
+                            "messages_json": { "type": "string", "description": "Alternative to 'messages': a JSON string holding the same array." }
+                        },
+                        "required": []
                     }
                 }
             }),
@@ -620,6 +640,14 @@ fn static_tool_definitions() -> &'static Vec<Value> {
                             "timeout_secs": {
                                 "type": "number",
                                 "description": "Max seconds to wait for the sub-agent (default 300, max 1800). On timeout the run is cancelled and you get a timeout report."
+                            },
+                            "max_tool_rounds": {
+                                "type": "integer",
+                                "description": "Max tool-call rounds for this sub-agent's Ollama loop (default 25, clamped 1-100). A multi-message extraction batch needs ~13 rounds (1 search + up to 10 reads + 1 parse + the final answer); raise it when the job pages through many tool calls."
+                            },
+                            "local_only": {
+                                "type": "boolean",
+                                "description": "When true, the backend ladder never crosses into Gemini or any cloud backend — the job fails loudly if no local backend is reachable. Set this for finance and any other local-only work (task 425)."
                             }
                         },
                         "required": ["task"]
