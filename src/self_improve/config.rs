@@ -9,6 +9,19 @@
 //! WHOLE section back to defaults, because `config::load_section` cannot
 //! tell a typo from a secret-shaped value and refuses to guess (task 265
 //! pattern: log keys, never values).
+//!
+//! Task 434 (Dec 6 2026): close or park. The loop has never run a
+//! cycle — the routine ships disabled (see the registry seed) and no
+//! ledger entry has ever been written, so the one-week gate clock
+//! (gate 280) has not started. Two end states, no third:
+//! (A) CLOSE — John enables the routine in the live routines.json;
+//! one 03:30 run writes the first ledger entry; after a gap-free
+//! week he judges phase 0 → 1. (B) PARK — `[self_improve] enabled =
+//! false` in live config AND the routine stays disabled; the loop is
+//! OFF by choice (no cycles, no ledger, no proposals, no Gemini
+//! spend) and is never reported as pending. The choice is John's
+//! (434.5); this build implements the ENABLE path (the 60s fixer
+//! timeout fix) and does not silently park anything.
 
 use serde::Deserialize;
 

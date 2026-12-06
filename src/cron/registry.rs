@@ -334,7 +334,12 @@ fn default_routines() -> Vec<Routine> {
         // the CPU's self-improve arm, which collects metrics and (phase
         // >= 1) dispatches exactly one loop worker. The existing
         // load_or_seed merge carries this to deployments seeded by an
-        // older binary without touching John's choices.
+        // older binary without touching John's choices. Task 434: the
+        // loop has never run a cycle — this routine is the blocker, not
+        // the eval approval (eval_set_approved is already banked).
+        // CLOSE: John enables it here. PARK: it stays disabled and
+        // [self_improve] enabled=false. Either way the choice is his;
+        // the code never flips it.
         Routine {
             id: "self-improve".to_string(),
             name: "Self-improvement loop".to_string(),

@@ -11320,10 +11320,10 @@
     {
       "dependencies": [],
       "description": "DECISION + FIX (John, 2026-12-06 02:45 EST): the self-improve loop has never closed its first cycle. Live config [self_improve] enabled=true, phase=0, pr_opening=false, eval_set_approved=true (set Nov 17 ~00:03 EST); no first-cycle ledger confirmation has ever come back; the one-week gate clock has not been shown to start. Survey found the loop cannot have run a cycle at all yet: the self-improve routine SHIPS DISABLED (src/cron/registry.rs:331-336, Ships DISABLED - John enables it when Phase 0 ledger has a gap-free week, gate 280), schedule daily 03:30. Phase 0 is collect-only (src/cpu/mod.rs:587 routine_self_improve: writes a ledger entry, proposes nothing) - but only if the routine fires. The ledger lives at <runtime>/self_improve/ledger.jsonl (src/self_improve/config.rs:98-100, metrics.rs:117-118). The 60s fixer timeout from the early repair attempts was NOT found as a literal in this survey: the evaluator cargo timeout is 30 min (evaluator.rs:141-147 EVAL_CARGO_TIMEOUT), the cycle budget defaults to 60 min (config.rs:193); the 60s site is unconfirmed - first work subtask pins it down.",
-      "details": "Survey (Surveyor 1, Dec 6 02:46 EST, main checkout ~/workspace/bot-repo, base 49d2990). 1. Routine: self-improve seeded disabled in src/cron/registry.rs:331-336, schedule daily 03:30, enabled false; the merge path carries it to deployments without touching Johns choices. Live routines.json state on the R630 is UNKNOWN from here - the first-cycle close path must check it. 2. Cycle: routine_self_improve (src/cpu/mod.rs:587) - kill switches first, collect counts only from live sources (check_error_logs, restarts delta, QM summary), phase gate (phase 0 writes the ledger entry and returns, no proposal), phase >= 1 with a failing signal dispatches exactly one worker via dispatch_spawn with the cycle budget as timeout, then timeout/parse/budget-gate/intake, ledger entry written after the worker completes (task 283). 3. Ledger: <runtime>/self_improve/ledger.jsonl, one JSON object per cycle, atomic append (metrics.rs:117-164); latest_entry used for the restart delta (task 326). 4. Gates: eval_set_approved=true is already banked and consumed at evaluator.rs:569, pr.rs:173, review.rs:150 (D5 gate) - approval is NOT the blocker. The blocker is the routine never firing: no cycles, no ledger, no gap-free week for gate 280, so phase 0 to 1 can never be judged. 5. Verdict this task must carry - one of two end states, no third still-about-to-start month: (A) CLOSE the first cycle - enable the routine in the live routines.json, let one 03:30 run write a ledger entry, confirm via find /home/cobble/helix -name ledger.jsonl -exec tail -2 {} \\;, then John judges phase 0 to 1 after a gap-free week (gate 280); or (B) PARK it - set [self_improve] enabled=false in live config AND leave the routine disabled, record the loop as OFF by choice (no cycles, no ledger, no proposals, no Gemini spend), and stop reporting it as pending. The task ends with one of those two states true.",
+      "details": "Survey (Surveyor 1, Dec 6 02:46 EST, main checkout ~/workspace/bot-repo, base 49d2990). 1. Routine: self-improve seeded disabled in src/cron/registry.rs:331-336, schedule daily 03:30, enabled false; the merge path carries it to deployments without touching Johns choices. Live routines.json state on the R630 is UNKNOWN from here - the first-cycle close path must check it. 2. Cycle: routine_self_improve (src/cpu/mod.rs:587) - kill switches first, collect counts only from live sources (check_error_logs, restarts delta, QM summary), phase gate (phase 0 writes the ledger entry and returns, no proposal), phase >= 1 with a failing signal dispatches exactly one worker via dispatch_spawn with the cycle budget as timeout, then timeout/parse/budget-gate/intake, ledger entry written after the worker completes (task 283). 3. Ledger: <runtime>/self_improve/ledger.jsonl, one JSON object per cycle, atomic append (metrics.rs:117-164); latest_entry used for the restart delta (task 326). 4. Gates: eval_set_approved=true is already banked and consumed at evaluator.rs:569, pr.rs:173, review.rs:150 (D5 gate) - approval is NOT the blocker. The blocker is the routine never firing: no cycles, no ledger, no gap-free week for gate 280, so phase 0 to 1 can never be judged. 5. Verdict this task must carry - one of two end states, no third still-about-to-start month: (A) CLOSE the first cycle - enable the routine in the live routines.json, let one 03:30 run write a ledger entry, confirm via find /home/cobble/helix -name ledger.jsonl -exec tail -2 {} \\;, then John judges phase 0 to 1 after a gap-free week (gate 280); or (B) PARK it - set [self_improve] enabled=false in live config AND leave the routine disabled, record the loop as OFF by choice (no cycles, no ledger, no proposals, no Gemini spend), and stop reporting it as pending. The task ends with one of those two states true. Build (Code Ranger 1, Dec 6 2026): 434.2 60s SITE PINNED — the run_shell default timeout: src/config/shell.rs default_timeout_secs returns 60, and src/tools/shell_tool.rs takes an optional timeout_secs arg falling back to that default. The fix verification in src/cpu/mod.rs attempt_nightly_fix called nightly_shell with cargo test --lib and NO timeout, so the full suite was killed at 60s, the output had no test result ok, green read false, and the fix REVERTED. Fix: nightly_shell_timeout threads an explicit 1800s (30 min, matching EVAL_CARGO_TIMEOUT, inside the 3600s clamp) through the verification call, plus brief rule 5 now tells the model to pass timeout_secs 1800 on any cargo test call. 434.3 CLOSE PATH (exact R630 steps): (1) check the live routines.json for the self-improve routine and its enabled flag; (2) back it up, set enabled true for id self-improve, restart Helix; (3) confirm one 03:30 run writes a ledger entry via find /home/cobble/helix -name ledger.jsonl -exec tail -2 {} backslash-semicolon, expecting one JSON line; (4) after a gap-free week John judges phase 0 to 1 (gate 280). 434.4 PARK PATH: set [self_improve] enabled=false in /home/cobble/helix/config.toml AND leave the routine disabled in routines.json, restart Helix, record the loop OFF by choice — no cycles, no ledger, no proposals, no Gemini spend — and stop reporting it as pending. 434.5 is Johns call: this build implements the ENABLE path and does NOT silently park anything. 434.6/434.7 tests: the state machine was already covered (phase-zero collects exactly one entry, kill-switch aborts before dispatch with no ledger entry, kill unit tests for all four cases, ledger append round-trip); new coverage is the nightly_shell_args test for the timeout fix.",
       "id": 434,
       "priority": "medium",
-      "status": "pending",
+      "status": "in_progress",
       "subtasks": [
         {
           "dependencies": [],
@@ -11336,7 +11336,7 @@
             "434.1"
           ],
           "id": "434.2",
-          "status": "pending",
+          "status": "done",
           "title": "Pin down the 60s fixer timeout site: the evaluator cargo timeout (30 min) and the cycle budget (60 min) are ruled out - check the loop-worker test step and the dispatch defaults, record the exact file and line"
         },
         {
@@ -11344,7 +11344,7 @@
             "434.2"
           ],
           "id": "434.3",
-          "status": "pending",
+          "status": "done",
           "title": "First-cycle close path: record the exact R630 steps (check live routines.json for the self-improve routine, enable it, confirm one 03:30 run writes a ledger entry via the find/tail check)"
         },
         {
@@ -11352,7 +11352,7 @@
             "434.1"
           ],
           "id": "434.4",
-          "status": "pending",
+          "status": "done",
           "title": "Park path: record the exact config and routines.json changes that constitute parked (enabled=false, routine disabled) and what stays off (no cycles, no ledger, no proposals, no Gemini spend)"
         },
         {
@@ -11370,7 +11370,7 @@
             "434.4"
           ],
           "id": "434.6",
-          "status": "pending",
+          "status": "done",
           "title": "Error checking: a disabled routine writes no ledger entry, a phase-0 cycle writes exactly one entry, kill switches still abort before any work, a parked loop is never reported as pending"
         },
         {
@@ -11379,7 +11379,7 @@
             "434.4"
           ],
           "id": "434.7",
-          "status": "pending",
+          "status": "done",
           "title": "Cargo test coverage: unit tests for the close/park state machine (disabled routine, phase-0 collect-only entry, kill-switch abort) and the ledger append path"
         },
         {
@@ -11388,7 +11388,7 @@
             "434.4"
           ],
           "id": "434.8",
-          "status": "pending",
+          "status": "done",
           "title": "Documentation: the close-or-park verdict and the two end states recorded in code comments (self-improve config, cron registry seed)"
         }
       ],

@@ -1201,11 +1201,31 @@ where
     /// tool names are dynamic and include `spawn_subagent` / `browser` /
     /// `mcp__*`, which need a worker context — those use `block_in_place`.)
     async fn nightly_shell(&self, command: String) -> String {
-        tokio::task::spawn_blocking(move || {
-            crate::tools::execute("run_shell", &serde_json::json!({ "command": command }))
-        })
-        .await
-        .unwrap_or_else(|e| format!("Error: nightly shell task failed: {}", e))
+        self.nightly_shell_timeout(command, None).await
+    }
+
+    /// Task 434: the 60s fixer timeout, pinned (434.2). `run_shell`
+    /// defaults to a 60s timeout (`[shell] default_timeout_secs`,
+    /// src/config/shell.rs) when the caller passes no `timeout_secs`
+    /// — and the fix verification below runs the FULL lib suite
+    /// (`cargo test --lib`), which takes minutes. Killed at 60s, the
+    /// output has no "test result: ok", so the loop read the fix as
+    /// red and REVERTED it — the early repair attempts that reverted
+    /// on a 60-second test timeout rather than a test failure. The
+    /// verification call passes `NIGHTLY_FIX_TEST_TIMEOUT_SECS`
+    /// explicitly; the loop's own test runs are told the same in the
+    /// brief (rule 5). 1800s matches the evaluator cargo timeout
+    /// (`EVAL_CARGO_TIMEOUT`, 30 min) and is inside run_shell's
+    /// 3600s clamp.
+    async fn nightly_shell_timeout(
+        &self,
+        command: String,
+        timeout_secs: Option<u64>,
+    ) -> String {
+        let args = nightly_shell_args(&command, timeout_secs);
+        tokio::task::spawn_blocking(move || crate::tools::execute("run_shell", &args))
+            .await
+            .unwrap_or_else(|e| format!("Error: nightly shell task failed: {}", e))
     }
 
     /// One bounded fix attempt: a ReAct loop over the repo-scoped tools,
@@ -1224,7 +1244,9 @@ where
              (3) Apply edits via run_shell (e.g. python3 or apply_patch-style heredocs). \
              (4) Before EACH file edit, back it up: cp <file> <file>.nightly-bak. \
              (5) When the fix is in, run the relevant tests via run_shell \
-             (e.g. `cargo test <filter>`); iterate if red. \
+             (e.g. `cargo test <filter>`); iterate if red. Test runs take \
+             minutes — pass a long timeout_secs (1800) on any cargo test \
+             call, or the 60s default kills it and the fix looks red. \
              (6) Reply with exactly one JSON tool call per turn: \
              {{\"tool\": \"<name>\", \"args\": {{...}}}} — or {{\"done\": true, \"summary\": \"...\"}} \
              when finished, or {{\"stuck\": true, \"why\": \"...\"}} if it cannot be fixed safely.\n\
@@ -1324,8 +1346,14 @@ where
             .collect();
 
         // Guardrail: verify with the relevant tests; revert on red.
+        // Task 434: the full lib suite takes minutes, so the call
+        // carries the long timeout explicitly — with the 60s default
+        // it was killed mid-run, read as red, and the fix reverted.
         let test_out = self
-            .nightly_shell("cargo test --lib 2>&1 | tail -5".to_string())
+            .nightly_shell_timeout(
+                "cargo test --lib 2>&1 | tail -5".to_string(),
+                Some(NIGHTLY_FIX_TEST_TIMEOUT_SECS),
+            )
             .await;
         let green = test_out.contains("test result: ok");
         if green {
@@ -1943,6 +1971,20 @@ where
         self.hyevo.run_and_evolve(&mut executor).await
     }
 } // ← closes impl Cpu<L>
+
+/// Timeout for the nightly fix verification test run (task 434):
+/// 30 minutes, matching the evaluator cargo timeout.
+const NIGHTLY_FIX_TEST_TIMEOUT_SECS: u64 = 1800;
+
+/// Build the `run_shell` args for a nightly shell call. Pure, for
+/// unit tests: the verification call must carry the long timeout
+/// (task 434), plain calls carry none and take the 60s default.
+fn nightly_shell_args(command: &str, timeout_secs: Option<u64>) -> serde_json::Value {
+    match timeout_secs {
+        Some(t) => serde_json::json!({ "command": command, "timeout_secs": t }),
+        None => serde_json::json!({ "command": command }),
+    }
+}
 
 // ── Task 202 supporting types ─────────────────────────────────────────────
 
@@ -2800,6 +2842,25 @@ mod nightly_tests {
     ) -> Vec<crate::self_improve::metrics::LedgerEntry> {
         let cfg = crate::self_improve::SelfImproveConfig::default();
         crate::self_improve::metrics::read_ledger(dir, &cfg).0
+    }
+
+    // Task 434: the 60s fixer timeout. The verification call must
+    // carry the long timeout explicitly (1800s, matching the evaluator
+    // cargo timeout); plain calls carry none and take the 60s default.
+    // The state machine itself (disabled routine writes no entry,
+    // phase 0 writes exactly one, kill switches abort first) is
+    // covered by self_improve_kill_switch_aborts_before_dispatch,
+    // self_improve_phase_zero_collects_and_proposes_nothing, and the
+    // kill-switch unit tests in self_improve/mod.rs.
+    #[test]
+    fn nightly_shell_args_carries_verification_timeout() {
+        let with = nightly_shell_args("cargo test --lib 2>&1 | tail -5", Some(1800));
+        assert_eq!(with["command"], "cargo test --lib 2>&1 | tail -5");
+        assert_eq!(with["timeout_secs"], 1800);
+        assert_eq!(with["timeout_secs"], NIGHTLY_FIX_TEST_TIMEOUT_SECS);
+        let plain = nightly_shell_args("find . -name '*.bak'", None);
+        assert_eq!(plain["command"], "find . -name '*.bak'");
+        assert!(plain.get("timeout_secs").is_none());
     }
 
     #[tokio::test]
