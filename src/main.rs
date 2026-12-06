@@ -932,6 +932,11 @@ async fn run_helix() {
     // the kill-switch stop file read this global; the CPU handler uses
     // its own runtime_dir, which is the same directory in production).
     crate::self_improve::set_runtime_dir(rt_dir.clone());
+    // Task 431: the error-log mirror — log_to_file dual-writes the
+    // runtime log so the nightly review and the chat-command log
+    // check read live data again (M17). Unset until here means
+    // home-only writes, never a startup failure.
+    crate::utils::set_runtime_dir(rt_dir.clone());
     // Chat sub-agent persistence (M21 + registry): the sub-agent
     // registry file resolves under the runtime dir too. Loaded once
     // at startup so the web UI shows past sub-agents after a reboot;

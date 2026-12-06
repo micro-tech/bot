@@ -15,6 +15,45 @@ use std::time::{SystemTime, UNIX_EPOCH};
 /// No test mutates HOME, so caching the resolved path is safe.
 static ERROR_LOG_PATH: OnceLock<PathBuf> = OnceLock::new();
 
+/// Task 431: the runtime dir for the error-log mirror. `log_to_file`
+/// dual-writes (home log + `<runtime>/logs/error_log.md`) so the
+/// runtime log the nightly review and the chat-command log check read
+/// is live again (M17). Same OnceLock-setter pattern as
+/// `self_improve::set_runtime_dir`: main sets it once at startup;
+/// unset (tests, early startup) means home-only writes, never a
+/// failure.
+static RUNTIME_DIR: OnceLock<PathBuf> = OnceLock::new();
+
+/// Set the runtime dir for the error-log mirror. Best effort: a
+/// second call is ignored, like the other module setters.
+pub(crate) fn set_runtime_dir(dir: PathBuf) {
+    let _ = RUNTIME_DIR.set(dir);
+}
+
+/// The runtime error-log path, when a runtime dir is known.
+pub(crate) fn runtime_error_log_path() -> Option<PathBuf> {
+    RUNTIME_DIR.get().map(|d| d.join("logs").join("error_log.md"))
+}
+
+/// The home Helix logs dir (`~/.helix/logs` on Linux/macOS,
+/// `%APPDATA%\helix\logs` on Windows) — the parent of the canonical
+/// error log. No filesystem side effects: `error_log_path` owns the
+/// once-per-process `create_dir_all`. Shared with the chat-command
+/// executor, whose read roots must cover this dir (task 432).
+pub(crate) fn home_log_dir() -> PathBuf {
+    let base = if cfg!(windows) {
+        std::env::var("APPDATA")
+            .map(PathBuf::from)
+            .unwrap_or_else(|_| PathBuf::from("."))
+            .join("helix")
+    } else {
+        std::env::var("HOME")
+            .map(|h| PathBuf::from(h).join(".helix"))
+            .unwrap_or_else(|_| PathBuf::from(".helix"))
+    };
+    base.join("logs")
+}
+
 /// Task 316: process-global open append handles, one per log path. The
 /// old code opened + wrote + closed on EVERY log line (and the bus
 /// logged every message the same way) — at per-token bus rates that is
@@ -69,21 +108,7 @@ pub(crate) fn append_log_line(path: &PathBuf, line: &str) {
 pub(crate) fn error_log_path() -> PathBuf {
     ERROR_LOG_PATH
         .get_or_init(|| {
-            let base = if cfg!(windows) {
-                std::env::var("APPDATA")
-                    .map(PathBuf::from)
-                    .unwrap_or_else(|_| PathBuf::from("."))
-            } else {
-                std::env::var("HOME")
-                    .map(|h| PathBuf::from(h).join(".helix"))
-                    .unwrap_or_else(|_| PathBuf::from(".helix"))
-            };
-
-            let log_dir = if cfg!(windows) {
-                base.join("helix").join("logs")
-            } else {
-                base.join("logs")
-            };
+            let log_dir = home_log_dir();
 
             // Ensure directory exists (once per process, task 316 — the
             // old code paid this on every log line).
@@ -101,16 +126,27 @@ pub(crate) fn error_log_path() -> PathBuf {
 /// The log is human-readable markdown format.
 /// Task 316: batched append (cached open handle) instead of
 /// open-write-close per line; the line format is unchanged.
+/// Task 431 (M17): dual-write — the line lands in the home log
+/// (canonical, what the web UI reads) AND, when a runtime dir is
+/// known, in `<runtime>/logs/error_log.md` (the mirror the nightly
+/// review and the chat-command log check read). A failed write to
+/// one log never blocks the other: `append_log_line` fails soft
+/// (logs the error, returns) and the second append still runs.
 pub fn log_to_file(message: &str) {
-    let timestamp = Local::now().format("%Y-%m-%d %I:%M:%S %p").to_string();
-    let log_entry = format!(
-        "[{}] {}
-",
-        timestamp, message
-    );
+    let home = error_log_path();
+    log_to_file_to(message, &home, runtime_error_log_path().as_ref());
+}
 
-    let path = error_log_path();
-    append_log_line(&path, &log_entry);
+/// Testable core of [`log_to_file`]: write `message` (timestamped)
+/// to `home` and, when given, to the runtime mirror path.
+fn log_to_file_to(message: &str, home: &PathBuf, runtime: Option<&PathBuf>) {
+    let timestamp = Local::now().format("%Y-%m-%d %I:%M:%S %p").to_string();
+    let log_entry = format!("[{}] {}\n", timestamp, message);
+
+    append_log_line(home, &log_entry);
+    if let Some(rt) = runtime {
+        append_log_line(rt, &log_entry);
+    }
 }
 
 /// Task 276: maximum lines kept in the error log by rotation. At the
@@ -419,5 +455,61 @@ mod log_batching_tests {
     fn error_log_path_is_stable_across_calls() {
         // Task 316: the path is computed once (no create_dir_all per call).
         assert_eq!(error_log_path(), error_log_path());
+    }
+
+    #[test]
+    fn home_log_dir_is_parent_of_error_log_path() {
+        // Task 431/432: the home logs dir is shared with the executor
+        // read roots — it must be exactly the error log's parent.
+        assert_eq!(home_log_dir().join("error_log.md"), error_log_path());
+    }
+
+    #[test]
+    fn log_to_file_dual_writes_both_logs() {
+        // Task 431 (M17): one line lands in the home log AND in the
+        // runtime mirror.
+        let home = tmp_log_path("dual-home");
+        let runtime = tmp_log_path("dual-runtime");
+        log_to_file_to("dual write check", &home, Some(&runtime));
+        for path in [&home, &runtime] {
+            let content = std::fs::read_to_string(path).unwrap();
+            assert!(
+                content.contains("dual write check"),
+                "line missing in {:?}",
+                path
+            );
+        }
+        let _ = std::fs::remove_file(&home);
+        let _ = std::fs::remove_file(&runtime);
+    }
+
+    #[test]
+    fn log_to_file_runtime_failure_does_not_block_home() {
+        // Task 431: a failed write to one log never blocks the other.
+        // GIVEN a runtime path whose parent is a FILE (the dir cannot
+        // be created, so the open fails):
+        let home = tmp_log_path("dual-home-ok");
+        let blocker = tmp_log_path("dual-blocker");
+        std::fs::write(&blocker, "not a dir").unwrap();
+        let runtime = blocker.join("logs").join("error_log.md");
+        // WHEN one line is written:
+        log_to_file_to("still lands at home", &home, Some(&runtime));
+        // THEN the home log still gets it (and nothing panics):
+        let content = std::fs::read_to_string(&home).unwrap();
+        assert!(content.contains("still lands at home"));
+        assert!(!runtime.exists());
+        let _ = std::fs::remove_file(&home);
+        let _ = std::fs::remove_file(&blocker);
+    }
+
+    #[test]
+    fn log_to_file_home_only_without_runtime_dir() {
+        // Task 431: with no runtime dir known (early startup, tests)
+        // the write is home-only and still succeeds.
+        let home = tmp_log_path("home-only");
+        log_to_file_to("home only check", &home, None);
+        let content = std::fs::read_to_string(&home).unwrap();
+        assert!(content.contains("home only check"));
+        let _ = std::fs::remove_file(&home);
     }
 }

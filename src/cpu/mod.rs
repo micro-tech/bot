@@ -1144,7 +1144,10 @@ where
     }
 
     /// Task 276: the two files the review reads (shared by check and by
-    /// the rotation pass in routine_error_log_review).
+    /// the rotation pass in routine_error_log_review). Task 431: before
+    /// dual-write only the home log was live (runtime file: 1 line
+    /// since Nov 14, M17); after dual-write the two are mirrors and
+    /// `check_error_logs_in` dedupes identical lines.
     fn error_log_candidates(&self) -> Vec<std::path::PathBuf> {
         let mut candidates = vec![self.runtime_dir.join("logs/error_log.md")];
         if let Some(home) = std::env::var_os("HOME") {
@@ -2054,8 +2057,13 @@ fn is_counted_error_line(line: &str, now: chrono::NaiveDateTime) -> bool {
 
 /// Task 276: the shared scan behind check_error_logs_at, over an explicit
 /// path list so tests can point it at fixtures without HOME leaking in.
+/// Task 431: after dual-write the two logs are mirrors — the same line
+/// appears in both files. `total` and `recent` count each identical
+/// line ONCE (tracked in `seen`); the per-file entries still report
+/// each file's own counts, since they are per-file facts.
 fn check_error_logs_in(paths: &[std::path::PathBuf], now: chrono::NaiveDateTime) -> ErrorFindings {
     let mut findings = ErrorFindings::default();
+    let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
     for path in paths {
         let Ok(content) = std::fs::read_to_string(path) else {
             continue;
@@ -2069,11 +2077,18 @@ fn check_error_logs_in(paths: &[std::path::PathBuf], now: chrono::NaiveDateTime)
             .iter()
             .filter(|l| is_counted_error_line(l, now))
             .collect();
-        findings.total += counted.len();
+        // Task 431: only lines not already seen in an earlier file
+        // (the mirror) count toward the total and the recent list.
+        let fresh: Vec<&&str> = counted
+            .iter()
+            .filter(|l| seen.insert(l.to_string()))
+            .copied()
+            .collect();
+        findings.total += fresh.len();
         findings
             .files
             .push((path.display().to_string(), counted.len(), lines.len()));
-        for line in counted.iter().rev().take(5) {
+        for line in fresh.iter().rev().take(5) {
             findings.recent.push(truncate_200(line).to_string());
         }
     }
@@ -3181,6 +3196,41 @@ mod nightly_tests {
 
         assert_eq!(findings.total, 0);
         assert!(findings.recent.is_empty());
+    }
+
+    // Task 431: after dual-write the two logs are mirrors — the same
+    // line in both files counts ONCE in total/recent, while each
+    // file's own entry still reports its own counts.
+    #[tokio::test]
+    async fn error_log_check_dedupes_mirrored_lines() {
+        let (_cpu, dir) = test_cpu();
+        let log_dir = dir.join("logs");
+        std::fs::create_dir_all(&log_dir).unwrap();
+        let recent = chrono::Local::now().format("%Y-%m-%d %I:%M:%S %p");
+        // The same two error lines in both files, plus one line only
+        // in the second file.
+        let shared = format!(
+            "[{recent}] ERROR: shared boom\n[{recent}] Failed to publish: x\n"
+        );
+        let runtime = log_dir.join("error_log.md");
+        std::fs::write(&runtime, &shared).unwrap();
+        let home = log_dir.join("home_error_log.md");
+        std::fs::write(
+            &home,
+            format!("{shared}[{recent}] ERROR: home only\n"),
+        )
+        .unwrap();
+
+        let findings =
+            check_error_logs_in(&[runtime, home], chrono::Local::now().naive_local());
+
+        // 3 distinct lines, not 5 (the two shared lines counted once).
+        assert_eq!(findings.total, 3);
+        assert_eq!(findings.recent.len(), 3);
+        // Per-file entries are per-file facts: 2 and 3.
+        assert_eq!(findings.files.len(), 2);
+        assert_eq!(findings.files[0].1, 2);
+        assert_eq!(findings.files[1].1, 3);
     }
 
     // Task 276: the filter predicate itself, including the boundaries.

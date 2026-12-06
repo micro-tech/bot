@@ -11122,10 +11122,10 @@
     {
       "dependencies": [],
       "description": "BUG (John, 2026-12-06 02:45 EST): the runtime error log <runtime>/logs/error_log.md has 1 line since Nov 14; the nightly error-log review keeps reporting the same 9 old lines. The home log ~/.helix/logs/error_log.md is LIVE. Root cause found by survey: log_to_file (src/utils.rs:104) writes ONLY to the home log (error_log_path(), ~/.helix/logs/error_log.md); nothing in current code writes the runtime log at all. The review (check_error_logs, src/cpu/mod.rs:1137) reads both paths, so the runtime side is permanently stale. Do NOT clear the error log.",
-      "details": "Survey (Surveyor 1, Dec 6 02:46 EST, main checkout ~/workspace/bot-repo, base 49d2990). 1. log_to_file (src/utils.rs:104-115) appends to error_log_path() only, which resolves to ~/.helix/logs/error_log.md on Linux (src/utils.rs:65-98); batched append, task 316. 2. Nothing in current code writes <runtime>/logs/error_log.md: the only references are the read side (error_log_candidates, src/cpu/mod.rs:1148-1152, and tests) plus the installer seeding the file (src/bin/installer.rs:371, 812). 3. The switch to home-only writing dates to commit b7af276 (tasks 314/315/316, nightly log cleanup) - Ranger to confirm via git history. 4. Rotation: MAX_ERROR_LOG_LINES 100000 (src/utils.rs:119), rotate_error_log_if_needed runs in routine_error_log_review (src/cpu/mod.rs:1066-1079) against both candidates, archives older lines to <path>.prev. 5. The web UI clear endpoint clears the home file (task 276 note). 6. Fix direction: either dual-write (log_to_file appends to both logs, or the runtime log mirrors the home log) or retire the runtime path from the review and point all readers at the home log - decide in the design subtask, but the review must never again report a permanently-dead file as if it were live data. 7. Read-allowlist consequence: the executor allowed roots cover <runtime>/logs/ but NOT ~/.helix/logs/ (see task 432) - whichever log becomes canonical must be readable by the chat-command log check.",
+      "details": "Survey (Surveyor 1, Dec 6 02:46 EST, main checkout ~/workspace/bot-repo, base 49d2990). 1. log_to_file (src/utils.rs:104-115) appends to error_log_path() only, which resolves to ~/.helix/logs/error_log.md on Linux (src/utils.rs:65-98); batched append, task 316. 2. Nothing in current code writes <runtime>/logs/error_log.md: the only references are the read side (error_log_candidates, src/cpu/mod.rs:1148-1152, and tests) plus the installer seeding the file (src/bin/installer.rs:371, 812). 3. The switch to home-only writing dates to commit b7af276 (tasks 314/315/316, nightly log cleanup) - Ranger to confirm via git history. 4. Rotation: MAX_ERROR_LOG_LINES 100000 (src/utils.rs:119), rotate_error_log_if_needed runs in routine_error_log_review (src/cpu/mod.rs:1066-1079) against both candidates, archives older lines to <path>.prev. 5. The web UI clear endpoint clears the home file (task 276 note). 6. Fix direction: either dual-write (log_to_file appends to both logs, or the runtime log mirrors the home log) or retire the runtime path from the review and point all readers at the home log - decide in the design subtask, but the review must never again report a permanently-dead file as if it were live data. 7. Read-allowlist consequence: the executor allowed roots cover <runtime>/logs/ but NOT ~/.helix/logs/ (see task 432) - whichever log becomes canonical must be readable by the chat-command log check. Build (Code Ranger 1, Dec 6 2026): DUAL-WRITE chosen in 431.2 — log_to_file appends to the home log (canonical, what the web UI reads) and to <runtime>/logs/error_log.md (the mirror the nightly review and the chat-command log check read); a failed write to one never blocks the other (append_log_line fails soft per path). The review (check_error_logs_in) dedupes identical lines across the two files so the mirror does not double-count total/recent; per-file entries still report each file's own counts. main.rs sets the runtime dir at startup (utils::set_runtime_dir); unset means home-only writes. Rotation already runs against both candidates and the web UI clear endpoint already clears both — no change needed there.",
       "id": 431,
       "priority": "high",
-      "status": "pending",
+      "status": "in_progress",
       "subtasks": [
         {
           "dependencies": [],
@@ -11138,7 +11138,7 @@
             "431.1"
           ],
           "id": "431.2",
-          "status": "pending",
+          "status": "done",
           "title": "Design: dual-write vs retire-the-runtime-path; rotation for both logs if dual-write, which log becomes canonical, and the read-allowlist consequence for the chat-command log check"
         },
         {
@@ -11146,7 +11146,7 @@
             "431.2"
           ],
           "id": "431.3",
-          "status": "pending",
+          "status": "done",
           "title": "Build: restore runtime error logging per the design (dual-write or canonical-log re-point); a failed write to one log never blocks the other"
         },
         {
@@ -11162,7 +11162,7 @@
             "431.3"
           ],
           "id": "431.5",
-          "status": "pending",
+          "status": "done",
           "title": "Error checking: log-write failures are surfaced (warn, never swallowed), rotation never deletes lines (archive to .prev only), missing log dir is created, never fatal"
         },
         {
@@ -11170,7 +11170,7 @@
             "431.3"
           ],
           "id": "431.6",
-          "status": "pending",
+          "status": "done",
           "title": "Cargo test coverage: unit tests for the writer (line lands in the restored log, rotation still bounds it, one-log failure does not block the other), review reads the restored log"
         },
         {
@@ -11178,7 +11178,7 @@
             "431.3"
           ],
           "id": "431.7",
-          "status": "pending",
+          "status": "done",
           "title": "Documentation: which file is the canonical error log and which path the review reads, recorded in code comments (utils log_to_file, cpu check_error_logs)"
         }
       ],
