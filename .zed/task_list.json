@@ -7110,21 +7110,21 @@
       "id": 341,
       "title": "Network map v2: overlay live hosts from wire capture",
       "description": "Later task (NOT in the morning-PR critical path): the v1 map (task 338) shows interfaces only. Add a live-host overlay: run wire capture (short, e.g. 30s) and list distinct source hosts seen, then add them as nodes on the map with a 'seen in traffic' badge. BLOCKED on capture being live-tested on the R630 first (not yet done — needs sudo usermod -a -G wireshark cobble + Helix restart; interfaces and analyze_pcap do not need it).",
-      "status": "pending",
+      "status": "in_progress",
       "dependencies": [
         338
       ],
       "priority": "medium",
-      "details": "Extend create_network_map (or add a capture_hosts step before it): call wire capture for a bounded window, parse distinct source IPs/MACs, add them as map nodes. Keep the capture window short and the host count capped so the SVG stays readable. If capture is unavailable (permissions), fall back to the interfaces-only map and say so in the return string.",
+      "details": "Extend create_network_map (or add a capture_hosts step before it): call wire capture for a bounded window, parse distinct source IPs/MACs, add them as map nodes. Keep the capture window short and the host count capped so the SVG stays readable. If capture is unavailable (permissions), fall back to the interfaces-only map and say so in the return string. RESOLVED Dec 6 (Ranger, batch commit): 341.1/341.2 built — capture_live_hosts in src/tools/file_tools.rs picks the primary interface via network_capture::pick_primary_interface, calls mcp__wire__capture {interface, count 200, duration_secs 30}, parses distinct LAN source IPs with parse_capture_hosts (deduped, sorted, capped at 12 — MAP_MAX_HOSTS); render_network_map_svg takes live_hosts: Option<&[String]> and draws a 3-per-row 'seen in traffic' chip grid + capture footer (Some(&[]) = capture ran, no hosts; None = unavailable, old footer). Fallback appends '(wire capture unavailable: <reason> — interfaces-only map)' to the return string. MAC gap documented: the flattened capture summary carries src/dst IPs only — MACs live in raw tshark layers the tool does not return, so the overlay is IPs in practice. Found + fixed in passing: parse_wire_interfaces only accepted string addresses, but live mcp_wire emits objects {family, address, prefixlen} (from ip -j address), so the v1 map rendered 'no addresses' on live data — both shapes now accepted. is_lan_ipv4 + is_tool_error made pub(crate) in network_capture.rs; MAP_CAPTURE_COUNT/DURATION_SECS/MAX_HOSTS constants there. Worst-case capture wall time ~60s, inside the 150s mcp_client bridge timeout. Tests: parse (dedup/LAN-filter/cap) + live-shape parser + render section (3 states) + 2 end-to-end create_network_map tests (overlay with capture-call args asserted; fallback with permission-denied stub), all green; clippy -D warnings clean; fmt clean. 341.3 PENDING: live test on the R630 after capture works there (John: sudo usermod -a -G wireshark cobble + Helix restart, then ask Helix for a network map and confirm live hosts appear).",
       "subtasks": [
         {
           "id": "341.1",
-          "status": "pending",
+          "status": "done",
           "title": "Capture call + distinct-host parse (unit test with canned capture output)"
         },
         {
           "id": "341.2",
-          "status": "pending",
+          "status": "done",
           "title": "Map overlay + fallback when capture is unavailable"
         },
         {
@@ -7134,19 +7134,19 @@
         },
         {
           "id": "341.4",
-          "status": "pending",
+          "status": "done",
           "title": "Error checking: backfilled by M29 (task-list hygiene)"
         },
         {
           "dependencies": ["341.4"],
           "id": "341.5",
-          "status": "pending",
+          "status": "done",
           "title": "Cargo test coverage: backfilled by M29 (task-list hygiene)"
         },
         {
           "dependencies": ["341.5"],
           "id": "341.6",
-          "status": "pending",
+          "status": "done",
           "title": "Documentation: backfilled by M29 (task-list hygiene)"
         }
       ],

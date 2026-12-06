@@ -47,6 +47,18 @@ pub const CAPTURE_TIMEOUT_SECS: u64 = 60;
 /// Budget for the interfaces MCP call.
 pub const INTERFACES_TIMEOUT_SECS: u64 = 30;
 
+/// Map overlay capture (task 341): a longer, bounded window than the
+/// hourly sample, so a v2 network map sees a meaningful slice of traffic.
+/// Count 200 stops tshark first on a busy LAN (typical wall time is
+/// seconds); worst case is duration + tshark overhead (~60s), inside the
+/// 150s `mcp_client` bridge timeout. Host count is capped separately so
+/// the SVG stays readable.
+pub const MAP_CAPTURE_COUNT: i64 = 200;
+/// Seconds per map overlay capture.
+pub const MAP_CAPTURE_DURATION_SECS: i64 = 30;
+/// Max live hosts drawn on a v2 network map.
+pub const MAP_MAX_HOSTS: usize = 12;
+
 /// One hourly capture, reduced to the counts a live capture can observe.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CaptureSummary {
@@ -127,8 +139,9 @@ pub fn summarize_capture(capture_json: &str) -> Result<CaptureSummary, String> {
 
 /// True for an IPv4 address in a LAN range (192.168/16, 10/8, 172.16/12).
 /// Used to prefer the LAN interface over a tunnel/VPN interface when
-/// picking the primary capture interface.
-fn is_lan_ipv4(addr: &str) -> bool {
+/// picking the primary capture interface, and by the task-341 map overlay
+/// to keep only LAN source hosts.
+pub(crate) fn is_lan_ipv4(addr: &str) -> bool {
     if addr.strip_prefix("192.168.").is_some_and(|r| !r.is_empty()) {
         return true;
     }
@@ -253,7 +266,10 @@ async fn call_mcp_with_timeout(
 /// Mirrors `chat_command::mcp_handler::is_tool_error`: the MCP layer
 /// prefixes tool errors with "MCP tool reported an error:" and the
 /// manager prefixes its own failures with "mcp:".
-fn is_tool_error(output: &str) -> bool {
+/// True when an MCP tool output is itself a failure report rather than
+/// tool data. Shared with the task-341 map overlay so a capture error
+/// surfaces as a fallback reason instead of a JSON parse error.
+pub(crate) fn is_tool_error(output: &str) -> bool {
     let t = output.trim_start();
     t.starts_with("MCP tool reported an error:") || t.starts_with("mcp:")
 }

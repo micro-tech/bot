@@ -435,7 +435,21 @@ fn parse_wire_interfaces(raw: &str) -> Result<Vec<WireInterface>, String> {
             .and_then(|a| a.as_array())
             .map(|a| {
                 a.iter()
-                    .filter_map(|x| x.as_str().map(|s| s.to_string()))
+                    .filter_map(|x| {
+                        // Live mcp_wire emits objects {family, address,
+                        // prefixlen} (from `ip -j address`); older stubs
+                        // emit plain "addr/prefix" strings. Accept both.
+                        // Task 341 found the object shape was rendering as
+                        // "no addresses" on live data.
+                        if let Some(s) = x.as_str() {
+                            return Some(s.to_string());
+                        }
+                        let addr = x.get("address")?.as_str()?;
+                        match x.get("prefixlen").and_then(|p| p.as_u64()) {
+                            Some(p) => Some(format!("{addr}/{p}")),
+                            None => Some(addr.to_string()),
+                        }
+                    })
                     .collect()
             })
             .unwrap_or_default();
@@ -453,15 +467,101 @@ fn parse_wire_interfaces(raw: &str) -> Result<Vec<WireInterface>, String> {
     Ok(out)
 }
 
+/// Parse distinct live LAN hosts out of an `mcp__wire__capture` output
+/// (task 341). Reads the `src` field of each packet summary, keeps only
+/// LAN-range IPv4, dedups, sorts for determinism, and caps at
+/// `MAP_MAX_HOSTS` (12) so the SVG stays readable.
+///
+/// MAC addresses are NOT here: the flattened capture summary carries
+/// `src`/`dst` IPs only — MACs live in the raw tshark layers, which the
+/// tool does not return. The task text's "IPs/MACs" is IPs in practice;
+/// the gap is documented, not papered over.
+pub fn parse_capture_hosts(capture_json: &str) -> Result<Vec<String>, String> {
+    let mut stream = serde_json::Deserializer::from_str(capture_json).into_iter::<Value>();
+    let v: Value = match stream.next() {
+        Some(Ok(v)) => v,
+        Some(Err(e)) => {
+            return Err(format!(
+                "capture output is not JSON ({}): {}",
+                e,
+                crate::utils::truncate_str(capture_json, 200)
+            ));
+        }
+        None => {
+            return Err(format!(
+                "capture output is not JSON (empty input): {}",
+                crate::utils::truncate_str(capture_json, 200)
+            ));
+        }
+    };
+    let packets = v
+        .get("packets")
+        .and_then(|p| p.as_array())
+        .ok_or_else(|| "capture output has no 'packets' array".to_string())?;
+    let mut hosts = std::collections::BTreeSet::new();
+    for pkt in packets {
+        if let Some(src) = pkt.get("src").and_then(|s| s.as_str())
+            && crate::network_capture::is_lan_ipv4(src)
+        {
+            hosts.insert(src.to_string());
+        }
+    }
+    Ok(hosts
+        .into_iter()
+        .take(crate::network_capture::MAP_MAX_HOSTS)
+        .collect())
+}
+
+/// Run a bounded wire capture and return the distinct live LAN hosts seen
+/// (task 341): pick the primary interface from the `interfaces` output,
+/// capture `MAP_CAPTURE_COUNT` packets / `MAP_CAPTURE_DURATION_SECS`
+/// seconds, parse the sources. Any failure is Err with the reason — the
+/// caller falls back to the interfaces-only map and reports it.
+pub fn capture_live_hosts(interfaces_json: &str) -> Result<Vec<String>, String> {
+    let interface =
+        crate::network_capture::pick_primary_interface(interfaces_json).ok_or_else(|| {
+            "no usable network interface found (need one up, non-loopback, with IPv4)".to_string()
+        })?;
+    let out = crate::mcp_client::try_execute(
+        "mcp__wire__capture",
+        &serde_json::json!({
+            "interface": interface,
+            "count": crate::network_capture::MAP_CAPTURE_COUNT,
+            "duration_secs": crate::network_capture::MAP_CAPTURE_DURATION_SECS,
+        }),
+    )
+    .ok_or_else(|| "wire capture is not available (MCP disabled or tool missing)".to_string())?;
+    if crate::network_capture::is_tool_error(&out) {
+        return Err(format!("wire capture call failed: {}", out.trim()));
+    }
+    parse_capture_hosts(&out)
+}
+
 /// Render the network map as a standalone SVG (task 338).
-/// One card per R630 interface + a notes footer. No host discovery, no
-/// traffic flows — those need wire `capture` (task 341).
-fn render_network_map_svg(title: &str, ifaces: &[WireInterface]) -> String {
+/// One card per R630 interface + a notes footer. The live-host overlay
+/// (task 341) is `live_hosts`: `Some(hosts)` draws the "seen in traffic"
+/// section and a capture footer, `Some(&[])` means the capture ran but
+/// saw no LAN hosts, `None` means capture was unavailable and the map is
+/// interfaces-only (the old footer says so).
+fn render_network_map_svg(
+    title: &str,
+    ifaces: &[WireInterface],
+    live_hosts: Option<&[String]>,
+) -> String {
     let card_h: i32 = 118;
     let header_h: i32 = 76;
     let footer_h: i32 = 88;
     let width: i32 = 920;
-    let height = header_h + (ifaces.len() as i32) * card_h + footer_h;
+    let live_rows = match live_hosts {
+        Some(hosts) if !hosts.is_empty() => (hosts.len() as i32 + 2) / 3,
+        _ => 0,
+    };
+    let live_h: i32 = if live_rows > 0 {
+        30 + live_rows * 52 + (live_rows - 1) * 12 + 16
+    } else {
+        0
+    };
+    let height = header_h + (ifaces.len() as i32) * card_h + live_h + footer_h;
     let mut s = String::new();
     s.push_str(&format!(
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{}\" height=\"{}\" viewBox=\"0 0 {} {}\" font-family=\"sans-serif\">\n",
@@ -551,24 +651,73 @@ fn render_network_map_svg(title: &str, ifaces: &[WireInterface]) -> String {
             header_h + 24
         ));
     }
-    let footer_y = header_h + (ifaces.len() as i32) * card_h;
+    // Task 341: live-host overlay — a 3-per-row chip grid, each host
+    // badged "seen in traffic".
+    let mut y = header_h + (ifaces.len() as i32) * card_h;
+    if let Some(hosts) = live_hosts
+        && !hosts.is_empty()
+    {
+        s.push_str(&format!(
+            "<text x=\"24\" y=\"{}\" font-size=\"15\" font-weight=\"bold\" fill=\"#e5e7eb\">Live hosts seen in traffic</text>\n",
+            y + 22
+        ));
+        let chip_w: i32 = 280;
+        let chip_h: i32 = 52;
+        let chip_gap: i32 = 16;
+        for (i, host) in hosts.iter().enumerate() {
+            let col = (i as i32) % 3;
+            let row = (i as i32) / 3;
+            let x = 24 + col * (chip_w + chip_gap);
+            let cy = y + 30 + row * (chip_h + 12);
+            s.push_str(&format!(
+                "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" rx=\"8\" fill=\"#1f2937\" stroke=\"#34d399\"/>\n",
+                x, cy, chip_w, chip_h
+            ));
+            s.push_str(&format!(
+                "<text x=\"{}\" y=\"{}\" font-size=\"14\" font-weight=\"bold\" fill=\"#e5e7eb\">{}</text>\n",
+                x + 16,
+                cy + 22,
+                xml_escape(host)
+            ));
+            s.push_str(&format!(
+                "<text x=\"{}\" y=\"{}\" font-size=\"11\" fill=\"#9ca3af\">seen in traffic</text>\n",
+                x + 16,
+                cy + 40
+            ));
+        }
+        y += live_h;
+    }
+    let footer_y = y;
     s.push_str(&format!(
         "<text x=\"24\" y=\"{}\" font-size=\"12\" fill=\"#9ca3af\">Known LAN hosts (from Helix config, not discovered): 192.168.1.149 Ollama server (gpt-oss:20b)  ·  192.168.1.196 desktop (gemma4:e4b)</text>\n",
         footer_y + 24
     ));
+    let footer_live = match live_hosts {
+        Some(hosts) if !hosts.is_empty() => format!(
+            "Live hosts from a 30s wire capture — {} distinct LAN source(s) seen in traffic.",
+            hosts.len()
+        ),
+        Some(_) => "Wire capture ran (30s) — no LAN hosts seen in traffic.".to_string(),
+        None => "Interfaces only — other LAN hosts, traffic flows, and live hosts need wire capture (task 341).".to_string(),
+    };
     s.push_str(&format!(
-        "<text x=\"24\" y=\"{}\" font-size=\"12\" fill=\"#9ca3af\">Interfaces only — other LAN hosts, traffic flows, and live hosts need wire capture (task 341).</text>\n",
-        footer_y + 46
+        "<text x=\"24\" y=\"{}\" font-size=\"12\" fill=\"#9ca3af\">{}</text>\n",
+        footer_y + 46,
+        xml_escape(&footer_live)
     ));
     s.push_str("</svg>\n");
     s
 }
 
-/// create_network_map — task 338. Dedicated one-call tool: fetches mcp_wire
-/// `interfaces` server-side and renders the SVG itself, because gemma4:e4b
-/// is weak at multi-step tool composition (task 334). The LLM does NOT need
-/// to call wire + create_artifact separately. Reuses the `create_artifact`
-/// writer — no duplicated file-writing code.
+/// create_network_map — task 338, overlay task 341. Dedicated one-call
+/// tool: fetches mcp_wire `interfaces` server-side and renders the SVG
+/// itself, because gemma4:e4b is weak at multi-step tool composition
+/// (task 334). The LLM does NOT need to call wire + create_artifact
+/// separately. Reuses the `create_artifact` writer — no duplicated
+/// file-writing code. Task 341: after the interfaces, a bounded wire
+/// capture (30s, 200 packets) overlays the distinct live LAN hosts seen
+/// in traffic; when capture is unavailable the map still renders
+/// interfaces-only and the return string says so.
 pub fn create_network_map(args: &Value) -> String {
     let title = args["title"].as_str().unwrap_or("Network Map");
     let raw = match crate::mcp_client::try_execute("mcp__wire__interfaces", &serde_json::json!({}))
@@ -583,9 +732,21 @@ pub fn create_network_map(args: &Value) -> String {
         Ok(i) => i,
         Err(e) => return e,
     };
-    let svg = render_network_map_svg(title, &ifaces);
+    let (svg, capture_note) = match capture_live_hosts(&raw) {
+        Ok(hosts) => (render_network_map_svg(title, &ifaces, Some(&hosts)), None),
+        Err(reason) => (
+            render_network_map_svg(title, &ifaces, None),
+            Some(format!(
+                " (wire capture unavailable: {reason} — interfaces-only map)"
+            )),
+        ),
+    };
     match write_artifact_file("svg", title, &svg) {
-        Ok((url, kind, bytes)) => artifact_saved_string(&url, &kind, bytes),
+        Ok((url, kind, bytes)) => format!(
+            "{}{}",
+            artifact_saved_string(&url, &kind, bytes),
+            capture_note.unwrap_or_default()
+        ),
         Err(e) => e,
     }
 }
@@ -1581,6 +1742,167 @@ mod tests {
         );
     }
 
+    // ── Task 341: live-host overlay ───────────────────────────────────
+
+    /// Live-shape interfaces stub: mcp_wire emits addresses as objects
+    /// {family, address, prefixlen} (from `ip -j address`) — the shape
+    /// `pick_primary_interface` needs. The older WIRE_INTERFACES_STUB
+    /// above uses plain strings, which the picker cannot read.
+    const WIRE_INTERFACES_LIVE_STUB: &str = r#"{"interfaces": [
+        {"name": "ens18", "description": "Ethernet", "mac": "aa:bb:cc:dd:ee:ff", "mtu": 1500, "operstate": "up", "speed_mbps": 1000, "link_type": {"arphrd": 1, "label": "Ethernet"}, "addresses": [{"family": "inet", "address": "192.168.1.168", "prefixlen": 24, "scope": "global"}], "link_layer_types": ["ethernet"]},
+        {"name": "tailscale0", "description": "Tailscale", "mac": "", "mtu": 1280, "operstate": "up", "speed_mbps": 0, "link_type": {"arphrd": 65534, "label": "None"}, "addresses": [{"family": "inet", "address": "100.84.56.110", "prefixlen": 32, "scope": "global"}], "link_layer_types": []},
+        {"name": "lo", "description": "Loopback", "mac": "", "mtu": 65536, "operstate": "up", "speed_mbps": 0, "link_type": {"arphrd": 772, "label": "Loopback"}, "addresses": [{"family": "inet", "address": "127.0.0.1", "prefixlen": 8, "scope": "host"}], "link_layer_types": []}
+    ]}"#;
+
+    /// Canned capture: two LAN sources (one twice), one external source.
+    const WIRE_CAPTURE_STUB: &str = r#"{"interface": "ens18", "filter": "", "requested_count": 200, "duration_secs": 30, "captured": 4, "packets": [
+        {"number": 1, "time": "0.001", "src": "192.168.1.149", "dst": "192.168.1.168", "protocol": "TCP", "length": 74, "info": "443 → 12345 [SYN]"},
+        {"number": 2, "time": "0.002", "src": "192.168.1.196", "dst": "192.168.1.168", "protocol": "TCP", "length": 66, "info": "443 → 12346 [SYN]"},
+        {"number": 3, "time": "0.003", "src": "192.168.1.149", "dst": "192.168.1.168", "protocol": "TCP", "length": 74, "info": "443 → 12345 [PSH, ACK]"},
+        {"number": 4, "time": "0.004", "src": "8.8.8.8", "dst": "192.168.1.168", "protocol": "UDP", "length": 96, "info": "DNS response"}
+    ]}"#;
+
+    #[test]
+    fn parse_capture_hosts_dedups_filters_to_lan_and_caps() {
+        // GIVEN the canned capture (2 LAN sources, 1 dup, 1 external):
+        let hosts = parse_capture_hosts(WIRE_CAPTURE_STUB).expect("valid capture");
+        // THEN only the distinct LAN sources survive, sorted:
+        assert_eq!(hosts, vec!["192.168.1.149", "192.168.1.196"]);
+        // AND 15 distinct LAN sources cap at MAP_MAX_HOSTS (12):
+        let mut packets = String::from("[");
+        for i in 1..=15 {
+            if i > 1 {
+                packets.push(',');
+            }
+            packets.push_str(&format!("{{\"number\": {i}, \"src\": \"192.168.1.{i}\"}}"));
+        }
+        packets.push(']');
+        let json = format!("{{\"interface\": \"ens18\", \"packets\": {packets}}}");
+        let hosts = parse_capture_hosts(&json).expect("valid capture");
+        assert_eq!(hosts.len(), crate::network_capture::MAP_MAX_HOSTS);
+        assert_eq!(hosts[0], "192.168.1.1");
+        // (Sorted lexicographically, so 192.168.1.10 < 192.168.1.2 —
+        // the cap is a readability bound, not a ranking. Lexicographic
+        // order puts .7/.8/.9 last, so they are the ones capped out.)
+        assert!(hosts.contains(&"192.168.1.10".to_string()));
+        assert!(!hosts.contains(&"192.168.1.9".to_string()));
+    }
+
+    #[test]
+    fn parse_wire_interfaces_accepts_object_addresses() {
+        // GIVEN the live mcp_wire shape (addresses as objects):
+        let ifaces = parse_wire_interfaces(WIRE_INTERFACES_LIVE_STUB)
+            .expect("live-shape interfaces must parse");
+        // THEN address + prefixlen render as "addr/prefix":
+        assert_eq!(ifaces.len(), 3);
+        assert_eq!(ifaces[0].name, "ens18");
+        assert_eq!(ifaces[0].addresses, vec!["192.168.1.168/24"]);
+        assert_eq!(ifaces[1].addresses, vec!["100.84.56.110/32"]);
+        // AND the string shape still parses (old stub):
+        let ifaces = parse_wire_interfaces(WIRE_INTERFACES_STUB).expect("stub parses");
+        assert_eq!(ifaces[0].addresses, vec!["192.168.1.168/24"]);
+    }
+
+    #[test]
+    fn render_network_map_svg_shows_live_hosts_section() {
+        let ifaces = vec![WireInterface {
+            name: "ens18".to_string(),
+            description: "Ethernet".to_string(),
+            mac: "aa:bb".to_string(),
+            mtu: "1500".to_string(),
+            operstate: "up".to_string(),
+            speed: "1000 Mbps".to_string(),
+            link_label: "Ethernet".to_string(),
+            addresses: vec!["192.168.1.168/24".to_string()],
+        }];
+        let hosts = vec!["192.168.1.149".to_string(), "192.168.1.196".to_string()];
+        // WHEN capture worked:
+        let svg = render_network_map_svg("Map", &ifaces, Some(&hosts));
+        // THEN the overlay section + badge + capture footer render:
+        assert!(svg.contains("Live hosts seen in traffic"));
+        assert!(svg.contains("192.168.1.149"));
+        assert!(svg.contains("192.168.1.196"));
+        assert!(svg.contains("seen in traffic"));
+        assert!(svg.contains("30s wire capture"));
+        assert!(!svg.contains("Interfaces only"));
+        // WHEN capture ran but saw nothing:
+        let svg = render_network_map_svg("Map", &ifaces, Some(&[]));
+        assert!(svg.contains("no LAN hosts seen"));
+        assert!(!svg.contains("Live hosts seen in traffic"));
+        // WHEN capture was unavailable:
+        let svg = render_network_map_svg("Map", &ifaces, None);
+        assert!(svg.contains("Interfaces only"));
+    }
+
+    #[test]
+    fn create_network_map_includes_live_hosts_when_capture_works() {
+        let _tl = crate::tools::subagent_tool::test_env_lock();
+        crate::mcp_client::stub_try_execute_for_tests(
+            "mcp__wire__interfaces",
+            WIRE_INTERFACES_LIVE_STUB,
+        );
+        crate::mcp_client::stub_try_execute_for_tests("mcp__wire__capture", WIRE_CAPTURE_STUB);
+        let _cleanup_overrides = Cleanup::new(crate::mcp_client::clear_test_overrides);
+        let _ = crate::mcp_client::take_try_execute_calls_for_tests();
+        let result = create_network_map(&json!({"title": "Test Live Map"}));
+        assert!(
+            !result.contains("wire capture unavailable"),
+            "capture must succeed, got: {}",
+            result
+        );
+        let url = artifact_path_from_result(&result)
+            .unwrap_or_else(|| panic!("expected success, got: {}", result));
+        let _cleanup = Cleanup::new(|| remove_artifact(&url));
+        let svg = std::fs::read_to_string(url.trim_start_matches('/')).expect("svg must exist");
+        assert!(svg.contains("Live hosts seen in traffic"));
+        assert!(svg.contains("192.168.1.149"));
+        assert!(svg.contains("192.168.1.196"));
+        assert!(!svg.contains("8.8.8.8"), "external source must not appear");
+        // AND the capture call used the bounded window on ens18:
+        let calls = crate::mcp_client::take_try_execute_calls_for_tests();
+        let capture = calls
+            .iter()
+            .find(|(name, _)| name == "mcp__wire__capture")
+            .unwrap_or_else(|| panic!("capture was never called: {calls:?}"));
+        assert_eq!(capture.1["interface"], "ens18");
+        assert_eq!(capture.1["count"], 200);
+        assert_eq!(capture.1["duration_secs"], 30);
+    }
+
+    #[test]
+    fn create_network_map_falls_back_when_capture_fails() {
+        let _tl = crate::tools::subagent_tool::test_env_lock();
+        crate::mcp_client::stub_try_execute_for_tests(
+            "mcp__wire__interfaces",
+            WIRE_INTERFACES_LIVE_STUB,
+        );
+        crate::mcp_client::stub_try_execute_for_tests(
+            "mcp__wire__capture",
+            "MCP tool reported an error: permission denied (user cobble is not in the wireshark group)",
+        );
+        let _cleanup_overrides = Cleanup::new(crate::mcp_client::clear_test_overrides);
+        let result = create_network_map(&json!({"title": "Test Fallback Map"}));
+        // THEN the map still renders, and the return string says why it
+        // is interfaces-only:
+        assert!(
+            result.contains("wire capture unavailable"),
+            "got: {}",
+            result
+        );
+        assert!(result.contains("interfaces-only map"), "got: {}", result);
+        assert!(result.contains("permission denied"), "got: {}", result);
+        let url = artifact_path_from_result(&result)
+            .unwrap_or_else(|| panic!("expected success, got: {}", result));
+        let _cleanup = Cleanup::new(|| remove_artifact(&url));
+        let svg = std::fs::read_to_string(url.trim_start_matches('/')).expect("svg must exist");
+        assert!(svg.contains("ens18"), "interfaces must still render");
+        assert!(svg.contains("Interfaces only"));
+        assert!(
+            !svg.contains("Live hosts seen in traffic"),
+            "no overlay on fallback"
+        );
+    }
+
     #[test]
     fn render_full_network_map_shows_gateway_helix_and_tags() {
         // Task 347.4: canned discovery input — gateway is the root node,
@@ -1672,7 +1994,7 @@ mod tests {
             link_label: "Ethernet".to_string(),
             addresses: vec!["10.0.0.1/24".to_string()],
         }];
-        let svg = render_network_map_svg("Map <&>", &ifaces);
+        let svg = render_network_map_svg("Map <&>", &ifaces, None);
         assert!(!svg.contains("<script>"), "raw script tag must not appear");
         assert!(svg.contains("&lt;script&gt;"), "must be escaped");
         assert!(svg.contains("Map &lt;&amp;&gt;"), "title must be escaped");
