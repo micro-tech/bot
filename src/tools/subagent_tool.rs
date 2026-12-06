@@ -84,11 +84,13 @@ pub fn commander_enabled() -> bool {
 
 // ── Backend endpoint registry ─────────────────────────────────────────────────
 
-/// URL + model for one Ollama backend.
+/// URL + model + protocol for one local backend (task 437).
 #[derive(Debug, Clone)]
 pub struct OllamaEndpoint {
     pub url: String,
     pub model: String,
+    pub kind: crate::io::ollama::BackendKind,
+    pub api_key: Option<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -132,6 +134,9 @@ pub(crate) fn resolve_ollama_endpoint(backend: &LLMBackend) -> Result<OllamaEndp
     Ok(OllamaEndpoint {
         url: std::env::var(url_var).unwrap_or_else(|_| def_url.to_string()),
         model: std::env::var(model_var).unwrap_or_else(|_| "gpt-oss:20b".to_string()),
+        // Env fallback has no kind knob: Ollama native, as before.
+        kind: crate::io::ollama::BackendKind::Ollama,
+        api_key: None,
     })
 }
 
@@ -367,7 +372,14 @@ async fn pick_healthy_backend(
         }
         match b {
             LLMBackend::LocalOllama | LLMBackend::LanOllama => match resolve_ollama_endpoint(b) {
-                Ok(ep) if crate::io::ollama::ollama_reachable(&ep.url).await => {
+                Ok(ep)
+                    if crate::io::ollama::backend_reachable(
+                        &ep.url,
+                        ep.kind,
+                        ep.api_key.as_deref(),
+                    )
+                    .await =>
+                {
                     let note = if *b != requested {
                         Some(format!("{:?} unreachable, fell back to {:?}", requested, b))
                     } else {
@@ -663,8 +675,12 @@ async fn run_subagent(
     match backend {
         LLMBackend::LocalOllama | LLMBackend::LanOllama => {
             let ep = resolve_ollama_endpoint(backend)?;
-            let mut client =
-                crate::io::ollama::llm_impl::OllamaLlmImpl::new(ep.url.clone(), ep.model.clone());
+            let mut client = crate::io::ollama::llm_impl::OllamaLlmImpl::with_kind(
+                ep.url.clone(),
+                ep.model.clone(),
+                ep.kind,
+                ep.api_key.clone(),
+            );
             // Task 425.3: a per-task round budget overrides the default cap.
             if let Some(max) = max_tool_rounds {
                 client = client.with_max_tool_rounds(max as usize);
@@ -682,7 +698,7 @@ async fn run_subagent(
             client
                 .chat_with_tools(&messages, tools)
                 .await
-                .map_err(|e| format!("Ollama sub-agent on {:?} failed: {}", backend, e))
+                .map_err(|e| format!("Local sub-agent on {:?} failed: {}", backend, e))
         }
         LLMBackend::Gemini => {
             crate::io::llm_gemini::call_gemini_direct(&composed.user, composed.system.as_deref())

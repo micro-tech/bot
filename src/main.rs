@@ -214,26 +214,59 @@ async fn run_helix() {
         .and_then(|v| v.get("web")?.get("port")?.as_integer()?.try_into().ok())
         .unwrap_or(8443);
 
-    // ── Parse Ollama backends from config ─────────────────────────────────────
-    let ollama_backends: Vec<(String, String, String)> = toml::from_str::<toml::Value>(&config_str)
-        .ok()
-        .and_then(|v| v.get("ollama").and_then(|o| o.as_array()).cloned())
-        .unwrap_or_default()
-        .into_iter()
-        .filter_map(|entry| {
-            let name = entry.get("name")?.as_str()?.to_string();
-            let url = entry.get("url")?.as_str()?.to_string();
-            let model = entry.get("model")?.as_str()?.to_string();
-            Some((name, url, model))
-        })
-        .collect();
+    // ── Parse local backends from config ──────────────────────────────────────
+    // Task 437: each [[ollama]] entry may carry kind = "ollama"|"openai"
+    // (default ollama) + optional api_key (llama-server --api-key). Entry
+    // names stay server/desktop so ladder/picker/routines are untouched.
+    // An invalid kind drops the entry with a loud warning — silently
+    // speaking the wrong protocol would 404 every turn.
+    let ollama_backends: Vec<crate::io::ollama::BackendConfig> =
+        toml::from_str::<toml::Value>(&config_str)
+            .ok()
+            .and_then(|v| v.get("ollama").and_then(|o| o.as_array()).cloned())
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|entry| {
+                let name = entry.get("name")?.as_str()?.to_string();
+                let url = entry.get("url")?.as_str()?.to_string();
+                let model = entry.get("model")?.as_str()?.to_string();
+                let kind = match crate::io::ollama::BackendKind::parse(
+                    entry.get("kind").and_then(|k| k.as_str()),
+                ) {
+                    Ok(k) => k,
+                    Err(e) => {
+                        eprintln!("WARNING: [[ollama]] entry '{name}' skipped: {e}");
+                        return None;
+                    }
+                };
+                let api_key = entry
+                    .get("api_key")
+                    .and_then(|k| k.as_str())
+                    .filter(|k| !k.is_empty())
+                    .map(String::from);
+                Some(crate::io::ollama::BackendConfig {
+                    name,
+                    url,
+                    model,
+                    kind,
+                    api_key,
+                })
+            })
+            .collect();
 
     println!(
-        "=== Parsed Ollama backends ({} total) ===",
+        "=== Parsed local backends ({} total) ===",
         ollama_backends.len()
     );
-    for (i, (name, url, model)) in ollama_backends.iter().enumerate() {
-        println!("  [{}] name='{}' url='{}' model='{}'", i, name, url, model);
+    for (i, b) in ollama_backends.iter().enumerate() {
+        println!(
+            "  [{}] name='{}' url='{}' model='{}' kind='{}'",
+            i,
+            b.name,
+            b.url,
+            b.model,
+            b.kind.as_str()
+        );
     }
     if ollama_backends.is_empty() {
         println!("WARNING: No [[ollama]] entries found in config!");
@@ -301,12 +334,14 @@ async fn run_helix() {
         use crate::tools::subagent_tool::{OllamaEndpoint, set_ollama_endpoints};
         let mut local: Option<OllamaEndpoint> = None;
         let mut lan: Option<OllamaEndpoint> = None;
-        for (name, url, model) in &ollama_backends {
+        for b in &ollama_backends {
             let ep = OllamaEndpoint {
-                url: url.clone(),
-                model: model.clone(),
+                url: b.url.clone(),
+                model: b.model.clone(),
+                kind: b.kind,
+                api_key: b.api_key.clone(),
             };
-            let n = name.to_lowercase();
+            let n = b.name.to_lowercase();
             if (n.contains("local") || n.contains("desktop")) && local.is_none() {
                 local = Some(ep);
             } else if (n.contains("lan") || n.contains("server")) && lan.is_none() {
@@ -315,19 +350,23 @@ async fn run_helix() {
         }
         let mut iter = ollama_backends.iter();
         if local.is_none()
-            && let Some((_, url, model)) = iter.next()
+            && let Some(b) = iter.next()
         {
             local = Some(OllamaEndpoint {
-                url: url.clone(),
-                model: model.clone(),
+                url: b.url.clone(),
+                model: b.model.clone(),
+                kind: b.kind,
+                api_key: b.api_key.clone(),
             });
         }
         if lan.is_none()
-            && let Some((_, url, model)) = iter.next()
+            && let Some(b) = iter.next()
         {
             lan = Some(OllamaEndpoint {
-                url: url.clone(),
-                model: model.clone(),
+                url: b.url.clone(),
+                model: b.model.clone(),
+                kind: b.kind,
+                api_key: b.api_key.clone(),
             });
         }
         set_ollama_endpoints(local.clone(), lan.clone());
@@ -392,8 +431,13 @@ async fn run_helix() {
             Box::new(skills::SkillRegistry::new());
 
         let mut ollama_router = io::ollama::OllamaRouter::new();
-        for (_name, url, model) in &ollama_backends {
-            ollama_router.add_backend(url.clone(), model.clone());
+        for b in &ollama_backends {
+            ollama_router.add_backend_full(
+                b.url.clone(),
+                b.model.clone(),
+                b.kind,
+                b.api_key.clone(),
+            );
         }
         let ollama_router = std::sync::Arc::new(ollama_router);
         let llm = io::ollama::llm::OllamaLlm::new(ollama_router);
@@ -697,25 +741,35 @@ async fn run_helix() {
         });
     }
 
-    // ── Spawn one listener per Ollama backend ─────────────────────────────────
-    for (name, url, model) in ollama_backends.clone() {
+    // ── Spawn one listener per local backend ──────────────────────────────────
+    for backend in ollama_backends.clone() {
         let bus_clone = bus.clone();
-        let backend_name = name.clone();
-        let backend_url = url.clone();
-        let backend_model = model.clone();
+        let backend_name = backend.name.clone();
+        let backend_url = backend.url.clone();
+        let backend_model = backend.model.clone();
+        let backend_kind = backend.kind;
+        let backend_api_key = backend.api_key.clone();
 
         tokio::spawn(async move {
             let topic = format!("ollama_{}", backend_name);
             let mut rx = bus_clone.subscribe(&topic);
 
             println!(
-                "✅ Ollama listener SUBSCRIBED for topic='{}'  url={}  model={}",
-                topic, backend_url, backend_model
+                "✅ {} listener SUBSCRIBED for topic='{}'  url={}  model={}",
+                backend_kind.label(),
+                topic,
+                backend_url,
+                backend_model
             );
             println!("   (waiting for messages on this bus topic...)");
 
             // Startup health probe with extra visibility for desktop
-            let health_ok = crate::io::ollama::check_ollama_health(&backend_url).await;
+            let health_ok = crate::io::ollama::check_backend_health(
+                &backend_url,
+                backend_kind,
+                backend_api_key.as_deref(),
+            )
+            .await;
             if health_ok {
                 println!("[{}] startup health probe: OK ✅", topic);
             } else {
@@ -723,17 +777,28 @@ async fn run_helix() {
                     "[{}] startup health probe: FAILED ❌  (Ollama not reachable at {})",
                     topic, backend_url
                 );
-                println!(
-                    "    → Desktop/remote Ollama usually needs: OLLAMA_HOST=0.0.0.0 ollama serve"
-                );
+                match backend_kind {
+                    crate::io::ollama::BackendKind::Ollama => println!(
+                        "    → Desktop/remote Ollama usually needs: OLLAMA_HOST=0.0.0.0 ollama serve"
+                    ),
+                    crate::io::ollama::BackendKind::OpenAi => println!(
+                        "    → llama-server usually needs: --host 0.0.0.0 (and a matching api_key)"
+                    ),
+                }
             }
 
             // One-time startup health probe (very useful for diagnosis)
-            if crate::io::ollama::check_ollama_health(&backend_url).await {
+            if crate::io::ollama::check_backend_health(
+                &backend_url,
+                backend_kind,
+                backend_api_key.as_deref(),
+            )
+            .await
+            {
                 println!("[{}] startup health probe: OK", topic);
             } else {
                 println!(
-                    "[{}] startup health probe: FAILED (Ollama not reachable at this URL)",
+                    "[{}] startup health probe: FAILED (backend not reachable at this URL)",
                     topic
                 );
             }
@@ -745,7 +810,12 @@ async fn run_helix() {
             // Preload warms it in the background; the heartbeat then
             // holds it resident. Both honor the OLLAMA_PRELOAD /
             // OLLAMA_KEEP_ALIVE_SECS env flags (see keepalive.rs).
-            if crate::io::ollama::keepalive::read_preload_flag() {
+            // Task 437: keepalive/preload is Ollama-only — llama-server
+            // holds its model resident itself (sleep-idle disabled), so
+            // the heartbeat has nothing to do for kind=openai.
+            if backend_kind == crate::io::ollama::BackendKind::Ollama
+                && crate::io::ollama::keepalive::read_preload_flag()
+            {
                 let preload_url = backend_url.clone();
                 let preload_model = backend_model.clone();
                 tokio::spawn(async move {
@@ -757,11 +827,13 @@ async fn run_helix() {
                     }
                 });
             }
-            crate::io::ollama::keepalive::spawn_keepalive_task(
-                backend_url.clone(),
-                backend_model.clone(),
-                crate::io::ollama::keepalive::read_keep_alive_secs(),
-            );
+            if backend_kind == crate::io::ollama::BackendKind::Ollama {
+                crate::io::ollama::keepalive::spawn_keepalive_task(
+                    backend_url.clone(),
+                    backend_model.clone(),
+                    crate::io::ollama::keepalive::read_keep_alive_secs(),
+                );
+            }
 
             while let Some(msg) = rx.recv().await {
                 log::debug!(
@@ -774,12 +846,14 @@ async fn run_helix() {
                 // Only handle chat requests
                 if msg.data.contains("\"type\":\"chat_request\"") {
                     log::debug!("[{}] ✅ Processing chat_request...", topic);
-                    let _ = crate::io::ollama::handle_ollama_message(
+                    let _ = crate::io::ollama::handle_backend_message(
                         msg,
                         &bus_clone,
                         &backend_url,
                         &backend_model,
                         &backend_name,
+                        backend_kind,
+                        backend_api_key.as_deref(),
                     )
                     .await;
                 } else {
