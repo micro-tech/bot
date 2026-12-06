@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+### Added (task 437 — OpenAI-compat backend protocol for llama-server)
+
+- **`[[ollama]]` entries gain `kind = "ollama"|"openai"` + optional `api_key`** (default `ollama`, back-compat; invalid kind drops the entry with a startup warning). Entry names (`server`/`desktop`) are unchanged, so the backend ladder, web picker, routines and chat-command envelope are untouched. `kind = "openai"` speaks `/v1/chat/completions` + `/v1/models` (llama.cpp `llama-server`, or Ollama's own `/v1`), sends `Authorization: Bearer <api_key>` when configured (never logged), skips the keepalive/preload heartbeat (llama-server holds its model resident), and drops the Ollama-only `keep_alive` field.
+- **Wire translation**: non-stream `choices[0].message`, SSE streaming (`data:` lines, `[DONE]`, tool-call deltas reassembled by index), tool-call `function.arguments` as a JSON string (parsed on receipt, re-serialised verbatim when echoing history), `usage.prompt_tokens`/`completion_tokens` metering (`stream_options.include_usage` on streaming turns), `generate()` mapped to a single-user-message chat completion. Threaded through the bus handler/tool loop, `OllamaLlmImpl` (sub-agents, persona drafting), the router generate path, ladder health probe, and main.rs listeners.
+- **Tests**: 11 new mock/contract tests (kind defaulting + typo rejection, SSE parse, null-content/string-arguments normalisation + round-trip, `/v1/models` probe with bearer auth, streaming tool-delta reassembly, mock `/v1/chat/completions` chat/generate/tool round-trip, OpenAI usage parse, no-`keep_alive` request shape). Live ASUS install + drill remain John's steps (437.4/437.5); rollback is flipping the entry back to Ollama.
+
+
 ### Fixed (tasks 406–410 — Helix review M16–M20: Medium batch 4)
 
 - **CRLF persona files parse correctly (task 406, M16)**: `split_frontmatter` (`src/persona.rs`) used `text.lines()` (which strips a trailing `\r` per line) but accumulated byte offsets as `line.len() + 1`, so on CRLF files the offset drifted by 1 per line and the body started mid-fence (stray `-\r\n`, as seen on `agents/loop-worker.md` in the Windows checkout). Now normalises `\r\n` → `\n` up front, so CRLF and LF parse identically. New test `crlf_frontmatter_parses_like_lf` (inline + dash-list + no-frontmatter CRLF forms).

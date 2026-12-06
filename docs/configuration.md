@@ -28,6 +28,13 @@ env var overrides `[web] auth_token`.
 | `name` | **Yes** | — | Instance id (`server`, `desktop`); used in backend ids `ollama_<name>` |
 | `url` | **Yes** | — | Base URL, e.g. `http://192.168.1.149:11434` |
 | `model` | **Yes** | — | Model tag, e.g. `gemma4:e4b` |
+| `kind` | No | `"ollama"` | Wire protocol (task 437): `"ollama"` = native API; `"openai"` = OpenAI-compatible (`/v1/chat/completions`, e.g. llama.cpp `llama-server`). Invalid values drop the entry with a startup warning |
+| `api_key` | No | — | Bearer key sent with requests; must match llama-server `--api-key`. Never logged |
+
+With `kind = "openai"` the keepalive/preload heartbeat is skipped
+(llama-server holds its model resident) and health/model probes use
+`GET /v1/models`. Entry names are unchanged, so the backend ladder,
+web picker, routines and chat-command envelope are unaffected.
 
 ## `[gemini]`
 

@@ -13,6 +13,14 @@ model = "qwen3.5:0.8b"
 name = "desktop"
 url = "http://192.168.1.196:11434"
 model = "gemma4:e4b"
+# Task 437: an entry may instead speak the OpenAI-compatible protocol
+# (llama.cpp llama-server). Entry name stays "desktop"; flip kind/url/model
+# to switch, flip back to roll back. api_key must match llama-server
+# --api-key (do not skip it on a LAN-exposed port).
+#kind = "openai"
+#url = "http://192.168.1.196:8080"
+#model = "gemma-4-26b"
+#api_key = "<same key as llama-server --api-key>"
 
 [gemini]
 # Model to use for Gemini API calls.

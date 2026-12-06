@@ -40,12 +40,85 @@ pub mod llm_impl;
 // load (gpt-oss-20b measured 53.6 s to load on the .149 box, 2026-11-11).
 pub mod keepalive;
 
+// ── Backend protocol kind (task 437) ────────────────────────────────────────
+
+/// Wire protocol for one `[[ollama]]` backend entry.
+///
+/// The section name is historical: entries named `server`/`desktop` stay put
+/// (ladder, picker, routines and chat-command all key off those names), but
+/// an entry may now speak either Ollama's native API or the
+/// OpenAI-compatible API served by llama.cpp's `llama-server` (and by
+/// Ollama's own `/v1` endpoints).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BackendKind {
+    /// Ollama native API (`/api/chat`, `/api/generate`, `/api/tags`).
+    #[default]
+    Ollama,
+    /// OpenAI-compatible API (`/v1/chat/completions`, `/v1/models`).
+    OpenAi,
+}
+
+impl BackendKind {
+    /// Parse the optional `kind` config value. Absent means Ollama
+    /// (back-compat with every pre-437 config); an unrecognised value is an
+    /// error, never a silent fallback — a typo'd kind talking the wrong
+    /// protocol would fail every turn with a confusing 404.
+    pub fn parse(raw: Option<&str>) -> Result<Self, String> {
+        match raw.map(|s| s.trim().to_ascii_lowercase()).as_deref() {
+            None | Some("") | Some("ollama") => Ok(Self::Ollama),
+            Some("openai") => Ok(Self::OpenAi),
+            Some(other) => Err(format!(
+                "unknown backend kind '{other}' (expected 'ollama' or 'openai')"
+            )),
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Ollama => "ollama",
+            Self::OpenAi => "openai",
+        }
+    }
+
+    /// Human label for logs/errors. Never carries the api_key.
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Ollama => "Ollama",
+            Self::OpenAi => "OpenAI-compat backend",
+        }
+    }
+}
+
+/// One parsed `[[ollama]]` config entry (task 437).
+#[derive(Debug, Clone)]
+pub struct BackendConfig {
+    pub name: String,
+    pub url: String,
+    pub model: String,
+    pub kind: BackendKind,
+    pub api_key: Option<String>,
+}
+
+/// Attach `Authorization: Bearer <key>` when an api_key is configured
+/// (llama-server `--api-key`). The key itself is never logged.
+pub(crate) fn apply_auth(
+    req: reqwest::RequestBuilder,
+    api_key: Option<&str>,
+) -> reqwest::RequestBuilder {
+    match api_key {
+        Some(key) if !key.is_empty() => req.bearer_auth(key),
+        _ => req,
+    }
+}
+
 // ── OllamaRouter ────────────────────────────────────────────────────────────
 
 #[derive(Debug, Clone)]
 pub struct OllamaBackend {
     pub url: String,
     pub model: String,
+    pub kind: BackendKind,
+    pub api_key: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -59,7 +132,22 @@ impl OllamaRouter {
     }
 
     pub fn add_backend(&mut self, url: String, model: String) {
-        self.backends.push(OllamaBackend { url, model });
+        self.add_backend_full(url, model, BackendKind::Ollama, None);
+    }
+
+    pub fn add_backend_full(
+        &mut self,
+        url: String,
+        model: String,
+        kind: BackendKind,
+        api_key: Option<String>,
+    ) {
+        self.backends.push(OllamaBackend {
+            url,
+            model,
+            kind,
+            api_key,
+        });
     }
 
     pub fn default(&self) -> Option<&OllamaBackend> {
@@ -184,32 +272,47 @@ fn probe_cache()
     PROBE_CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
 }
 
+/// Cache key: kind + URL. The api_key is deliberately NOT part of the key
+/// (secrets do not belong in cache keys/logs); a wrong key simply probes
+/// Unreachable until the TTL or an invalidation clears it.
+fn probe_cache_key(base_url: &str, kind: BackendKind) -> String {
+    format!("{}|{}", kind.as_str(), base_url)
+}
+
 /// Health + model list for `base_url`, served from a 60s TTL cache.
-/// One `/api/tags` round trip populates both — no separate health check needed.
-async fn probe_ollama(base_url: &str) -> OllamaProbe {
+/// One probe round trip (`/api/tags` or `/v1/models`) populates both.
+async fn probe_backend(base_url: &str, kind: BackendKind, api_key: Option<&str>) -> OllamaProbe {
+    let key = probe_cache_key(base_url, kind);
     if let Ok(cache) = probe_cache().lock()
-        && let Some((probe, at)) = cache.get(base_url)
+        && let Some((probe, at)) = cache.get(&key)
         && at.elapsed() < PROBE_TTL
     {
         return probe.clone();
     }
-    let probe = probe_ollama_fresh(base_url).await;
+    let probe = probe_backend_fresh(base_url, kind, api_key).await;
     if let Ok(mut cache) = probe_cache().lock() {
-        cache.insert(
-            base_url.to_string(),
-            (probe.clone(), std::time::Instant::now()),
-        );
+        cache.insert(key, (probe.clone(), std::time::Instant::now()));
     }
     probe
 }
 
-/// Single fresh `/api/tags` probe (no cache).
-async fn probe_ollama_fresh(base_url: &str) -> OllamaProbe {
+/// Single fresh probe (no cache). Ollama: `GET /api/tags` -> `models[].name`.
+/// OpenAI-compat: `GET /v1/models` -> `data[].id` (llama-server and
+/// Ollama's own `/v1` both serve this shape).
+async fn probe_backend_fresh(
+    base_url: &str,
+    kind: BackendKind,
+    api_key: Option<&str>,
+) -> OllamaProbe {
     // Short-timeout probe client: a health check must fail fast, never
     // wait out the 300 s chat budget (see [`probe_client`]).
     let client = probe_client();
-    let url = format!("{}/api/tags", base_url);
-    let resp = match client.get(&url).send().await {
+    let path = match kind {
+        BackendKind::Ollama => "/api/tags",
+        BackendKind::OpenAi => "/v1/models",
+    };
+    let url = format!("{base_url}{path}");
+    let resp = match apply_auth(client.get(&url), api_key).send().await {
         Ok(r) => r,
         Err(e) if e.is_timeout() || e.is_connect() => return OllamaProbe::Unreachable,
         Err(e) => return OllamaProbe::Unknown(e.to_string()),
@@ -218,35 +321,57 @@ async fn probe_ollama_fresh(base_url: &str) -> OllamaProbe {
         return OllamaProbe::Unreachable;
     }
     match resp.json::<Value>().await {
-        Ok(json) => {
-            let models = json["models"]
-                .as_array()
-                .map(|arr| {
-                    arr.iter()
-                        .filter_map(|m| m["name"].as_str().map(String::from))
-                        .collect()
-                })
-                .unwrap_or_default();
-            OllamaProbe::Healthy(models)
-        }
-        Err(e) => OllamaProbe::Unknown(format!("failed to parse /api/tags JSON: {e}")),
+        Ok(json) => OllamaProbe::Healthy(parse_model_list(&json, kind)),
+        Err(e) => OllamaProbe::Unknown(format!("failed to parse {path} JSON: {e}")),
     }
 }
 
-/// True when an Ollama box at `base_url` looks usable right now.
-/// Served from the 60s probe cache (no extra round trip in the common case).
-/// `Unknown` counts as usable — the caller may proceed anyway; only a hard
-/// `Unreachable` (refused/timeout/non-2xx) counts as down.
+/// Extract model names from a probe response body, per protocol shape.
+fn parse_model_list(json: &Value, kind: BackendKind) -> Vec<String> {
+    match kind {
+        BackendKind::Ollama => json["models"]
+            .as_array()
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|m| m["name"].as_str().map(String::from))
+                    .collect()
+            })
+            .unwrap_or_default(),
+        BackendKind::OpenAi => json["data"]
+            .as_array()
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|m| m["id"].as_str().map(String::from))
+                    .collect()
+            })
+            .unwrap_or_default(),
+    }
+}
+
+/// True when the backend at `base_url` looks usable right now.
+/// Served from the 60s probe cache. `Unknown` counts as usable — only a
+/// hard `Unreachable` (refused/timeout/non-2xx) counts as down.
+pub async fn backend_reachable(base_url: &str, kind: BackendKind, api_key: Option<&str>) -> bool {
+    !matches!(
+        probe_backend(base_url, kind, api_key).await,
+        OllamaProbe::Unreachable
+    )
+}
+
 pub async fn ollama_reachable(base_url: &str) -> bool {
-    !matches!(probe_ollama(base_url).await, OllamaProbe::Unreachable)
+    backend_reachable(base_url, BackendKind::Ollama, None).await
 }
 
-/// Drop the cached probe for `base_url` so the next turn re-validates.
-/// Called when a real request fails — the cache must not mask an outage.
-pub fn invalidate_ollama_probe(base_url: &str) {
+/// Drop the cached probe so the next turn re-validates. Called when a real
+/// request fails — the cache must not mask an outage.
+pub fn invalidate_backend_probe(base_url: &str, kind: BackendKind) {
     if let Ok(mut cache) = probe_cache().lock() {
-        cache.remove(base_url);
+        cache.remove(&probe_cache_key(base_url, kind));
     }
+}
+
+pub fn invalidate_ollama_probe(base_url: &str) {
+    invalidate_backend_probe(base_url, BackendKind::Ollama);
 }
 
 /// Does `model` match an entry of the installed-model list?
@@ -275,77 +400,94 @@ fn model_in_list(models: &[String], model: &str) -> bool {
 ///     println!("Ollama is up!");
 /// }
 /// ```
-pub async fn check_ollama_health(base_url: &str) -> bool {
-    match probe_ollama(base_url).await {
+pub async fn check_backend_health(
+    base_url: &str,
+    kind: BackendKind,
+    api_key: Option<&str>,
+) -> bool {
+    let path = match kind {
+        BackendKind::Ollama => "/api/tags",
+        BackendKind::OpenAi => "/v1/models",
+    };
+    match probe_backend(base_url, kind, api_key).await {
         OllamaProbe::Healthy(_) => {
-            info!("Ollama health-check ✅  ({}/api/tags reachable)", base_url);
+            info!(
+                "{} health-check ✅  ({}{} reachable)",
+                kind.label(),
+                base_url,
+                path
+            );
             true
         }
         OllamaProbe::Unreachable => {
-            error!("Ollama health-check ❌  unreachable: {}", base_url);
+            error!(
+                "{} health-check ❌  unreachable: {}",
+                kind.label(),
+                base_url
+            );
             false
         }
         OllamaProbe::Unknown(e) => {
-            warn!("Ollama health-check ⚠️  inconclusive: {}", e);
+            warn!("{} health-check ⚠️  inconclusive: {}", kind.label(), e);
             false
         }
     }
+}
+
+pub async fn check_ollama_health(base_url: &str) -> bool {
+    check_backend_health(base_url, BackendKind::Ollama, None).await
 }
 
 // ── model discovery ───────────────────────────────────────────────────────────
 
-/// Query `/api/tags` and return the list of locally-pulled model names.
-///
-/// Useful for startup diagnostics and for generating a helpful error message
-/// when the configured model is not found.
-pub async fn fetch_available_models(base_url: &str) -> Result<Vec<String>, String> {
-    // Short-timeout probe client (see [`probe_client`]).
+/// Query the backend's model list (`/api/tags` or `/v1/models`).
+pub async fn fetch_available_models_for(
+    base_url: &str,
+    kind: BackendKind,
+    api_key: Option<&str>,
+) -> Result<Vec<String>, String> {
     let client = probe_client();
-    let url = format!("{}/api/tags", base_url);
-
-    let resp = client
-        .get(&url)
+    let path = match kind {
+        BackendKind::Ollama => "/api/tags",
+        BackendKind::OpenAi => "/v1/models",
+    };
+    let url = format!("{base_url}{path}");
+    let resp = apply_auth(client.get(&url), api_key)
         .send()
         .await
-        .map_err(|e| format!("Failed to reach Ollama /api/tags: {}", e))?;
-
+        .map_err(|e| format!("Failed to reach {} {path}: {e}", kind.label()))?;
     if !resp.status().is_success() {
-        return Err(format!("Ollama /api/tags returned HTTP {}", resp.status()));
+        return Err(format!(
+            "{} {path} returned HTTP {}",
+            kind.label(),
+            resp.status()
+        ));
     }
-
     let json: Value = resp
         .json()
         .await
-        .map_err(|e| format!("Failed to parse /api/tags JSON: {}", e))?;
-
-    let names = json["models"]
-        .as_array()
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|m| m["name"].as_str().map(String::from))
-                .collect::<Vec<_>>()
-        })
-        .unwrap_or_default();
-
-    Ok(names)
+        .map_err(|e| format!("Failed to parse {path} JSON: {e}"))?;
+    Ok(parse_model_list(&json, kind))
 }
 
-/// Return `true` if `model` is present in Ollama's local model list.
-///
-/// Matching rules (in order):
-/// 1. Exact name match:  `"qwen3.5:4b"` == `"qwen3.5:4b"`
-/// 2. Base-name match:   `"llama3.2"` matches `"llama3.2:latest"`
-///
-/// Returns `Err` only if the `/api/tags` request itself fails.
+pub async fn fetch_available_models(base_url: &str) -> Result<Vec<String>, String> {
+    fetch_available_models_for(base_url, BackendKind::Ollama, None).await
+}
+
+/// Return `true` if `model` is present in the backend's model list.
+/// Exact match, or base-name match (`"llama3.2"` ~ `"llama3.2:latest"`).
+pub async fn check_model_exists_for(
+    base_url: &str,
+    model: &str,
+    kind: BackendKind,
+    api_key: Option<&str>,
+) -> Result<bool, String> {
+    let available = fetch_available_models_for(base_url, kind, api_key).await?;
+    Ok(model_in_list(&available, model))
+}
+
 pub async fn check_model_exists(base_url: &str, model: &str) -> Result<bool, String> {
-    let available = fetch_available_models(base_url).await?;
-    let model_base = model.split(':').next().unwrap_or(model);
-
-    let found = available
-        .iter()
-        .any(|a| a == model || a.split(':').next().unwrap_or(a) == model_base);
-
-    Ok(found)
+    check_model_exists_for(base_url, model, BackendKind::Ollama, None).await
 }
 
 // ── public entry-point ────────────────────────────────────────────────────────
@@ -379,6 +521,30 @@ pub async fn handle_ollama_message(
     model: &str,
     backend_name: &str,
 ) -> Option<String> {
+    handle_backend_message(
+        message,
+        bus,
+        base_url,
+        model,
+        backend_name,
+        BackendKind::Ollama,
+        None,
+    )
+    .await
+}
+
+/// Kind-aware bus entry point (task 437). Same flow as
+/// [`handle_ollama_message`], speaking the entry's protocol.
+#[allow(clippy::too_many_arguments)]
+pub async fn handle_backend_message(
+    message: Message,
+    bus: &Arc<Bus>,
+    base_url: &str,
+    model: &str,
+    backend_name: &str,
+    kind: BackendKind,
+    api_key: Option<&str>,
+) -> Option<String> {
     info!(
         "Ollama ← from='{}' data='{}'",
         message.from,
@@ -392,12 +558,20 @@ pub async fn handle_ollama_message(
     // reachability check and the model-availability check that used to cost
     // 2–3 sequential round trips per turn.
     log::debug!("[ollama_{}] probing {} ...", backend_name, base_url);
-    match probe_ollama(base_url).await {
+    match probe_backend(base_url, kind, api_key).await {
         OllamaProbe::Healthy(models) => {
             log::info!("[ollama_{}] Ollama reachable ✅", backend_name);
             if !model_in_list(&models, model) {
                 let list = if models.is_empty() {
-                    "  (no models found — run `ollama pull <model>` first)".to_string()
+                    match kind {
+                        BackendKind::Ollama => {
+                            "  (no models found — run `ollama pull <model>` first)".to_string()
+                        }
+                        BackendKind::OpenAi => {
+                            "  (no models reported — is llama-server running with a model loaded?)"
+                                .to_string()
+                        }
+                    }
                 } else {
                     models
                         .iter()
@@ -405,13 +579,22 @@ pub async fn handle_ollama_message(
                         .collect::<Vec<_>>()
                         .join("\n")
                 };
-                let err = format!(
-                    "Model '{}' is NOT installed in Ollama.\n\
-                     Fix: update config.toml  →  [ollama] model = \"<name>\"\n\
-                          or run: ollama pull {}\n\
+                let err = match kind {
+                    BackendKind::Ollama => format!(
+                        "Model '{}' is NOT installed in Ollama.\n\
+                         Fix: update config.toml  →  [ollama] model = \"<name>\"\n\
+                              or run: ollama pull {}\n\
+                             Available models:\n{}",
+                        model, model, list
+                    ),
+                    BackendKind::OpenAi => format!(
+                        "Model '{}' is NOT served by the OpenAI-compat backend at {}.\n\
+                         Fix: update the [[ollama]] entry model in config.toml, \
+                         or start llama-server with that model.\n\
                          Available models:\n{}",
-                    model, model, list
-                );
+                        model, base_url, list
+                    ),
+                };
                 error!("{}", err);
                 publish_error(bus, &err);
                 return None;
@@ -420,15 +603,26 @@ pub async fn handle_ollama_message(
             log::info!("[ollama_{}] model '{}' exists ✅", backend_name, model);
         }
         OllamaProbe::Unreachable => {
-            let err = format!(
-                "Ollama is not reachable at '{}'.\n\
-                 Common causes:\n\
-                 • Ollama not running on that machine\n\
-                 • Firewall blocking the port\n\
-                 • Ollama bound only to 127.0.0.1 (default). Fix: set OLLAMA_HOST=0.0.0.0 before starting Ollama, or use `ollama serve --host 0.0.0.0`\n\
-                 • Wrong IP in config.toml for this backend",
-                base_url
-            );
+            let err = match kind {
+                BackendKind::Ollama => format!(
+                    "Ollama is not reachable at '{}'.\n\
+                     Common causes:\n\
+                     • Ollama not running on that machine\n\
+                     • Firewall blocking the port\n\
+                     • Ollama bound only to 127.0.0.1 (default). Fix: set OLLAMA_HOST=0.0.0.0 before starting Ollama, or use `ollama serve --host 0.0.0.0`\n\
+                     • Wrong IP in config.toml for this backend",
+                    base_url
+                ),
+                BackendKind::OpenAi => format!(
+                    "OpenAI-compat backend is not reachable at '{}'.\n\
+                     Common causes:\n\
+                     • llama-server not running on that machine\n\
+                     • Firewall blocking the port (allow it on LAN only)\n\
+                     • llama-server bound only to 127.0.0.1. Fix: start it with --host 0.0.0.0\n\
+                     • Wrong IP/port in config.toml, or api_key does not match --api-key",
+                    base_url
+                ),
+            };
             error!("{}", err);
             publish_error(bus, &err);
             return None;
@@ -500,6 +694,8 @@ pub async fn handle_ollama_message(
         bus,
         &backend_tag,
         Some(on_token.clone()),
+        kind,
+        api_key,
     )
     .await
     {
@@ -574,7 +770,7 @@ pub async fn handle_ollama_message(
 
             // The server may have gone away: drop the cached probe so the
             // next turn re-validates instead of trusting a stale "healthy".
-            invalidate_ollama_probe(base_url);
+            invalidate_backend_probe(base_url, kind);
             let err = format!("Ollama failed: {}", last_err);
             error!("{}", err);
             // Task 223: keep the failed turn so "try again" still resolves against
@@ -592,6 +788,7 @@ pub async fn handle_ollama_message(
 /// `on_token` (Arc, Send) enables streaming (task 238); `None` = buffered (sub-agents).
 /// `backend_from` is the bus identity for this backend (`ollama_server` /
 /// `ollama_desktop`); artifact tool results publish under it (task 335).
+#[allow(clippy::too_many_arguments)]
 async fn call_ollama(
     client: &Client,
     base_url: &str,
@@ -600,6 +797,8 @@ async fn call_ollama(
     bus: &Arc<Bus>,
     backend_from: &str,
     on_token: Option<std::sync::Arc<dyn Fn(String) + Send + Sync>>,
+    kind: BackendKind,
+    api_key: Option<&str>,
 ) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
     let tool_defs = crate::tools::tool_definitions();
     tools::call_ollama_tools(tools::CallOllamaToolsArgs {
@@ -611,6 +810,8 @@ async fn call_ollama(
         bus,
         backend_from,
         on_token,
+        kind,
+        api_key: api_key.map(String::from),
     })
     .await
 }
@@ -647,6 +848,227 @@ fn extract_tool_calls(line: &str) -> Option<Value> {
         .get("message")
         .and_then(|m| m.get("tool_calls"))
         .cloned()
+}
+
+// ── OpenAI-compat wire translation (task 437) ────────────────────────────────
+//
+// Internal history stays in the shape the Ollama path already uses
+// (`{role, content, tool_calls:[{id, function:{name, arguments}}]}`), with
+// one difference on the OpenAI wire: `function.arguments` is a JSON
+// *string*, assistant `content` may be null, and streaming arrives as SSE
+// `data:` lines with tool-call *deltas* that must be reassembled by index.
+
+/// Normalise one OpenAI assistant message into the internal shape:
+/// content always a string, tool_calls with string arguments preserved
+/// verbatim (so echoing history re-serialises exactly what the model sent).
+pub(crate) fn normalize_openai_message(msg: &Value) -> Value {
+    let content = msg
+        .get("content")
+        .and_then(|c| c.as_str())
+        .unwrap_or("")
+        .to_string();
+    let mut out = json!({ "role": "assistant", "content": content });
+    if let Some(calls) = msg.get("tool_calls").and_then(|t| t.as_array())
+        && !calls.is_empty()
+    {
+        let normalized: Vec<Value> = calls
+            .iter()
+            .enumerate()
+            .map(|(i, call)| {
+                let id = call
+                    .get("id")
+                    .and_then(|v| v.as_str())
+                    .map(String::from)
+                    .unwrap_or_else(|| format!("call_{i}"));
+                let name = call["function"]["name"].as_str().unwrap_or("");
+                let arguments = match &call["function"]["arguments"] {
+                    Value::String(s) => s.clone(),
+                    Value::Null => "{}".to_string(),
+                    other => other.to_string(),
+                };
+                json!({
+                    "id": id,
+                    "type": "function",
+                    "function": { "name": name, "arguments": arguments }
+                })
+            })
+            .collect();
+        out["tool_calls"] = Value::Array(normalized);
+    }
+    out
+}
+
+/// Normalise a whole non-streaming `/v1/chat/completions` response into
+/// `{message, usage}` — the shape the tool loop already consumes.
+pub(crate) fn normalize_openai_response(parsed: &Value) -> Value {
+    let msg = &parsed["choices"][0]["message"];
+    let mut out = json!({ "message": normalize_openai_message(msg) });
+    if let Some(usage) = parsed.get("usage") {
+        out["usage"] = usage.clone();
+    }
+    out
+}
+
+/// Parse tool-call arguments for execution: OpenAI sends a JSON string,
+/// Ollama sends an object. Invalid JSON is passed through as a string so
+/// the tool layer reports it instead of silently executing with `{}`.
+pub(crate) fn tool_arguments_value(arguments: &Value) -> Value {
+    match arguments {
+        Value::String(s) => serde_json::from_str(s).unwrap_or_else(|_| Value::String(s.clone())),
+        other => other.clone(),
+    }
+}
+
+/// Prepare history for the OpenAI wire: assistant tool_calls get
+/// `type:"function"` and string arguments; null content becomes "".
+pub(crate) fn messages_for_openai(messages: &[Value]) -> Vec<Value> {
+    messages
+        .iter()
+        .map(|m| {
+            let mut m = m.clone();
+            if m.get("content").map(|c| c.is_null()).unwrap_or(false) {
+                m["content"] = json!("");
+            }
+            if let Some(calls) = m.get_mut("tool_calls").and_then(|t| t.as_array_mut()) {
+                for call in calls.iter_mut() {
+                    if call.get("type").is_none() {
+                        call["type"] = json!("function");
+                    }
+                    let args = call["function"]["arguments"].clone();
+                    if !args.is_string() {
+                        call["function"]["arguments"] = json!(args.to_string());
+                    }
+                }
+            }
+            m
+        })
+        .collect()
+}
+
+/// One parsed SSE line from a streaming `/v1/chat/completions` response.
+#[derive(Debug, Default, PartialEq)]
+pub(crate) struct OpenAiStreamEvent {
+    pub content: String,
+    /// Raw `delta.tool_calls` array (fragments, reassembled by index).
+    pub tool_call_deltas: Option<Value>,
+    pub usage: Option<Value>,
+    pub done: bool,
+}
+
+/// Parse one SSE line. Returns None for blanks/comments/non-data lines.
+pub(crate) fn parse_openai_sse_line(line: &str) -> Option<OpenAiStreamEvent> {
+    let line = line.trim();
+    let data = line.strip_prefix("data:")?.trim();
+    if data == "[DONE]" {
+        return Some(OpenAiStreamEvent {
+            done: true,
+            ..Default::default()
+        });
+    }
+    if data.is_empty() {
+        return None;
+    }
+    let v: Value = serde_json::from_str(data).ok()?;
+    let delta = &v["choices"][0]["delta"];
+    Some(OpenAiStreamEvent {
+        content: delta["content"].as_str().unwrap_or("").to_string(),
+        tool_call_deltas: delta.get("tool_calls").cloned(),
+        usage: v.get("usage").filter(|u| !u.is_null()).cloned(),
+        done: false,
+    })
+}
+
+/// Consume a streaming OpenAI-compat response (SSE), invoking `on_token`
+/// per content token. Tool-call deltas are reassembled by `index`
+/// (id/name arrive once, argument fragments concatenate). Returns the
+/// same `{message, usage}` shape as [`normalize_openai_response`].
+async fn read_openai_streaming_response(
+    resp: reqwest::Response,
+    on_token: Option<std::sync::Arc<dyn Fn(String) + Send + Sync>>,
+) -> Result<Value, Box<dyn std::error::Error + Send + Sync>> {
+    let mut content = String::new();
+    let mut usage: Option<Value> = None;
+    // index -> (id, name, arguments-so-far)
+    let mut calls: std::collections::BTreeMap<u64, (String, String, String)> =
+        std::collections::BTreeMap::new();
+    let mut buf = String::new();
+    let mut resp = resp;
+    let handle_line =
+        |line: &str,
+         content: &mut String,
+         usage: &mut Option<Value>,
+         calls: &mut std::collections::BTreeMap<u64, (String, String, String)>| {
+            let Some(ev) = parse_openai_sse_line(line) else {
+                return;
+            };
+            if !ev.content.is_empty() {
+                content.push_str(&ev.content);
+                if let Some(cb) = on_token.as_ref() {
+                    cb(ev.content.clone());
+                }
+            }
+            if let Some(u) = ev.usage {
+                *usage = Some(u);
+            }
+            if let Some(deltas) = ev.tool_call_deltas.as_ref().and_then(|d| d.as_array()) {
+                for d in deltas {
+                    let idx = d["index"].as_u64().unwrap_or(0);
+                    let entry = calls.entry(idx).or_default();
+                    if let Some(id) = d["id"].as_str()
+                        && !id.is_empty()
+                    {
+                        entry.0 = id.to_string();
+                    }
+                    if let Some(name) = d["function"]["name"].as_str()
+                        && !name.is_empty()
+                    {
+                        entry.1 = name.to_string();
+                    }
+                    if let Some(frag) = d["function"]["arguments"].as_str() {
+                        entry.2.push_str(frag);
+                    }
+                }
+            }
+        };
+    loop {
+        let chunk = resp.chunk().await.map_err(|e| {
+            let e: Box<dyn std::error::Error + Send + Sync> =
+                format!("stream read error: {}", e).into();
+            e
+        })?;
+        let Some(bytes) = chunk else { break };
+        buf.push_str(&String::from_utf8_lossy(&bytes));
+        while let Some(nl) = buf.find('\n') {
+            let line: String = buf.drain(..=nl).collect();
+            handle_line(&line, &mut content, &mut usage, &mut calls);
+        }
+    }
+    if !buf.trim().is_empty() {
+        handle_line(&buf.clone(), &mut content, &mut usage, &mut calls);
+    }
+
+    let mut message = json!({ "role": "assistant", "content": content });
+    if !calls.is_empty() {
+        let tool_calls: Vec<Value> = calls
+            .into_iter()
+            .map(|(idx, (id, name, arguments))| {
+                json!({
+                    "id": if id.is_empty() { format!("call_{idx}") } else { id },
+                    "type": "function",
+                    "function": {
+                        "name": name,
+                        "arguments": if arguments.is_empty() { "{}".to_string() } else { arguments }
+                    }
+                })
+            })
+            .collect();
+        message["tool_calls"] = Value::Array(tool_calls);
+    }
+    let mut parsed = json!({ "message": message });
+    if let Some(u) = usage {
+        parsed["usage"] = u;
+    }
+    Ok(parsed)
 }
 
 /// Consume a streaming `/api/chat` response, invoking `on_token` for each
@@ -784,13 +1206,41 @@ pub mod tools {
     /// keeps a backend warm between keepalive heartbeats instead of
     /// letting it be evicted 5 min after idle and cold-loading next turn.
     fn chat_request_json(model: &str, messages: &[Value], tools: &Value, stream: bool) -> Value {
-        json!({
-            "model": model,
-            "messages": messages,
-            "tools": tools,
-            "stream": stream,
-            "keep_alive": super::OLLAMA_KEEP_ALIVE,
-        })
+        chat_request_json_for(BackendKind::Ollama, model, messages, tools, stream)
+    }
+
+    /// Request body per protocol (task 437). OpenAI-compat: no
+    /// `keep_alive` (llama-server holds the model resident), history
+    /// translated to the OpenAI wire shape, and streaming asks for the
+    /// final usage chunk (`stream_options.include_usage`).
+    fn chat_request_json_for(
+        kind: BackendKind,
+        model: &str,
+        messages: &[Value],
+        tools: &Value,
+        stream: bool,
+    ) -> Value {
+        match kind {
+            BackendKind::Ollama => json!({
+                "model": model,
+                "messages": messages,
+                "tools": tools,
+                "stream": stream,
+                "keep_alive": super::OLLAMA_KEEP_ALIVE,
+            }),
+            BackendKind::OpenAi => {
+                let mut body = json!({
+                    "model": model,
+                    "messages": messages_for_openai(messages),
+                    "tools": tools,
+                    "stream": stream,
+                });
+                if stream {
+                    body["stream_options"] = json!({ "include_usage": true });
+                }
+                body
+            }
+        }
     }
 
     /// Agentic tool-calling loop:
@@ -875,6 +1325,8 @@ pub mod tools {
         pub bus: &'a Arc<Bus>,
         pub backend_from: &'a str,
         pub on_token: Option<std::sync::Arc<dyn Fn(String) + Send + Sync>>,
+        pub kind: BackendKind,
+        pub api_key: Option<String>,
     }
 
     pub async fn call_ollama_tools(
@@ -889,6 +1341,8 @@ pub mod tools {
             bus,
             backend_from,
             on_token,
+            kind,
+            api_key,
         } = args;
         // Task 215: commander system prompt — the model needs to know it
         // should delegate via spawn_subagent instead of chatting.
@@ -926,15 +1380,21 @@ pub mod tools {
             // backoff (H3, task 372). 429/503/5xx retry (honouring
             // Retry-After); other 4xx fail fast. The body is only read for
             // a fatal status, so a retryable response is dropped unparsed.
-            let request_body = chat_request_json(model, &messages, &tools, stream);
+            let request_body = chat_request_json_for(kind, model, &messages, &tools, stream);
             let policy = crate::io::retry::RetryPolicy::default();
             let client_owned: reqwest::Client = (*client).clone();
+            let api_key_owned = api_key.clone();
             let resp = crate::io::retry::retry_with_backoff(&policy, |attempt| {
                 let client = client_owned.clone();
-                let url = format!("{}/api/chat", base_url);
+                let url = match kind {
+                    BackendKind::Ollama => format!("{}/api/chat", base_url),
+                    BackendKind::OpenAi => format!("{}/v1/chat/completions", base_url),
+                };
                 let body = request_body.clone();
+                let api_key = api_key_owned.clone();
                 async move {
-                    match client.post(url).json(&body).send().await {
+                    let req = apply_auth(client.post(url).json(&body), api_key.as_deref());
+                    match req.send().await {
                         Err(e) => {
                             let mapped: Box<dyn std::error::Error + Send + Sync> = if e.is_timeout()
                             {
@@ -961,14 +1421,16 @@ pub mod tools {
                             } else if crate::io::retry::is_retryable_status(status) {
                                 let delay = policy.delay_for_response(attempt, resp.headers());
                                 Err(crate::io::retry::RetryError::Retryable {
-                                    source: format!("Ollama returned HTTP {}", status).into(),
+                                    source: format!("{} returned HTTP {}", kind.label(), status)
+                                        .into(),
                                     delay,
                                 })
                             } else {
                                 // Fatal: read the body so the error is diagnosable.
                                 let body = resp.text().await.unwrap_or_default();
                                 Err(crate::io::retry::RetryError::Fatal(
-                                    format!("Ollama returned HTTP {}: {}", status, body).into(),
+                                    format!("{} returned HTTP {}: {}", kind.label(), status, body)
+                                        .into(),
                                 ))
                             }
                         }
@@ -980,18 +1442,31 @@ pub mod tools {
             // Task 238: streaming NDJSON vs buffered single-JSON.
             // Reborrow the callback each round (short-lived, no cross-iteration borrow).
             let parsed: Value = if stream {
-                read_streaming_response(resp, on_token.clone()).await?
+                match kind {
+                    BackendKind::Ollama => read_streaming_response(resp, on_token.clone()).await?,
+                    BackendKind::OpenAi => {
+                        read_openai_streaming_response(resp, on_token.clone()).await?
+                    }
+                }
             } else {
-                resp.json().await.map_err(|e| {
+                let raw: Value = resp.json().await.map_err(|e| {
                     let e: Box<dyn std::error::Error + Send + Sync> =
-                        format!("failed to parse Ollama JSON response: {}", e).into();
+                        format!("failed to parse {} JSON response: {}", kind.label(), e).into();
                     e
-                })?
+                })?;
+                match kind {
+                    BackendKind::Ollama => raw,
+                    BackendKind::OpenAi => normalize_openai_response(&raw),
+                }
             };
 
             // Task 236: real token metering from Ollama eval counts.
             // Local backends are $0, but the counts feed usage stats.
-            if let Some(usage) = crate::router::spend::parse_ollama_usage(&parsed) {
+            let usage = match kind {
+                BackendKind::Ollama => crate::router::spend::parse_ollama_usage(&parsed),
+                BackendKind::OpenAi => crate::router::spend::parse_openai_usage(&parsed),
+            };
+            if let Some(usage) = usage {
                 let backend = if base_url.contains("127.0.0.1")
                     || base_url.contains("localhost")
                     || base_url.contains("::1")
@@ -1014,7 +1489,8 @@ pub mod tools {
 
                 for tool in tool_calls {
                     let name = tool["function"]["name"].as_str().unwrap_or("");
-                    let args = tool["function"]["arguments"].clone();
+                    // OpenAI wire: arguments is a JSON string; Ollama: object.
+                    let args = tool_arguments_value(&tool["function"]["arguments"]);
                     // H6 (task 383): dynamic (model-chosen) tool names can be
                     // `spawn_subagent` / `browser` / `mcp__*`, which need a
                     // worker context via their own `block_in_place`, so
@@ -1215,6 +1691,31 @@ pub mod tools {
             assert_eq!(body["tools"], json!([]));
             assert_eq!(body["stream"], true);
         }
+
+        #[test]
+        fn test_openai_chat_request_json_has_no_keep_alive() {
+            // Task 437: llama-server holds its model resident; the
+            // Ollama-only keep_alive field must not leak onto the wire,
+            // and streaming must ask for the final usage chunk.
+            let messages = vec![json!({"role": "user", "content": "hi"})];
+            let body = chat_request_json_for(
+                BackendKind::OpenAi,
+                "gemma-4-26b",
+                &messages,
+                &json!([]),
+                true,
+            );
+            assert!(body.get("keep_alive").is_none());
+            assert_eq!(body["stream_options"]["include_usage"], true);
+            let body = chat_request_json_for(
+                BackendKind::OpenAi,
+                "gemma-4-26b",
+                &messages,
+                &json!([]),
+                false,
+            );
+            assert!(body.get("stream_options").is_none());
+        }
     }
 }
 
@@ -1356,11 +1857,148 @@ mod tests {
         // re-probe must also report Unreachable. One URL for both probes
         // (the probe result is cached per URL).
         let url = format!("http://127.0.0.1:{}", closed_port());
-        let p1 = probe_ollama(&url).await;
+        let p1 = probe_backend(&url, BackendKind::Ollama, None).await;
         assert!(matches!(p1, OllamaProbe::Unreachable));
         invalidate_ollama_probe(&url);
-        let p2 = probe_ollama(&url).await;
+        let p2 = probe_backend(&url, BackendKind::Ollama, None).await;
         assert!(matches!(p2, OllamaProbe::Unreachable));
+    }
+
+    // ── OpenAI-compat protocol (task 437) ─────────────────────────────────
+
+    #[test]
+    fn backend_kind_defaults_to_ollama_and_rejects_typos() {
+        // GIVEN old configs with no kind key, THEN Ollama (back-compat):
+        assert_eq!(BackendKind::parse(None).unwrap(), BackendKind::Ollama);
+        assert_eq!(
+            BackendKind::parse(Some("ollama")).unwrap(),
+            BackendKind::Ollama
+        );
+        assert_eq!(
+            BackendKind::parse(Some(" OpenAI ")).unwrap(),
+            BackendKind::OpenAi
+        );
+        // A typo must error, never silently speak the wrong protocol:
+        assert!(BackendKind::parse(Some("llama.cpp")).is_err());
+    }
+
+    #[test]
+    fn openai_sse_line_parses_content_usage_and_done() {
+        let ev =
+            parse_openai_sse_line(r#"data: {"choices":[{"delta":{"content":"Hel"}}]}"#).unwrap();
+        assert_eq!(ev.content, "Hel");
+        assert!(!ev.done);
+        let ev = parse_openai_sse_line(
+            r#"data: {"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":3}}"#,
+        )
+        .unwrap();
+        assert_eq!(ev.usage.unwrap()["prompt_tokens"], 10);
+        assert!(parse_openai_sse_line("data: [DONE]").unwrap().done);
+        assert!(parse_openai_sse_line(": keep-alive comment").is_none());
+        assert!(parse_openai_sse_line("").is_none());
+    }
+
+    #[test]
+    fn openai_message_normalizes_null_content_and_string_arguments() {
+        // GIVEN an OpenAI tool-call message (null content, string args):
+        let raw = json!({"choices":[{"message":{"role":"assistant","content":null,
+            "tool_calls":[{"id":"call_1","type":"function",
+            "function":{"name":"read_log","arguments":"{\"log_file\":\"x.md\"}"}}]}}],
+            "usage":{"prompt_tokens":5,"completion_tokens":2}});
+        // WHEN normalised, THEN internal shape with arguments preserved:
+        let out = normalize_openai_response(&raw);
+        assert_eq!(out["message"]["content"], "");
+        assert_eq!(
+            out["message"]["tool_calls"][0]["function"]["arguments"],
+            "{\"log_file\":\"x.md\"}"
+        );
+        assert_eq!(out["usage"]["prompt_tokens"], 5);
+        // Execution parses the string back into an object:
+        let args = tool_arguments_value(&out["message"]["tool_calls"][0]["function"]["arguments"]);
+        assert_eq!(args["log_file"], "x.md");
+        // Echoing history keeps arguments a string on the wire:
+        let wire = messages_for_openai(&[out["message"].clone()]);
+        assert!(wire[0]["tool_calls"][0]["function"]["arguments"].is_string());
+        assert_eq!(wire[0]["tool_calls"][0]["type"], "function");
+    }
+
+    #[test]
+    fn openai_model_list_parses_data_ids() {
+        let body = json!({"data":[{"id":"gemma-4-26b"},{"id":"other"}]});
+        assert_eq!(
+            parse_model_list(&body, BackendKind::OpenAi),
+            vec!["gemma-4-26b".to_string(), "other".to_string()]
+        );
+    }
+
+    #[tokio::test]
+    async fn openai_probe_hits_v1_models_with_bearer_auth() {
+        ensure_crypto_provider();
+        let mut server = mockito::Server::new_async().await;
+        let m = server
+            .mock("GET", "/v1/models")
+            .match_header("authorization", "Bearer test-key")
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(r#"{"data":[{"id":"gemma-4-26b"}]}"#)
+            .expect(1)
+            .create_async()
+            .await;
+        let models =
+            fetch_available_models_for(&server.url(), BackendKind::OpenAi, Some("test-key"))
+                .await
+                .unwrap();
+        assert_eq!(models, vec!["gemma-4-26b".to_string()]);
+        m.assert_async().await;
+    }
+
+    #[tokio::test]
+    async fn openai_streaming_reassembles_tool_call_deltas() {
+        ensure_crypto_provider();
+        let mut server = mockito::Server::new_async().await;
+        // SSE: content token, tool-call delta fragments split mid-JSON,
+        // final usage chunk, [DONE].
+        let body = concat!(
+            "data: {\"choices\":[{\"delta\":{\"content\":\"checking\"}}]}\n\n",
+            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_9\",\"function\":{\"name\":\"read_log\",\"arguments\":\"{\\\"log_\"}}]}}]}\n\n",
+            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"file\\\":\\\"x.md\\\"}\"}}]}}]}\n\n",
+            "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":11,\"completion_tokens\":4}}\n\n",
+            "data: [DONE]\n\n"
+        );
+        let m = server
+            .mock("GET", "/stream")
+            .with_status(200)
+            .with_header("content-type", "text/event-stream")
+            .with_body(body)
+            .expect(1)
+            .create_async()
+            .await;
+        let resp = probe_client()
+            .get(format!("{}/stream", server.url()))
+            .send()
+            .await
+            .unwrap();
+        let tokens = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let tokens_cb = tokens.clone();
+        let parsed = read_openai_streaming_response(
+            resp,
+            Some(std::sync::Arc::new(move |t: String| {
+                tokens_cb.lock().unwrap().push(t)
+            })),
+        )
+        .await
+        .unwrap();
+        assert_eq!(parsed["message"]["content"], "checking");
+        assert_eq!(tokens.lock().unwrap().concat(), "checking");
+        let call = &parsed["message"]["tool_calls"][0];
+        assert_eq!(call["id"], "call_9");
+        assert_eq!(call["function"]["name"], "read_log");
+        assert_eq!(
+            tool_arguments_value(&call["function"]["arguments"])["log_file"],
+            "x.md"
+        );
+        assert_eq!(parsed["usage"]["completion_tokens"], 4);
+        m.assert_async().await;
     }
 
     // ── cold-load budget (2026-11-11) ─────────────────────────────────────
@@ -1585,28 +2223,58 @@ pub mod llm {
                 .default()
                 .ok_or_else(|| anyhow::anyhow!("No Ollama backends configured"))?;
 
-            let url = format!("{}/api/generate", backend.url);
             let model = backend.model.clone();
+            // Task 437: generate() on an OpenAI-compat backend maps to a
+            // single-user-message chat completion (no /api/generate there).
+            let (url, body) = match backend.kind {
+                super::BackendKind::Ollama => (
+                    format!("{}/api/generate", backend.url),
+                    serde_json::json!({
+                        "model": model,
+                        "prompt": prompt,
+                        "stream": false,
+                        "keep_alive": super::OLLAMA_KEEP_ALIVE
+                    }),
+                ),
+                super::BackendKind::OpenAi => (
+                    format!("{}/v1/chat/completions", backend.url),
+                    serde_json::json!({
+                        "model": model,
+                        "messages": [{"role": "user", "content": prompt}],
+                        "stream": false
+                    }),
+                ),
+            };
 
-            let response = self
-                .client
-                .post(url)
-                .json(&serde_json::json!({
-                    "model": model,
-                    "prompt": prompt,
-                    "stream": false,
-                    "keep_alive": super::OLLAMA_KEEP_ALIVE
-                }))
-                .send()
-                .await
-                .map_err(|e| anyhow::anyhow!("Ollama request failed: {}", e))?;
+            let response = super::apply_auth(
+                self.client.post(url).json(&body),
+                backend.api_key.as_deref(),
+            )
+            .send()
+            .await
+            .map_err(|e| anyhow::anyhow!("{} request failed: {}", backend.kind.label(), e))?;
+            if !response.status().is_success() {
+                let status = response.status();
+                let text = response.text().await.unwrap_or_default();
+                anyhow::bail!(
+                    "{} returned HTTP {}: {}",
+                    backend.kind.label(),
+                    status,
+                    text
+                );
+            }
 
-            let json: Value = response
-                .json()
-                .await
-                .map_err(|e| anyhow::anyhow!("Failed to parse Ollama response: {}", e))?;
+            let json: Value = response.json().await.map_err(|e| {
+                anyhow::anyhow!("Failed to parse {} response: {}", backend.kind.label(), e)
+            })?;
 
-            let result = json["response"].as_str().unwrap_or("").to_string();
+            let result = match backend.kind {
+                super::BackendKind::Ollama => json["response"].as_str().unwrap_or("").to_string(),
+                super::BackendKind::OpenAi => json["choices"][0]["message"]["content"]
+                    .as_str()
+                    .unwrap_or("")
+                    .to_string(),
+            };
             Ok(result)
         }
     }

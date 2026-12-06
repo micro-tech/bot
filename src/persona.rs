@@ -495,7 +495,9 @@ pub async fn draft_persona_text(role: Option<&str>) -> Result<String, String> {
     );
     let backend = crate::router::LLMBackend::LocalOllama;
     let ep = crate::tools::subagent_tool::resolve_ollama_endpoint(&backend)?;
-    let client = crate::io::ollama::llm_impl::OllamaLlmImpl::new(ep.url, ep.model);
+    let client = crate::io::ollama::llm_impl::OllamaLlmImpl::with_kind(
+        ep.url, ep.model, ep.kind, ep.api_key,
+    );
     use crate::io::ollama::llm_trait::OllamaLlm;
     let messages = vec![serde_json::json!({"role": "user", "content": meta})];
     client
