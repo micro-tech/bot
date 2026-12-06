@@ -26,7 +26,7 @@ static RUNTIME_DIR: OnceLock<PathBuf> = OnceLock::new();
 
 /// Set the runtime dir for the error-log mirror. Best effort: a
 /// second call is ignored, like the other module setters.
-pub(crate) fn set_runtime_dir(dir: PathBuf) {
+pub fn set_runtime_dir(dir: PathBuf) {
     let _ = RUNTIME_DIR.set(dir);
 }
 

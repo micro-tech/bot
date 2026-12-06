@@ -2137,8 +2137,10 @@ fn check_error_logs_in(paths: &[std::path::PathBuf], now: chrono::NaiveDateTime)
     }
     // Pass 2: assemble. `total` is the sum of the merged counts; each
     // line may appear in `recent` at most its merged count times.
-    let mut findings = ErrorFindings::default();
-    findings.total = max_count.values().sum();
+    let mut findings = ErrorFindings {
+        total: max_count.values().sum(),
+        ..Default::default()
+    };
     let mut emitted: std::collections::HashMap<String, usize> = std::collections::HashMap::new();
     for (path, counted, total_lines) in &per_file {
         findings
