@@ -108,7 +108,9 @@ const PATH_VALUE_FLAGS: &[&str] = &["-f", "--file"];
 /// its `uploads/` subdir, so the chat loop can read files John uploaded
 /// for display. `uploads/` holds only user-uploaded files; the sensitive
 /// filename block below still refuses `config.toml`/`.env` anywhere,
-/// including inside `uploads/`.
+/// including inside `uploads/`. Task 432 adds the home Helix logs dir
+/// (`~/.helix/logs`), where the canonical error log lives — the 3-path
+/// log check reads it, and the read roots must cover it.
 fn allowed_read_roots() -> Vec<std::path::PathBuf> {
     let mut roots = vec![
         std::path::PathBuf::from("/etc"),
@@ -120,6 +122,11 @@ fn allowed_read_roots() -> Vec<std::path::PathBuf> {
         roots.push(cwd.join("logs"));
         roots.push(cwd.join("uploads"));
     }
+    // Task 432: the home Helix logs dir — the canonical error log
+    // lives here (utils::home_log_dir), and the 3-path log check
+    // reads it. The sensitive-name block still refuses config.toml /
+    // .env anywhere, including under this dir.
+    roots.push(crate::utils::home_log_dir());
     roots
 }
 
@@ -341,13 +348,27 @@ pub fn parse_command(line: &str) -> Result<Vec<String>, String> {
 /// Local allowlist check, including the `systemctl` subcommand
 /// restriction. `systemctl` with no subcommand is rejected (there is
 /// no read-only bare form worth allowing).
+/// Task 432: this is ONE of two allowlist layers a chat command can
+/// hit. The other is the Windows app's PowerShell-only allowlist
+/// (muse-windows-app src-tauri/src/allowlist.rs:71,
+/// `check_agent_command`) — it watches the same `command` room and
+/// rejects any command name not in its list (no grep), posting
+/// `command grep is not on the agent allowlist` as sender "john"
+/// (hub.rs:303, via terminal.rs:226 `run_agent_command_capture`).
+/// That rejection never blocked Helix's grep (Helix also processed
+/// the command — hub msg 993 ran the 2-path grep, exit 0); it is
+/// noise the log-check cron avoids by addressing its envelope
+/// `"to": "helix"`. Rejections from THIS layer name it
+/// (`rejected (chat-command executor): ...`) so the two are never
+/// confused again. Do NOT add grep to the app allowlist — grep does
+/// not exist in PowerShell; that would be the wrong fix.
 pub fn check_local_command(argv: &[String]) -> Result<(), String> {
     let Some(first) = argv.first() else {
         return Err("empty command".to_string());
     };
     if !LOCAL_ALLOWLIST.contains(&first.as_str()) {
         return Err(format!(
-            "rejected: `{first}` is not in the read-only allowlist"
+            "rejected (chat-command executor): `{first}` is not in the read-only allowlist"
         ));
     }
     if first == "systemctl" {
@@ -416,7 +437,7 @@ pub fn check_local_command(argv: &[String]) -> Result<(), String> {
                 check_path_value = false;
                 if !is_allowed_read_path(arg) {
                     return Err(format!(
-                        "rejected: `{first}` may not read `{arg}` (outside the read allowlist)"
+                        "rejected (chat-command executor): `{first}` may not read `{arg}` (outside the read allowlist)"
                     ));
                 }
                 continue;
@@ -453,7 +474,7 @@ pub fn check_local_command(argv: &[String]) -> Result<(), String> {
                 } else if let Some(value) = attached_path_value(arg) {
                     if !is_allowed_read_path(value) {
                         return Err(format!(
-                            "rejected: `{first}` may not read `{value}` (outside the read allowlist)"
+                            "rejected (chat-command executor): `{first}` may not read `{value}` (outside the read allowlist)"
                         ));
                     }
                     if first == "grep" {
@@ -477,7 +498,7 @@ pub fn check_local_command(argv: &[String]) -> Result<(), String> {
                         Some(value) => {
                             if !is_allowed_read_path(value) {
                                 return Err(format!(
-                                    "rejected: `{first}` may not read `{value}` (outside the read allowlist)"
+                                    "rejected (chat-command executor): `{first}` may not read `{value}` (outside the read allowlist)"
                                 ));
                             }
                         }
@@ -505,7 +526,7 @@ pub fn check_local_command(argv: &[String]) -> Result<(), String> {
             }
             if !is_allowed_read_path(arg) {
                 return Err(format!(
-                    "rejected: `{first}` may not read `{arg}` (outside the read allowlist)"
+                    "rejected (chat-command executor): `{first}` may not read `{arg}` (outside the read allowlist)"
                 ));
             }
         }
@@ -867,6 +888,49 @@ mod tests {
         assert!(check_local_command(&argv(&["grep", "root", "/etc/hostname"])).is_ok());
         // But paths outside the allowlist (e.g. /tmp) are not.
         assert!(check_local_command(&argv(&["cat", "/tmp/somefile"])).is_err());
+    }
+
+    // Task 432: the home Helix logs dir is a read root — the 3-path
+    // log check reads the canonical error log there.
+    #[test]
+    #[cfg(unix)]
+    fn read_commands_allow_home_helix_logs() {
+        let home_log = crate::utils::home_log_dir().join("error_log.md");
+        let home_log = home_log.to_str().unwrap();
+        assert!(check_local_command(&argv(&["grep", "-c", ".", home_log])).is_ok());
+        // Sensitive names stay blocked even under the home logs dir.
+        let config = crate::utils::home_log_dir().join("config.toml");
+        assert!(check_local_command(&argv(&["cat", config.to_str().unwrap()])).is_err());
+        let env = crate::utils::home_log_dir().join(".env");
+        assert!(check_local_command(&argv(&["cat", env.to_str().unwrap()])).is_err());
+        // Other files under ~/.helix (outside logs/) stay blocked.
+        let other = crate::utils::home_log_dir()
+            .parent()
+            .unwrap()
+            .join("other.txt");
+        assert!(check_local_command(&argv(&["cat", other.to_str().unwrap()])).is_err());
+    }
+
+    // Task 432: the exact 3-path log-check command (hub msgs 988/990)
+    // as a regression case — all three paths must pass the gate.
+    #[test]
+    #[cfg(unix)]
+    fn log_check_three_path_grep_passes() {
+        let cwd = std::env::current_dir().unwrap();
+        let boot = cwd.join("logs").join("boot_marker");
+        let runtime_log = cwd.join("logs").join("error_log.md");
+        let home_log = crate::utils::home_log_dir().join("error_log.md");
+        let cmd = format!(
+            "grep -c . {} {} {}",
+            boot.display(),
+            runtime_log.display(),
+            home_log.display()
+        );
+        let argv = parse_command(&cmd).expect("the log-check command must parse");
+        assert!(
+            check_local_command(&argv).is_ok(),
+            "the 3-path check must pass the gate"
+        );
     }
 
     // Unix-only: reads Unix system paths (/etc, /var/log) via Unix tools.

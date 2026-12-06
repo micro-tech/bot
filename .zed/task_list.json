@@ -11188,10 +11188,10 @@
     {
       "dependencies": [],
       "description": "BUG (John, 2026-12-06 02:45 EST): the Helix log check is blind - grep was rejected twice Dec 5 (hub command-room msgs 988-991, rejected in ~1s) with the message command grep is not on the agent allowlist, while the same check worked Nov 29. Survey found this is NOT the small allowlist change it looked like: grep IS in the executor allowlist in code (src/chat_command/executor.rs:29 LOCAL_ALLOWLIST, :47 READ_COMMANDS) AND in the live 9db695c binary - proven by hub msg 993, where the 2-path grep ran with exit 0 (boot_marker:88, error_log.md:1). The rejection string not on the agent allowlist exists in NO workspace source (bot-repo, chat-mcp-repo, chat-hub all grepped) - the rejecting layer is unidentified. Second, independent defect proven by hub msg 992: even when grep runs, ~/.helix/logs/error_log.md is outside the executor read roots (only <runtime>/logs/ is allowed), so the 3-path log check can never pass as written.",
-      "details": "Survey (Surveyor 1, Dec 6 02:46 EST, main checkout ~/workspace/bot-repo, base 49d2990). Evidence chain, hub command room Dec 5: 988 cobble-jr sends the 3-path grep (boot_marker, runtime error_log.md, home error_log.md); 989 sender john rejects: command grep is not on the agent allowlist; 990 retry without the home path; 991 same rejection; 992 sender helix rejects the home path via the executor read-root check (grep may not read ~/.helix/logs/error_log.md, outside the read allowlist); 993 the 2-path grep SUCCEEDS through the executor (boot_marker:88, error_log.md:1, exit 0). Ruled out: executor.rs LOCAL_ALLOWLIST (has grep, in this checkout and at 9db695c via git show); ASUS_ALLOWLIST (src/chat_command/asus.rs:22-44, PowerShell cmdlets only); task_handler tool allowlist (MCP tools incl. repo_grep, not shell commands); chat-mcp-repo and chat-hub (no allowlist string anywhere). Prime suspects for the rejecting layer: the Windows app command path, a stale component, or the hub relay - the Ranger first subtask reproduces the rejection and traces which component emits that exact string. Fix direction: (a) restore grep through the rejecting layer (or remove the layer if it is stale/duplicated), (b) extend the executor read roots to ~/.helix/logs/ OR re-point the log check at the runtime log (ties to task 431 - whichever log becomes canonical must be the one the check reads), (c) regression-test with the exact 3-path command from msgs 988/990.",
+      "details": "Survey (Surveyor 1, Dec 6 02:46 EST, main checkout ~/workspace/bot-repo, base 49d2990). Evidence chain, hub command room Dec 5: 988 cobble-jr sends the 3-path grep (boot_marker, runtime error_log.md, home error_log.md); 989 sender john rejects: command grep is not on the agent allowlist; 990 retry without the home path; 991 same rejection; 992 sender helix rejects the home path via the executor read-root check (grep may not read ~/.helix/logs/error_log.md, outside the read allowlist); 993 the 2-path grep SUCCEEDS through the executor (boot_marker:88, error_log.md:1, exit 0). Ruled out: executor.rs LOCAL_ALLOWLIST (has grep, in this checkout and at 9db695c via git show); ASUS_ALLOWLIST (src/chat_command/asus.rs:22-44, PowerShell cmdlets only); task_handler tool allowlist (MCP tools incl. repo_grep, not shell commands); chat-mcp-repo and chat-hub (no allowlist string anywhere). Prime suspects for the rejecting layer: the Windows app command path, a stale component, or the hub relay - the Ranger first subtask reproduces the rejection and traces which component emits that exact string. Fix direction: (a) restore grep through the rejecting layer (or remove the layer if it is stale/duplicated), (b) extend the executor read roots to ~/.helix/logs/ OR re-point the log check at the runtime log (ties to task 431 - whichever log becomes canonical must be the one the check reads), (c) regression-test with the exact 3-path command from msgs 988/990. Build (Code Ranger 1, Dec 6 2026): 432.2 TRACE SOLVED — the rejecting layer is the Windows app: muse-windows-app src-tauri/src/allowlist.rs:71 check_agent_command rejects any command name not in its PowerShell-only ALLOWED_COMMANDS (no grep); terminal.rs:226 run_agent_command_capture returns the rejection, posted back to the command room by hub.rs:303 as sender \"john\". Both the app and Helix watch the command room; plain !cmd broadcasts are claimed by BOTH — the app's addressing check only skips JSON envelopes with a \"to\" field naming someone else. The Dec 5 log-check envelope had NO \"to\" field, so the app tried it and rejected it (hub msgs 989/991) while Helix's executor ALSO processed it (msg 993: 2-path grep exit 0). The app's rejection never blocked Helix's grep — it is noise/confusion; the ONLY blocking defect was the read roots. 432.3 fix: (a) executor read roots extended to the home Helix logs dir (utils::home_log_dir); (b) log-check cron (helix-log-check) updated via cron.update to address the envelope \"to\": \"helix\" so the app ignores it entirely — next run Tue Dec 8 23:32 EST. Do NOT add grep to the app allowlist (grep does not exist in PowerShell — wrong fix). A windows_muse-side change (app silently ignoring non-allowlisted broadcasts) is a separate-repo follow-up, not part of this bot branch.",
       "id": 432,
       "priority": "high",
-      "status": "pending",
+      "status": "in_progress",
       "subtasks": [
         {
           "dependencies": [],
@@ -11204,7 +11204,7 @@
             "432.1"
           ],
           "id": "432.2",
-          "status": "pending",
+          "status": "done",
           "title": "Trace the rejecting layer: reproduce the command grep is not on the agent allowlist rejection and identify which component emits that exact string (Windows app command path, stale component, hub relay, or other); record the file and line"
         },
         {
@@ -11212,7 +11212,7 @@
             "432.2"
           ],
           "id": "432.3",
-          "status": "pending",
+          "status": "done",
           "title": "Build: restore grep through the rejecting layer (or remove the layer if stale/duplicated) and extend the executor read roots to ~/.helix/logs/ or re-point the log check at the runtime log per task 431"
         },
         {
@@ -11228,7 +11228,7 @@
             "432.3"
           ],
           "id": "432.5",
-          "status": "pending",
+          "status": "done",
           "title": "Error checking: grep still rejects write-like flags and paths outside the read roots (config.toml/.env still blocked), rejections name the layer that refused"
         },
         {
@@ -11236,7 +11236,7 @@
             "432.3"
           ],
           "id": "432.6",
-          "status": "pending",
+          "status": "done",
           "title": "Cargo test coverage: unit tests for the allowlist (grep accepted, write commands still rejected) and the read roots (home log path accepted, config.toml/.env still blocked), plus the exact 3-path command as a regression case"
         },
         {
@@ -11244,7 +11244,7 @@
             "432.3"
           ],
           "id": "432.7",
-          "status": "pending",
+          "status": "done",
           "title": "Documentation: the two allowlist layers (executor LOCAL_ALLOWLIST and the traced rejecting layer) and the read roots, recorded in code comments (executor, and the traced layer)"
         }
       ],
