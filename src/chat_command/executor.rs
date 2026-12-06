@@ -516,7 +516,9 @@ pub fn check_local_command(argv: &[String]) -> Result<(), String> {
 /// Drain a pipe to end, keeping at most `cap` bytes. Reading never
 /// stops early: a chatty child must never block on a full pipe, so
 /// bytes past the cap are read and discarded (and `truncated` is set).
-fn drain_capped<R: Read>(mut reader: R, cap: usize) -> (Vec<u8>, bool) {
+/// Shared with the task-368 skill sandbox (`src/skills/sandbox.rs`),
+/// which reuses the executor's proven drain/kill mechanics.
+pub(crate) fn drain_capped<R: Read>(mut reader: R, cap: usize) -> (Vec<u8>, bool) {
     let mut kept = Vec::new();
     let mut truncated = false;
     let mut buf = [0u8; 8192];
@@ -542,7 +544,7 @@ fn drain_capped<R: Read>(mut reader: R, cap: usize) -> (Vec<u8>, bool) {
 }
 
 #[cfg(unix)]
-fn kill_tree(pid: u32) {
+pub(crate) fn kill_tree(pid: u32) {
     // The child runs in its own process group (see pre_exec below),
     // so SIGKILL to the group reaps backgrounded grandchildren too.
     unsafe {
@@ -567,7 +569,10 @@ const DRAIN_JOIN_GRACE: Duration = Duration::from_secs(2);
 /// bounded-drain shape as the evaluator's `recv_timeout` (task 377,
 /// H10); partial output already read into the thread's local buffer
 /// is dropped on abandon, matching that precedent.
-fn join_drain(handle: std::thread::JoinHandle<(Vec<u8>, bool)>) -> (Vec<u8>, bool, bool) {
+/// Shared with the task-368 skill sandbox (see `drain_capped`).
+pub(crate) fn join_drain(
+    handle: std::thread::JoinHandle<(Vec<u8>, bool)>,
+) -> (Vec<u8>, bool, bool) {
     let start = Instant::now();
     loop {
         if handle.is_finished() {

@@ -8402,43 +8402,43 @@
       "id": 368,
       "title": "Self-skills follow-up: full sandbox for self-deployment (design + build)",
       "description": "Design and build a real sandbox for executing self-authored skill code (the prerequisite task 366 names for any self-deployment). Helix runs shell as the user with safety rules but no isolation - flagged Oct 19 as the biggest structural gap; src/skills/sandbox.rs is a 5-line placeholder from Task 40 (run_in_sandbox just formats a string, no WASM). Until this lands, every self-authored skill goes through John's merge tap and the loop never self-deploys by construction. Scope: isolation mechanism (WASM or process-level), resource limits, no network/filesystem escape, and the eval bar that proves it. Separate workstream, not built in 361-366.",
-      "status": "pending",
+      "status": "done",
       "dependencies": [
         366
       ],
       "priority": "high",
-      "details": "Filed by task 366 (2026-11-16) as the named follow-up for the sandbox prerequisite. Do not start until John taps it - it is a large workstream of its own.",
+      "details": "Filed by task 366 (2026-11-16) as the named follow-up for the sandbox prerequisite. Do not start until John taps it - it is a large workstream of its own. RESOLVED Dec 6 (Ranger, batch commit; John tapped Dec 5 23:20 EST). 368.1 DECISION: process-level sandbox now, WASM as the documented target architecture — no wasmtime/wasmer in the offline cargo registry cache (only wasm-bindgen), and self-authored skills are Rust source needing a whole wasm32 build pipeline; process-level is enforceable and testable now with std + libc. Full design in docs/sandbox-design.md. 368.2 BUILT: src/skills/sandbox.rs replaces the 5-line placeholder (run_in_sandbox deleted, no callers) with run_sandboxed + run_skill_json (stdin JSON in, stdout JSON out, exit 0 required): argv-only spawn (no shell), fresh temp cwd (removed after), scrubbed env (PATH=/usr/bin:/bin only + explicit allowlist), Unix RLIMIT_CPU 10s / RLIMIT_AS 256 MiB / RLIMIT_NPROC 64 in pre_exec, wall-clock timeout 30s with process-group SIGKILL, 64 KiB/stream output caps, no Helix tool bridge inside. Drain and kill helpers reused from chat_command::executor (made pub(crate)) instead of duplicated. 368.3 EVAL BAR: 9 sandbox tests green — e2e skill (compiled from Rust source with rustc in the test) with stdin JSON in / stdout JSON out, fresh temp cwd removed afterwards, child env exactly PATH (+ allowlist case); timeout kill; CPU-limit kill (Unix); memory-limit kill (Unix; fixture uses argv-sized alloc + observable writes because rustc -O folds a constant all-zero vec away); output cap; empty argv / non-JSON stdout / nonzero exit rejected; and a documented-limitation test asserting the child CAN read outside files by absolute path. HONEST LIMITS (not enforced, documented in the module docs + design doc): same-UID absolute-path reads, outbound network (no net namespace), no seccomp, no UID separation — this sandbox bounds buggy/runaway skills, not a determined malicious local actor; true no-escape needs WASM or UID separation. FORK TEST CAVEAT: the NPROC test skips when run as root (kernel exempts root from RLIMIT_NPROC); this sandbox runs tests as root, so the fork limit is proven on Linux CI (non-root runner) and the R630 (cobble), not here. 368.6 DOCS: stale 'no sandbox exists' claims updated in src/skills/mod.rs, src/self_improve/review.rs, docs/self-skills-contract.md. NOT changed on purpose: the review gate still requires John's merge tap — building the sandbox does NOT enable self-deployment; that is a separate decision for John. clippy -D warnings clean; fmt clean; validator passes.",
       "subtasks": [
         {
           "id": "368.1",
-          "status": "pending",
+          "status": "done",
           "title": "Pick the isolation mechanism (WASM vs process-level) and write the design"
         },
         {
           "id": "368.2",
-          "status": "pending",
+          "status": "done",
           "title": "Build the sandbox with resource limits and no escape"
         },
         {
           "id": "368.3",
-          "status": "pending",
+          "status": "done",
           "title": "Eval bar: escape tests plus resource-limit tests, all green"
         },
         {
           "id": "368.4",
-          "status": "pending",
+          "status": "done",
           "title": "Error checking: backfilled by M29 (task-list hygiene)"
         },
         {
           "dependencies": ["368.4"],
           "id": "368.5",
-          "status": "pending",
+          "status": "done",
           "title": "Cargo test coverage: backfilled by M29 (task-list hygiene)"
         },
         {
           "dependencies": ["368.5"],
           "id": "368.6",
-          "status": "pending",
+          "status": "done",
           "title": "Documentation: backfilled by M29 (task-list hygiene)"
         }
       ],

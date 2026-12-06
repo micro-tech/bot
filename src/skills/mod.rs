@@ -26,10 +26,12 @@
 //! - `SkillMarketplace` (`marketplace.rs`) is metadata-only (publish /
 //!   discover / install of `SkillMetadata`); it loads no code and is never
 //!   instantiated. It is not the skill system.
-//! - `sandbox.rs` is a 5-line placeholder with no real sandbox (no WASM,
-//!   no isolation). A full sandbox is a prerequisite for any
-//!   self-deployment and is a separate follow-up (task 368, filed by
-//!   task 366) — do not claim a sandbox exists.
+//! - `sandbox.rs` is the process-level sandbox (task 368): argv-only
+//!   spawn, fresh temp cwd, scrubbed env, Unix rlimits, timeout with
+//!   process-group kill, output caps, stdin JSON in / stdout JSON out.
+//!   It does NOT block same-UID absolute-path reads or outbound network
+//!   — see `docs/sandbox-design.md` for the honest limits. WASM is the
+//!   documented target architecture for true no-escape.
 
 pub mod bayesian;
 pub mod marketplace;
