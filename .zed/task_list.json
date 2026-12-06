@@ -11118,6 +11118,282 @@
       ],
       "testStrategy": "Unit tests for the agent-to-voice mapping (known agent, unknown agent fallback to default_voice, empty map) and the speak proxy; mock voice-box asserting the voice value reaches the server. Full lib + bin + integration suite green, clippy clean, rustfmt clean, BIN target compiles. Live R630 drill (Johns step, 430.5): speak a reply from two different backends, confirm distinct voices by ear; verify by listening, never by the backend saying done.",
       "title": "Different voice per agent for TTS (caller identity reaches the voice server, custom reply voice per agent)"
+    },
+    {
+      "dependencies": [],
+      "description": "BUG (John, 2026-12-06 02:45 EST): the runtime error log <runtime>/logs/error_log.md has 1 line since Nov 14; the nightly error-log review keeps reporting the same 9 old lines. The home log ~/.helix/logs/error_log.md is LIVE. Root cause found by survey: log_to_file (src/utils.rs:104) writes ONLY to the home log (error_log_path(), ~/.helix/logs/error_log.md); nothing in current code writes the runtime log at all. The review (check_error_logs, src/cpu/mod.rs:1137) reads both paths, so the runtime side is permanently stale. Do NOT clear the error log.",
+      "details": "Survey (Surveyor 1, Dec 6 02:46 EST, main checkout ~/workspace/bot-repo, base 49d2990). 1. log_to_file (src/utils.rs:104-115) appends to error_log_path() only, which resolves to ~/.helix/logs/error_log.md on Linux (src/utils.rs:65-98); batched append, task 316. 2. Nothing in current code writes <runtime>/logs/error_log.md: the only references are the read side (error_log_candidates, src/cpu/mod.rs:1148-1152, and tests) plus the installer seeding the file (src/bin/installer.rs:371, 812). 3. The switch to home-only writing dates to commit b7af276 (tasks 314/315/316, nightly log cleanup) - Ranger to confirm via git history. 4. Rotation: MAX_ERROR_LOG_LINES 100000 (src/utils.rs:119), rotate_error_log_if_needed runs in routine_error_log_review (src/cpu/mod.rs:1066-1079) against both candidates, archives older lines to <path>.prev. 5. The web UI clear endpoint clears the home file (task 276 note). 6. Fix direction: either dual-write (log_to_file appends to both logs, or the runtime log mirrors the home log) or retire the runtime path from the review and point all readers at the home log - decide in the design subtask, but the review must never again report a permanently-dead file as if it were live data. 7. Read-allowlist consequence: the executor allowed roots cover <runtime>/logs/ but NOT ~/.helix/logs/ (see task 432) - whichever log becomes canonical must be readable by the chat-command log check.",
+      "id": 431,
+      "priority": "high",
+      "status": "pending",
+      "subtasks": [
+        {
+          "dependencies": [],
+          "id": "431.1",
+          "status": "done",
+          "title": "Survey: trace the error-log writer (log_to_file, error_log_path) and the review readers; confirm nothing in current code writes the runtime log and the home log is the only live stream"
+        },
+        {
+          "dependencies": [
+            "431.1"
+          ],
+          "id": "431.2",
+          "status": "pending",
+          "title": "Design: dual-write vs retire-the-runtime-path; rotation for both logs if dual-write, which log becomes canonical, and the read-allowlist consequence for the chat-command log check"
+        },
+        {
+          "dependencies": [
+            "431.2"
+          ],
+          "id": "431.3",
+          "status": "pending",
+          "title": "Build: restore runtime error logging per the design (dual-write or canonical-log re-point); a failed write to one log never blocks the other"
+        },
+        {
+          "dependencies": [
+            "431.3"
+          ],
+          "id": "431.4",
+          "status": "pending",
+          "title": "Live R630 drill (Johns step): after install, confirm a fresh error lands in the restored log and the nightly review counts it; verify by reading the file, never by the backend saying done"
+        },
+        {
+          "dependencies": [
+            "431.3"
+          ],
+          "id": "431.5",
+          "status": "pending",
+          "title": "Error checking: log-write failures are surfaced (warn, never swallowed), rotation never deletes lines (archive to .prev only), missing log dir is created, never fatal"
+        },
+        {
+          "dependencies": [
+            "431.3"
+          ],
+          "id": "431.6",
+          "status": "pending",
+          "title": "Cargo test coverage: unit tests for the writer (line lands in the restored log, rotation still bounds it, one-log failure does not block the other), review reads the restored log"
+        },
+        {
+          "dependencies": [
+            "431.3"
+          ],
+          "id": "431.7",
+          "status": "pending",
+          "title": "Documentation: which file is the canonical error log and which path the review reads, recorded in code comments (utils log_to_file, cpu check_error_logs)"
+        }
+      ],
+      "testStrategy": "Unit tests for the writer (line lands in the restored log, rotation still bounds it, one-log failure does not block the other) and the review (reads the restored log). Full lib + bin + integration suite green, clippy clean, rustfmt clean, BIN target compiles. Live R630 drill (Johns step, 431.4): after install, confirm a fresh error lands in the restored log and the nightly review counts it; verify by reading the file, never by the backend saying done.",
+      "title": "Restore runtime error logging (M17: runtime error_log.md dead since Nov 14, only the home log is live)"
+    },
+    {
+      "dependencies": [],
+      "description": "BUG (John, 2026-12-06 02:45 EST): the Helix log check is blind - grep was rejected twice Dec 5 (hub command-room msgs 988-991, rejected in ~1s) with the message command grep is not on the agent allowlist, while the same check worked Nov 29. Survey found this is NOT the small allowlist change it looked like: grep IS in the executor allowlist in code (src/chat_command/executor.rs:29 LOCAL_ALLOWLIST, :47 READ_COMMANDS) AND in the live 9db695c binary - proven by hub msg 993, where the 2-path grep ran with exit 0 (boot_marker:88, error_log.md:1). The rejection string not on the agent allowlist exists in NO workspace source (bot-repo, chat-mcp-repo, chat-hub all grepped) - the rejecting layer is unidentified. Second, independent defect proven by hub msg 992: even when grep runs, ~/.helix/logs/error_log.md is outside the executor read roots (only <runtime>/logs/ is allowed), so the 3-path log check can never pass as written.",
+      "details": "Survey (Surveyor 1, Dec 6 02:46 EST, main checkout ~/workspace/bot-repo, base 49d2990). Evidence chain, hub command room Dec 5: 988 cobble-jr sends the 3-path grep (boot_marker, runtime error_log.md, home error_log.md); 989 sender john rejects: command grep is not on the agent allowlist; 990 retry without the home path; 991 same rejection; 992 sender helix rejects the home path via the executor read-root check (grep may not read ~/.helix/logs/error_log.md, outside the read allowlist); 993 the 2-path grep SUCCEEDS through the executor (boot_marker:88, error_log.md:1, exit 0). Ruled out: executor.rs LOCAL_ALLOWLIST (has grep, in this checkout and at 9db695c via git show); ASUS_ALLOWLIST (src/chat_command/asus.rs:22-44, PowerShell cmdlets only); task_handler tool allowlist (MCP tools incl. repo_grep, not shell commands); chat-mcp-repo and chat-hub (no allowlist string anywhere). Prime suspects for the rejecting layer: the Windows app command path, a stale component, or the hub relay - the Ranger first subtask reproduces the rejection and traces which component emits that exact string. Fix direction: (a) restore grep through the rejecting layer (or remove the layer if it is stale/duplicated), (b) extend the executor read roots to ~/.helix/logs/ OR re-point the log check at the runtime log (ties to task 431 - whichever log becomes canonical must be the one the check reads), (c) regression-test with the exact 3-path command from msgs 988/990.",
+      "id": 432,
+      "priority": "high",
+      "status": "pending",
+      "subtasks": [
+        {
+          "dependencies": [],
+          "id": "432.1",
+          "status": "done",
+          "title": "Survey: trace the grep rejection (hub msgs 988-993); confirm grep is in the executor allowlist in code and in the live 9db695c binary, the rejection string exists in no workspace source, and the home log path is outside the executor read roots"
+        },
+        {
+          "dependencies": [
+            "432.1"
+          ],
+          "id": "432.2",
+          "status": "pending",
+          "title": "Trace the rejecting layer: reproduce the command grep is not on the agent allowlist rejection and identify which component emits that exact string (Windows app command path, stale component, hub relay, or other); record the file and line"
+        },
+        {
+          "dependencies": [
+            "432.2"
+          ],
+          "id": "432.3",
+          "status": "pending",
+          "title": "Build: restore grep through the rejecting layer (or remove the layer if stale/duplicated) and extend the executor read roots to ~/.helix/logs/ or re-point the log check at the runtime log per task 431"
+        },
+        {
+          "dependencies": [
+            "432.3"
+          ],
+          "id": "432.4",
+          "status": "pending",
+          "title": "Live R630 drill (Johns step): run the exact 3-path grep from hub msgs 988/990 via the command room, confirm counts for boot_marker, runtime error_log.md, and home error_log.md"
+        },
+        {
+          "dependencies": [
+            "432.3"
+          ],
+          "id": "432.5",
+          "status": "pending",
+          "title": "Error checking: grep still rejects write-like flags and paths outside the read roots (config.toml/.env still blocked), rejections name the layer that refused"
+        },
+        {
+          "dependencies": [
+            "432.3"
+          ],
+          "id": "432.6",
+          "status": "pending",
+          "title": "Cargo test coverage: unit tests for the allowlist (grep accepted, write commands still rejected) and the read roots (home log path accepted, config.toml/.env still blocked), plus the exact 3-path command as a regression case"
+        },
+        {
+          "dependencies": [
+            "432.3"
+          ],
+          "id": "432.7",
+          "status": "pending",
+          "title": "Documentation: the two allowlist layers (executor LOCAL_ALLOWLIST and the traced rejecting layer) and the read roots, recorded in code comments (executor, and the traced layer)"
+        }
+      ],
+      "testStrategy": "Unit tests for the allowlist (grep accepted, write commands still rejected) and the read roots (home log path accepted, config.toml/.env still blocked), plus the exact 3-path command as a regression case. Full lib + bin + integration suite green, clippy clean, rustfmt clean, BIN target compiles. Live R630 drill (Johns step, 432.4): run the exact 3-path grep via the command room, confirm counts for all three files.",
+      "title": "Restore grep for the chat-command log check (rejected as not on the agent allowlist; home log path outside the read roots)"
+    },
+    {
+      "dependencies": [],
+      "description": "BUG (John, 2026-12-06 02:45 EST): the 05:00 nightly network report has been inconclusive 7 days running - the desktop backend cannot locate the 24h capture data (hub msgs 985/986/987 pattern). Root cause found by survey: the dispatch prompt describes data that does not exist. The 05:00 cron (~/workspace/goals/helix-nightly-network-report/crons/daily/helix-nightly-network-report__daily@05:00:00.md:18,24) says continuous network monitor (50-packet captures every 60s on ens18) and names no file. Reality: the capture logger (task 376, PR #73) is HOURLY - routine network-capture-log fires every hour, runs one mcp_wire capture (50 packets, 10s) and appends one summary line to a single file <runtime>/logs/network_capture.log (48-line cap, 48h) via run_capture_cycle (src/network_capture.rs, src/cpu/mod.rs:540, src/cron/registry.rs:308-318). There are no per-minute capture files. The backend hunts for files that never existed.",
+      "details": "Survey (Surveyor 1, Dec 6 02:46 EST, main checkout ~/workspace/bot-repo, base 49d2990). 1. Logger: src/network_capture.rs:1-35 - one hourly capture, reduced to counts (pkts, retransmissions, resets, dupacks, out-of-order), appended to <runtime>/logs/network_capture.log by append_capture_line; the doc says the file is what the loops read_log can read back as logs/network_capture.log for the nightly report - so the intended read path exists, the prompt just never names it. 2. Routine: network-capture-log seeded in src/cron/registry.rs:308-318, hourly; routine_network_capture_log (src/cpu/mod.rs:540) runs run_capture_cycle in-process, fail-soft. 3. Prompt: the 05:00 cron file line 18 states the false premise (continuous monitor, 50-packet captures every 60s) and line 24 is the envelope text with the same wording and no file path. 4. The prompt text is duplicated as literals in two tests (src/chat_command/envelope.rs:564, src/persona.rs:739 - task 390) - those tests lock the OLD text and must be updated with the corrected prompt. 5. Fix direction: rewrite the 05:00 cron prompt to name logs/network_capture.log and the true hourly cadence (and what each line holds), make the report read that file via read_log instead of hunting the filesystem, and update the two task-390 test literals to the corrected prompt.",
+      "id": 433,
+      "priority": "high",
+      "status": "pending",
+      "subtasks": [
+        {
+          "dependencies": [],
+          "id": "433.1",
+          "status": "done",
+          "title": "Survey: trace the capture logger (hourly, single file logs/network_capture.log) vs the 05:00 dispatch prompt (per-minute captures, no file named); confirm the prompt is the false premise and the intended read_log path exists"
+        },
+        {
+          "dependencies": [
+            "433.1"
+          ],
+          "id": "433.2",
+          "status": "pending",
+          "title": "Fix the dispatch prompt: rewrite the 05:00 cron prompt (hourly cadence, named file logs/network_capture.log, what each summary line holds) and update the two task-390 test literals (envelope.rs, persona.rs) to the corrected prompt"
+        },
+        {
+          "dependencies": [
+            "433.2"
+          ],
+          "id": "433.3",
+          "status": "pending",
+          "title": "Build: the nightly report reads logs/network_capture.log via read_log (last 24 hourly lines); a missing or empty log yields a clear no-capture-data line, never a filesystem hunt"
+        },
+        {
+          "dependencies": [
+            "433.3"
+          ],
+          "id": "433.4",
+          "status": "pending",
+          "title": "Live verification (next 05:00 run after merge and pull): the morning report is grounded in real capture lines with no inconclusive verdict; Johns step is just reading the morning report"
+        },
+        {
+          "dependencies": [
+            "433.3"
+          ],
+          "id": "433.5",
+          "status": "pending",
+          "title": "Error checking: missing/empty/stale capture log is reported as no data (never fabricated), malformed lines are skipped with a count, never fatal"
+        },
+        {
+          "dependencies": [
+            "433.3"
+          ],
+          "id": "433.6",
+          "status": "pending",
+          "title": "Cargo test coverage: unit tests for the prompt text (names the file and the hourly cadence) and the report reader (empty log, missing log, 24h of lines, malformed line skipped)"
+        },
+        {
+          "dependencies": [
+            "433.3"
+          ],
+          "id": "433.7",
+          "status": "pending",
+          "title": "Documentation: the capture pipeline (hourly logger, single file, read_log path for the report) recorded in code comments (network_capture.rs, cron registry seed)"
+        }
+      ],
+      "testStrategy": "Unit tests for the prompt text (names the file and the hourly cadence) and the report reader (empty log, missing log, 24h of lines, malformed line skipped). Full lib + bin + integration suite green, clippy clean, rustfmt clean, BIN target compiles. Live verification (433.4): the next 05:00 run after merge and pull grounds the report in real capture lines with no inconclusive verdict.",
+      "title": "Fix the nightly network report capture path (dispatch prompt describes per-minute capture files that never existed; real data is one hourly log)"
+    },
+    {
+      "dependencies": [],
+      "description": "DECISION + FIX (John, 2026-12-06 02:45 EST): the self-improve loop has never closed its first cycle. Live config [self_improve] enabled=true, phase=0, pr_opening=false, eval_set_approved=true (set Nov 17 ~00:03 EST); no first-cycle ledger confirmation has ever come back; the one-week gate clock has not been shown to start. Survey found the loop cannot have run a cycle at all yet: the self-improve routine SHIPS DISABLED (src/cron/registry.rs:331-336, Ships DISABLED - John enables it when Phase 0 ledger has a gap-free week, gate 280), schedule daily 03:30. Phase 0 is collect-only (src/cpu/mod.rs:587 routine_self_improve: writes a ledger entry, proposes nothing) - but only if the routine fires. The ledger lives at <runtime>/self_improve/ledger.jsonl (src/self_improve/config.rs:98-100, metrics.rs:117-118). The 60s fixer timeout from the early repair attempts was NOT found as a literal in this survey: the evaluator cargo timeout is 30 min (evaluator.rs:141-147 EVAL_CARGO_TIMEOUT), the cycle budget defaults to 60 min (config.rs:193); the 60s site is unconfirmed - first work subtask pins it down.",
+      "details": "Survey (Surveyor 1, Dec 6 02:46 EST, main checkout ~/workspace/bot-repo, base 49d2990). 1. Routine: self-improve seeded disabled in src/cron/registry.rs:331-336, schedule daily 03:30, enabled false; the merge path carries it to deployments without touching Johns choices. Live routines.json state on the R630 is UNKNOWN from here - the first-cycle close path must check it. 2. Cycle: routine_self_improve (src/cpu/mod.rs:587) - kill switches first, collect counts only from live sources (check_error_logs, restarts delta, QM summary), phase gate (phase 0 writes the ledger entry and returns, no proposal), phase >= 1 with a failing signal dispatches exactly one worker via dispatch_spawn with the cycle budget as timeout, then timeout/parse/budget-gate/intake, ledger entry written after the worker completes (task 283). 3. Ledger: <runtime>/self_improve/ledger.jsonl, one JSON object per cycle, atomic append (metrics.rs:117-164); latest_entry used for the restart delta (task 326). 4. Gates: eval_set_approved=true is already banked and consumed at evaluator.rs:569, pr.rs:173, review.rs:150 (D5 gate) - approval is NOT the blocker. The blocker is the routine never firing: no cycles, no ledger, no gap-free week for gate 280, so phase 0 to 1 can never be judged. 5. Verdict this task must carry - one of two end states, no third still-about-to-start month: (A) CLOSE the first cycle - enable the routine in the live routines.json, let one 03:30 run write a ledger entry, confirm via find /home/cobble/helix -name ledger.jsonl -exec tail -2 {} \\;, then John judges phase 0 to 1 after a gap-free week (gate 280); or (B) PARK it - set [self_improve] enabled=false in live config AND leave the routine disabled, record the loop as OFF by choice (no cycles, no ledger, no proposals, no Gemini spend), and stop reporting it as pending. The task ends with one of those two states true.",
+      "id": 434,
+      "priority": "medium",
+      "status": "pending",
+      "subtasks": [
+        {
+          "dependencies": [],
+          "id": "434.1",
+          "status": "done",
+          "title": "Survey: trace the self-improve cycle (routine ships disabled, phase-0 collect-only, ledger path, D5 gate); confirm the loop cannot have run a cycle yet and record the close-or-park verdict the task must carry"
+        },
+        {
+          "dependencies": [
+            "434.1"
+          ],
+          "id": "434.2",
+          "status": "pending",
+          "title": "Pin down the 60s fixer timeout site: the evaluator cargo timeout (30 min) and the cycle budget (60 min) are ruled out - check the loop-worker test step and the dispatch defaults, record the exact file and line"
+        },
+        {
+          "dependencies": [
+            "434.2"
+          ],
+          "id": "434.3",
+          "status": "pending",
+          "title": "First-cycle close path: record the exact R630 steps (check live routines.json for the self-improve routine, enable it, confirm one 03:30 run writes a ledger entry via the find/tail check)"
+        },
+        {
+          "dependencies": [
+            "434.1"
+          ],
+          "id": "434.4",
+          "status": "pending",
+          "title": "Park path: record the exact config and routines.json changes that constitute parked (enabled=false, routine disabled) and what stays off (no cycles, no ledger, no proposals, no Gemini spend)"
+        },
+        {
+          "dependencies": [
+            "434.3",
+            "434.4"
+          ],
+          "id": "434.5",
+          "status": "pending",
+          "title": "Live R630 step (Johns call): run the ledger check, then either enable the routine (close path) or park per the verdict; record which end state was chosen in the task"
+        },
+        {
+          "dependencies": [
+            "434.3",
+            "434.4"
+          ],
+          "id": "434.6",
+          "status": "pending",
+          "title": "Error checking: a disabled routine writes no ledger entry, a phase-0 cycle writes exactly one entry, kill switches still abort before any work, a parked loop is never reported as pending"
+        },
+        {
+          "dependencies": [
+            "434.3",
+            "434.4"
+          ],
+          "id": "434.7",
+          "status": "pending",
+          "title": "Cargo test coverage: unit tests for the close/park state machine (disabled routine, phase-0 collect-only entry, kill-switch abort) and the ledger append path"
+        },
+        {
+          "dependencies": [
+            "434.3",
+            "434.4"
+          ],
+          "id": "434.8",
+          "status": "pending",
+          "title": "Documentation: the close-or-park verdict and the two end states recorded in code comments (self-improve config, cron registry seed)"
+        }
+      ],
+      "testStrategy": "Unit tests for the close/park state machine (disabled routine writes no ledger entry, phase-0 cycle writes exactly one entry, kill switches still abort first) and the ledger append path. Full lib + bin + integration suite green, clippy clean, rustfmt clean, BIN target compiles. Live R630 step (Johns call, 434.5): run the ledger check, then either enable the routine (close path) or park per the verdict; record which end state was chosen.",
+      "title": "Self-improve loop: close the first cycle or park it honestly (routine ships disabled, no ledger entry has ever been written)"
     }
   ]
 }
