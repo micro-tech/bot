@@ -126,6 +126,10 @@ ssh = ["dep:ssh2"]
 name = "installer"
 path = "src/bin/installer.rs"
 
+[[bin]]
+name = "quota-guard"
+path = "src/bin/quota_guard.rs"
+
 [dev-dependencies]
 # HTTP contract tests for the OKF protocol v1 (task 207).
 mockito = "1.7.2"
