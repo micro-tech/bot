@@ -1,4 +1,5 @@
 use async_trait::async_trait;
+use log::warn;
 use reqwest::Client;
 use serde_json::{Value, json};
 
@@ -6,12 +7,27 @@ use super::llm_trait::OllamaLlm;
 use crate::cpu::interfaces::LlmInterface;
 use crate::hy_evo::node::NodeResult;
 use crate::io::ollama::build_client;
+use crate::io::retry::{RetryError, RetryPolicy, is_retryable_reqwest_error, is_retryable_status};
+
+/// Default cap on tool-call rounds in one `chat_with_tools` run (task 425.3).
+///
+/// 10 rounds was too small for any multi-message extraction job: a finance
+/// batch needs 1 Gmail search + up to 10 message reads + 1 deterministic
+/// parse call + the final answer (~13 rounds), so the cap is 25 — headroom
+/// for a re-read or two, still a hard bound against an infinite loop. A
+/// per-task budget overrides this via `with_max_tool_rounds` (clamped to
+/// `MAX_TOOL_ROUNDS_LIMIT`).
+pub const DEFAULT_MAX_TOOL_ROUNDS: usize = 25;
+/// Hard ceiling for a per-task round budget.
+pub const MAX_TOOL_ROUNDS_LIMIT: usize = 100;
 
 /// Concrete implementation of `OllamaLlm` for the Ollama backend.
 pub struct OllamaLlmImpl {
     pub base_url: String,
     pub model: String,
     client: Client,
+    max_tool_rounds: usize,
+    retry_policy: RetryPolicy,
 }
 
 impl OllamaLlmImpl {
@@ -20,7 +36,23 @@ impl OllamaLlmImpl {
             base_url: base_url.into(),
             model: model.into(),
             client: build_client(),
+            max_tool_rounds: DEFAULT_MAX_TOOL_ROUNDS,
+            retry_policy: RetryPolicy::default(),
         }
+    }
+
+    /// Override the tool-round cap for this instance (task 425.3: per-task
+    /// budget). Clamped to 1..=`MAX_TOOL_ROUNDS_LIMIT`.
+    pub fn with_max_tool_rounds(mut self, max: usize) -> Self {
+        self.max_tool_rounds = max.clamp(1, MAX_TOOL_ROUNDS_LIMIT);
+        self
+    }
+
+    /// Override the HTTP retry policy (task 425.4). Tests use a fast policy
+    /// so retry tests do not sleep the production 2s+ backoff.
+    pub fn with_retry_policy(mut self, policy: RetryPolicy) -> Self {
+        self.retry_policy = policy;
+        self
     }
 }
 
@@ -81,27 +113,86 @@ impl OllamaLlm for OllamaLlmImpl {
         tools_json: Value,
     ) -> anyhow::Result<String> {
         let mut history = messages.to_vec();
-        let max_tool_rounds = 10usize;
+        let max_tool_rounds = self.max_tool_rounds;
         let mut tool_rounds = 0usize;
 
         loop {
-            let resp = self
-                .client
-                .post(format!("{}/api/chat", self.base_url))
-                .json(&json!({
-                    "model": self.model,
-                    "messages": history,
-                    "tools": tools_json,
-                    "stream": false,
-                    "keep_alive": super::OLLAMA_KEEP_ALIVE
-                }))
-                .send()
-                .await?;
-
-            if !resp.status().is_success() {
-                let body = resp.text().await.unwrap_or_default();
-                anyhow::bail!("Ollama chat_with_tools failed: {}", body);
-            }
+            // H4 (task 373), mirrored from the commander path in `mod.rs` by
+            // task 425.4: retry THIS round's HTTP call inside the loop, not
+            // the loop as a whole, so a failed round never replays earlier
+            // tool rounds (duplicating side effects and re-billing). 429 /
+            // 503 / 5xx retry (honouring Retry-After); other 4xx fail fast.
+            // The body is only read for a fatal status, so a retryable
+            // response is dropped unparsed. The driver re-sends the HTTP
+            // request only; it never re-runs the caller's work.
+            let request_body = json!({
+                "model": self.model,
+                "messages": history,
+                "tools": tools_json,
+                "stream": false,
+                "keep_alive": super::OLLAMA_KEEP_ALIVE
+            });
+            let policy = self.retry_policy;
+            let client = self.client.clone();
+            let base_url = self.base_url.clone();
+            let resp = crate::io::retry::retry_with_backoff(&policy, |attempt| {
+                let client = client.clone();
+                let url = format!("{}/api/chat", base_url);
+                let body = request_body.clone();
+                async move {
+                    match client.post(url).json(&body).send().await {
+                        Err(e) => {
+                            let mapped: Box<dyn std::error::Error + Send + Sync> = if e.is_timeout()
+                            {
+                                format!("request timed out: {}", e).into()
+                            } else if e.is_connect() {
+                                format!("connection error: {}", e).into()
+                            } else {
+                                format!("HTTP error: {}", e).into()
+                            };
+                            if is_retryable_reqwest_error(&e) {
+                                Err(RetryError::Retryable {
+                                    source: mapped,
+                                    delay: policy.backoff_delay(attempt),
+                                })
+                            } else {
+                                Err(RetryError::Fatal(mapped))
+                            }
+                        }
+                        Ok(resp) => {
+                            let status = resp.status();
+                            if status.is_success() {
+                                Ok(resp)
+                            } else if is_retryable_status(status) {
+                                let delay = policy.delay_for_response(attempt, resp.headers());
+                                Err(RetryError::Retryable {
+                                    source: format!("Ollama returned HTTP {}", status).into(),
+                                    delay,
+                                })
+                            } else {
+                                // Fatal: read the body so the error is diagnosable.
+                                let body = resp.text().await.unwrap_or_default();
+                                Err(RetryError::Fatal(
+                                    format!("Ollama returned HTTP {}: {}", status, body).into(),
+                                ))
+                            }
+                        }
+                    }
+                }
+            })
+            .await
+            .map_err(|e| {
+                // Task 425.8: the failure names the backend and the attempt
+                // budget, so a live failure is distinguishable from a
+                // loop-limit or empty-content failure.
+                anyhow::anyhow!(
+                    "Ollama chat_with_tools failed after {} attempts (backend={} model={}): {}",
+                    policy.max_attempts,
+                    self.base_url,
+                    self.model,
+                    e
+                )
+            })?;
 
             let parsed: Value = resp.json().await?;
             let msg = &parsed["message"];
@@ -110,7 +201,15 @@ impl OllamaLlm for OllamaLlmImpl {
             if let Some(tool_calls) = msg["tool_calls"].as_array() {
                 tool_rounds += 1;
                 if tool_rounds > max_tool_rounds {
-                    anyhow::bail!("Ollama tool-call loop exceeded safety limit");
+                    // Task 425.8: the loop-limit error carries the backend
+                    // and the loop state instead of a bare error string.
+                    anyhow::bail!(
+                        "Ollama tool-call loop exceeded safety limit (backend={} model={} rounds_used={} max={})",
+                        self.base_url,
+                        self.model,
+                        tool_rounds,
+                        max_tool_rounds
+                    );
                 }
 
                 for tool in tool_calls {
@@ -127,7 +226,26 @@ impl OllamaLlm for OllamaLlmImpl {
             } else {
                 let content = msg["content"].as_str().unwrap_or("").to_string();
                 if content.is_empty() {
-                    anyhow::bail!("Ollama returned empty content");
+                    // Task 334, mirrored from the commander path by task
+                    // 425.4: log the raw message the model actually
+                    // returned (truncated) and carry it in the error, so a
+                    // live failure is diagnosable — we could not tell a
+                    // truly-empty reply from a `thinking`-only reply or a
+                    // malformed tool call. (No secrets here: `msg` is model
+                    // output, and the truncate keeps the log line bounded.)
+                    let raw = serde_json::to_string(msg).unwrap_or_default();
+                    let raw_trunc = crate::utils::truncate_str(&raw, 500).to_string();
+                    warn!(
+                        "Ollama empty content: model={} backend={} rounds_used={} raw_msg={}",
+                        self.model, self.base_url, tool_rounds, raw_trunc
+                    );
+                    anyhow::bail!(
+                        "Ollama returned empty content (backend={} model={} rounds_used={} raw_msg={})",
+                        self.base_url,
+                        self.model,
+                        tool_rounds,
+                        raw_trunc
+                    );
                 }
                 return Ok(content);
             }
@@ -188,5 +306,154 @@ mod tests {
         let messages = vec![json!({"role": "user", "content": "What is 2+2?"})];
         let result = llm.chat(&messages).await;
         assert!(result.is_ok());
+    }
+
+    // ── Task 425: tool-round cap, HTTP retry, empty-content diagnostics ──
+
+    /// Fast retry policy for tests: the production policy sleeps 2s+ between
+    /// attempts; tests must not pay that.
+    fn fast_retry_policy() -> RetryPolicy {
+        RetryPolicy {
+            max_attempts: 5,
+            base_delay_ms: 1,
+            max_delay_ms: 10,
+        }
+    }
+
+    fn chat_response(content: &str) -> String {
+        json!({"model": "test", "message": {"role": "assistant", "content": content}}).to_string()
+    }
+
+    fn tool_call_response(tool_name: &str) -> String {
+        json!({"model": "test", "message": {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [{"id": "call-1", "function": {"name": tool_name, "arguments": {}}}]
+        }})
+        .to_string()
+    }
+
+    #[tokio::test]
+    async fn chat_with_tools_retries_503_then_succeeds() {
+        crate::io::ollama::ensure_crypto_provider();
+        let mut server = mockito::Server::new_async().await;
+        // FIFO: two 503s, then the 200.
+        let m503 = server
+            .mock("POST", "/api/chat")
+            .with_status(503)
+            .with_body("unavailable")
+            .expect(2)
+            .create_async()
+            .await;
+        let m200 = server
+            .mock("POST", "/api/chat")
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(chat_response("done"))
+            .expect(1)
+            .create_async()
+            .await;
+        let llm =
+            OllamaLlmImpl::new(server.url(), "test-model").with_retry_policy(fast_retry_policy());
+        let out = llm
+            .chat_with_tools(&[json!({"role": "user", "content": "hi"})], json!([]))
+            .await;
+        assert_eq!(out.unwrap(), "done");
+        m503.assert_async().await;
+        m200.assert_async().await;
+    }
+
+    #[tokio::test]
+    async fn chat_with_tools_503_exhaustion_reports_attempts_and_backend() {
+        crate::io::ollama::ensure_crypto_provider();
+        let mut server = mockito::Server::new_async().await;
+        let m503 = server
+            .mock("POST", "/api/chat")
+            .with_status(503)
+            .with_body("unavailable")
+            .expect(5)
+            .create_async()
+            .await;
+        let llm =
+            OllamaLlmImpl::new(server.url(), "test-model").with_retry_policy(fast_retry_policy());
+        let err = llm
+            .chat_with_tools(&[json!({"role": "user", "content": "hi"})], json!([]))
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("failed after 5 attempts"), "got: {err}");
+        assert!(err.contains(&server.url()), "got: {err}");
+        assert!(err.contains("test-model"), "got: {err}");
+        m503.assert_async().await;
+    }
+
+    #[tokio::test]
+    async fn chat_with_tools_cap_bail_names_backend_and_rounds() {
+        crate::io::ollama::ensure_crypto_provider();
+        let mut server = mockito::Server::new_async().await;
+        // Every round returns a tool call for an unknown (side-effect-free)
+        // tool; the loop must bail after max+1 rounds, not spin forever.
+        let m = server
+            .mock("POST", "/api/chat")
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(tool_call_response("totally_unknown_tool_xyz"))
+            .expect(3)
+            .create_async()
+            .await;
+        let llm = OllamaLlmImpl::new(server.url(), "test-model")
+            .with_max_tool_rounds(2)
+            .with_retry_policy(fast_retry_policy());
+        let err = llm
+            .chat_with_tools(&[json!({"role": "user", "content": "hi"})], json!([]))
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("exceeded safety limit"), "got: {err}");
+        assert!(err.contains("rounds_used=3"), "got: {err}");
+        assert!(err.contains("max=2"), "got: {err}");
+        assert!(err.contains(&server.url()), "got: {err}");
+        m.assert_async().await;
+    }
+
+    #[tokio::test]
+    async fn chat_with_tools_empty_content_carries_raw_msg() {
+        crate::io::ollama::ensure_crypto_provider();
+        let mut server = mockito::Server::new_async().await;
+        let m = server
+            .mock("POST", "/api/chat")
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(
+                json!({"model": "test", "message": {"role": "assistant", "content": "", "thinking": "hmm"}})
+                    .to_string(),
+            )
+            .expect(1)
+            .create_async()
+            .await;
+        let llm =
+            OllamaLlmImpl::new(server.url(), "test-model").with_retry_policy(fast_retry_policy());
+        let err = llm
+            .chat_with_tools(&[json!({"role": "user", "content": "hi"})], json!([]))
+            .await
+            .unwrap_err()
+            .to_string();
+        // Distinguishable from the loop-limit error, and it carries the
+        // backend, the loop state, and the raw message that was discarded.
+        assert!(err.contains("empty content"), "got: {err}");
+        assert!(!err.contains("safety limit"), "got: {err}");
+        assert!(err.contains("rounds_used=0"), "got: {err}");
+        assert!(err.contains("raw_msg="), "got: {err}");
+        assert!(err.contains("hmm"), "got: {err}");
+        m.assert_async().await;
+    }
+
+    #[test]
+    fn default_tool_round_cap_is_25() {
+        // Task 425.3: the raised default must stay pinned — a future
+        // refactor that silently drops it back to 10 re-breaks every
+        // multi-message extraction job.
+        assert_eq!(DEFAULT_MAX_TOOL_ROUNDS, 25);
+        assert_eq!(MAX_TOOL_ROUNDS_LIMIT, 100);
     }
 }
