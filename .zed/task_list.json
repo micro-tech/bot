@@ -10912,6 +10912,63 @@
     ],
     "testStrategy": "Unit tests for the chosen fix (e.g. missing-sibling-dir detection and clone/pull of the hub tree in chat_mcp_install.rs, fixture-based, no network in tests); full lib + bin + integration suite green, clippy clean, rustfmt clean, BIN target compiles. Live R630 drill (Johns step, 427.4): re-run install.sh, confirm NO chat-mcp WARNING, confirm the installed binary is freshly built (timestamp), confirm Helix dispatches through it (a cobble-jr picker task round-trips); verify by reading the install output and the hub messages, never by the installer saying done.",
     "title": "Fix the Helix installer chat-mcp step: cargo build fails on missing hub-client path dependency"
+  },
+  {
+    "dependencies": [],
+    "description": "2026-12-06 live 422.7 drill: AccountHistory3.csv displayed in the Helix web UI with the Classification column reading Electronics &amp; Software and Food &amp; Dining instead of Electronics & Software and Food & Dining. Cosmetic only, the data is correct. Surveyed Dec 6 by Surveyor 1: this is NOT a Helix double-escape. The render chain carries raw strings end to end (parse_csv keeps raw text, page_rows puts raw strings into Rendered.table and render_table escapes only pipe for Markdown, display_file_json serializes via serde_json with no HTML escaping, GET /api/display passes it through, previewUpload builds the table with textContent, and git log -S amp over both files shows no escaping code ever existed in the display path; the live R630 index.html is identical to the sandbox copy, no commits to it between 9db695c and HEAD). The entities are in the file itself: Johns paste of the same CSV into the Muse chat at 00:41 EST, before Helix ever touched it, also showed Electronics &amp; Software. The bank export HTML-escapes its Classification values, and Helix displayed the file faithfully. Fix: decode HTML entities once at render time in the display path so pre-escaped bank exports read correctly. Priority low.",
+    "details": "Survey (Surveyor 1, Dec 6 00:45 EST, main checkout ~/workspace/bot-repo, base df6fbb5). 1. Server, src/tools/file_display.rs (898 lines): parse_csv (~line 169) splits fields with no escaping; render_table (~line 238) escapes only pipe to backslash-pipe and newlines to spaces; page_rows (~line 590) builds page_table from the raw rows and sets both content (render_table output) and table (raw rows); display_file_json (~line 726) serializes with serde_json json!, which does not HTML-escape ampersands. No html_escape or entity handling anywhere in the file. 2. Endpoint, src/io/web_server/mod.rs display_file_handler (~line 2668): passes display_file_json straight to Json, no transform. 3. UI, src/io/web_server/static/index.html previewUpload (~line 2685): fetches GET /api/display, builds a real table from j.table with el.textContent = String(cell), and appends the Page X of Y line with textContent. The only escape helper in the file is supportEsc (~line 1849, support panel only, never called on display cells). Chat messages (appendChat ~line 2875) also use textContent. 4. Version check: git log 9db695c..HEAD -- src/io/web_server/static/index.html is empty, so the live R630 file is the surveyed file; git log -S amp over the two display files returns nothing. 5. Decisive evidence: Johns 00:41 EST paste of AccountHistory3.csv in the Muse chat showed Electronics &amp; Software in the raw pasted text, before any Helix upload. Conclusion: the bank CSV itself carries &amp; in Classification values; Helix is faithful. Fix direction (Ranger picks the exact spot, lean is page_rows): add a small decode_html_entities step applied to cell strings once, before render_table, covering &amp; &lt; &gt; &quot; &#39; and numeric entities (&#NNN; and &#xHH;). Ordering matters: decode first, then the pipe escape in render_table, so a decoded &#124; (pipe) still gets escaped and cannot break the table. Both outputs benefit because page_rows feeds content and table from the same page_table. Safety: decoded text still lands via textContent in the UI and stays plain text in the model Markdown content, so no HTML injection is introduced; never switch the UI to innerHTML for this. Out of scope: the finance receipt pipeline (receipt_ingest.py / parse_receipts) reads Gmail, not this CSV, so it does not need the decode; if a bank CSV is ever ingested there, that is a separate task.",
+    "id": 428,
+    "priority": "low",
+    "status": "pending",
+    "subtasks": [
+      {
+        "id": "428.1",
+        "status": "done",
+        "title": "Survey: trace the CSV display chain (parse_csv, page_rows, display_file_json, /api/display, previewUpload) and prove the entities come from the bank file, not Helix escaping (Surveyor 1, Dec 6)"
+      },
+      {
+        "dependencies": [
+          "428.1"
+        ],
+        "id": "428.2",
+        "status": "pending",
+        "title": "Fix: decode HTML entities once at render in page_rows (decode before the pipe escape), covering &amp; &lt; &gt; &quot; &#39; and numeric entities"
+      },
+      {
+        "dependencies": [
+          "428.2"
+        ],
+        "id": "428.3",
+        "status": "pending",
+        "title": "Live R630 drill (Johns step): re-upload AccountHistory3.csv after the fix lands, confirm Electronics & Software renders with a plain ampersand"
+      },
+      {
+        "dependencies": [
+          "428.2"
+        ],
+        "id": "428.4",
+        "status": "pending",
+        "title": "Error checking: malformed entities (bare &, unknown &foo;, truncated &#) pass through unchanged, never error or panic; oversize and traversal rules unchanged"
+      },
+      {
+        "dependencies": [
+          "428.2"
+        ],
+        "id": "428.5",
+        "status": "pending",
+        "title": "Cargo test coverage: renderer unit tests (cells with &amp; &lt; &gt; &quot; &#39; &#124; and numeric entities decode, pipe still escaped after decode, unknown entities untouched)"
+      },
+      {
+        "dependencies": [
+          "428.2"
+        ],
+        "id": "428.6",
+        "status": "pending",
+        "title": "Documentation: decode step and decode-before-pipe-escape ordering recorded in code comments in file_display.rs"
+      }
+    ],
+    "testStrategy": "Unit tests for entity decoding (named + numeric entities, pipe-after-decode, unknown entities untouched, malformed entities pass through); full lib + bin + integration suite green, clippy clean, rustfmt clean, BIN target compiles. Live R630 drill (Johns step, 428.3): re-upload AccountHistory3.csv, confirm the Classification column reads Electronics & Software with a plain ampersand; verify by looking at the UI table, never by the backend saying done.",
+    "title": "CSV display shows bank HTML entities literally (&amp; instead of &)"
   }
   ]
 }
