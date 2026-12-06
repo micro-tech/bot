@@ -7069,38 +7069,38 @@
       "id": 340,
       "title": "Artifact retention: cap artifacts dir (nightly cleanup)",
       "description": "Later task (NOT in the morning-PR critical path): artifacts/ grows without bound since every chart/map is a file. Add a nightly cleanup that deletes artifacts older than 30 days (or keeps the newest 100, whichever is smaller) and logs the count.",
-      "status": "pending",
+      "status": "done",
       "dependencies": [
         335
       ],
       "priority": "medium",
-      "details": "Reuse the nightly_maintenance seeded routine (task 314). Config: [artifacts] max_age_days = 30, max_files = 100 (defaults; 0 = keep forever). Never delete files younger than max_age; log deletions. Unit test with a temp dir (old file deleted, new file kept, cap respected).",
+      "details": "Reuse the nightly_maintenance seeded routine (task 314). Config: [artifacts] max_age_days = 30, max_files = 100 (defaults; 0 = keep forever). Never delete files younger than max_age; log deletions. Unit test with a temp dir (old file deleted, new file kept, cap respected). RESOLVED Dec 6 (Ranger, batch commit): new src/config/artifacts.rs (ArtifactsConfig, [artifacts] max_age_days=30 / max_files=100, 0=keep forever) loaded in main.rs; prune_artifacts_dir in src/tools/file_tools.rs hooked into Cpu::nightly_maintenance (prunes runtime_dir/artifacts, logs counts when deletions > 0, logs failures); [artifacts] section added to example.config.toml. Semantics resolved: retained = younger than max_age AND among the newest max_files (description's 'whichever is smaller'); the age pass alone never deletes a young file, the cap only ever deletes the oldest files. Missing dir prunes to zero stats (fail-soft); files whose mtime cannot be read are kept; subdirs are skipped; a failed removal counts the file as kept. CAVEAT: write_artifact_file writes CWD-relative artifacts/ while the prune resolves against runtime_dir; they coincide in production (WorkingDirectory=/home/cobble/helix). Cpu::new grew an 8th param, which tripped clippy::too_many_arguments, so its params are now bundled in a CpuArgs struct (same rule task 389 applied elsewhere; no allow added). Tests: 4 prune unit tests + 2 config tests + 1 nightly-routine wiring test, all green; clippy -D warnings clean; fmt clean.",
       "subtasks": [
         {
           "id": "340.1",
-          "status": "pending",
+          "status": "done",
           "title": "Cleanup routine + config knobs + logging"
         },
         {
           "id": "340.2",
-          "status": "pending",
+          "status": "done",
           "title": "Unit test with temp dir (old deleted, new kept, cap respected)"
         },
         {
           "id": "340.3",
-          "status": "pending",
+          "status": "done",
           "title": "Error checking: backfilled by M29 (task-list hygiene)"
         },
         {
           "dependencies": ["340.3"],
           "id": "340.4",
-          "status": "pending",
+          "status": "done",
           "title": "Cargo test coverage: backfilled by M29 (task-list hygiene)"
         },
         {
           "dependencies": ["340.4"],
           "id": "340.5",
-          "status": "pending",
+          "status": "done",
           "title": "Documentation: backfilled by M29 (task-list hygiene)"
         }
       ],

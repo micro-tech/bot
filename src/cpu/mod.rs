@@ -63,6 +63,9 @@ where
     pub personality: String,
     pub reasoning: Option<ReasoningEngine>,
     pub reasoning_config: crate::config::reasoning::ReasoningConfig,
+    /// Artifact retention knobs (task 340): `[artifacts] max_age_days` /
+    /// `max_files`, loaded in main.rs like `reasoning_config`.
+    pub artifacts_config: crate::config::artifacts::ArtifactsConfig,
     pub router_config: RouterConfig,
     pub health_store: Option<HealthStore>,
     /// Directory of the config file Helix actually loaded (task 188).
@@ -112,21 +115,30 @@ where
     }
 }
 
+/// Arguments for `Cpu::new`, bundled (task 340: the 8th parameter
+/// tripped `clippy::too_many_arguments`, so the params travel as one
+/// struct — the same rule task 389 applied to the other long signatures).
+pub struct CpuArgs<L>
+where
+    L: ReflectionLlm + Send + Sync,
+{
+    pub memory: MemoryManager,
+    pub skills: Box<dyn SkillInterface>,
+    pub llm: L,
+    pub bus: Arc<Bus>,
+    pub hyevo: HyEvoIntegration<L>,
+    pub manifest_path: String,
+    pub reasoning_config: crate::config::reasoning::ReasoningConfig,
+    pub artifacts_config: crate::config::artifacts::ArtifactsConfig,
+}
+
 impl<L> Cpu<L>
 where
     L: ReflectionLlm + LlmInterface + Send + Sync + 'static,
 {
-    pub fn new(
-        memory: MemoryManager,
-        skills: Box<dyn SkillInterface>,
-        llm: L,
-        bus: Arc<Bus>,
-        hyevo: HyEvoIntegration<L>,
-        manifest_path: &str,
-        reasoning_config: crate::config::reasoning::ReasoningConfig,
-    ) -> std::io::Result<Self> {
+    pub fn new(args: CpuArgs<L>) -> std::io::Result<Self> {
         // Load the system manifest from disk
-        let manifest = SystemManifest::load(manifest_path)?;
+        let manifest = SystemManifest::load(&args.manifest_path)?;
 
         // Load router configuration at startup (non-fatal)
         let router_config = match std::fs::read_to_string("router.toml") {
@@ -160,20 +172,21 @@ where
         Ok(Self {
             state: AgentState::new(),
             heartbeat_state: Arc::new(std::sync::Mutex::new(HeartbeatState::new())),
-            memory,
-            skills,
-            llm,
-            bus,
-            hyevo,
+            memory: args.memory,
+            skills: args.skills,
+            llm: args.llm,
+            bus: args.bus,
+            hyevo: args.hyevo,
             manifest,
             personality: "neutral".to_string(),
             reasoning: None,
-            reasoning_config,
+            reasoning_config: args.reasoning_config,
+            artifacts_config: args.artifacts_config,
             router_config,
             health_store,
             // The manifest is loaded from <runtime_dir>/system_manifest.md
             // (task 188/199), so its parent IS the runtime dir.
-            runtime_dir: std::path::Path::new(manifest_path)
+            runtime_dir: std::path::Path::new(&args.manifest_path)
                 .parent()
                 .filter(|p| !p.as_os_str().is_empty())
                 .map(|p| p.to_path_buf())
@@ -1398,6 +1411,30 @@ where
             }
         }
 
+        // Task 340: prune the artifacts dir (30 days / newest 100 by
+        // default). Paths resolve against the runtime dir, like the log
+        // cleanup above — never the process CWD. (Note: create_artifact
+        // itself writes CWD-relative `artifacts/`; in production the
+        // service WorkingDirectory IS the runtime dir, so they agree.)
+        let artifacts_dir = self.runtime_dir.join("artifacts");
+        match crate::tools::file_tools::prune_artifacts_dir(
+            &artifacts_dir,
+            self.artifacts_config.max_age_days,
+            self.artifacts_config.max_files,
+        ) {
+            Ok(stats) if stats.deleted_age + stats.deleted_cap > 0 => {
+                log_to_file(&format!(
+                    "Nightly maintenance: pruned {} artifact(s) ({} by age, {} over cap), {} kept",
+                    stats.deleted_age + stats.deleted_cap,
+                    stats.deleted_age,
+                    stats.deleted_cap,
+                    stats.kept
+                ));
+            }
+            Ok(_) => {}
+            Err(e) => log_to_file(&format!("Nightly maintenance: artifact prune failed: {e}")),
+        }
+
         // Backup manifest
         let backups_dir = self.runtime_dir.join("backups");
         let backup_path =
@@ -2284,15 +2321,16 @@ mod heartbeat_tests {
 
         let llm = DummyLlm;
         let hyevo = HyEvoIntegration::new(HyEvoEngine::new(llm.clone()));
-        Cpu::new(
-            MemoryManager::new(100, 50),
-            Box::new(SkillRegistry::new()),
+        Cpu::new(CpuArgs {
+            memory: MemoryManager::new(100, 50),
+            skills: Box::new(SkillRegistry::new()),
             llm,
-            Arc::new(Bus::new()),
+            bus: Arc::new(Bus::new()),
             hyevo,
-            manifest_path.to_str().unwrap(),
-            crate::config::reasoning::ReasoningConfig::default(),
-        )
+            manifest_path: manifest_path.to_str().unwrap().to_string(),
+            reasoning_config: crate::config::reasoning::ReasoningConfig::default(),
+            artifacts_config: crate::config::artifacts::ArtifactsConfig::default(),
+        })
         .expect("test Cpu construction must succeed")
     }
 
@@ -2545,15 +2583,16 @@ mod nightly_tests {
 
         let llm = DummyLlm;
         let hyevo = HyEvoIntegration::new(HyEvoEngine::new(llm.clone()));
-        let cpu = Cpu::new(
-            MemoryManager::new(100, 50),
-            Box::new(SkillRegistry::new()),
+        let cpu = Cpu::new(CpuArgs {
+            memory: MemoryManager::new(100, 50),
+            skills: Box::new(SkillRegistry::new()),
             llm,
-            Arc::new(Bus::new()),
+            bus: Arc::new(Bus::new()),
             hyevo,
-            manifest_path.to_str().unwrap(),
-            crate::config::reasoning::ReasoningConfig::default(),
-        )
+            manifest_path: manifest_path.to_str().unwrap().to_string(),
+            reasoning_config: crate::config::reasoning::ReasoningConfig::default(),
+            artifacts_config: crate::config::artifacts::ArtifactsConfig::default(),
+        })
         .expect("test Cpu construction must succeed");
         assert_eq!(
             cpu.runtime_dir, dir,
@@ -2643,6 +2682,36 @@ mod nightly_tests {
             .flatten()
             .collect();
         assert!(!backups.is_empty(), "a manifest backup must be written");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // ── Task 340: nightly maintenance prunes old artifacts ────────────
+
+    #[tokio::test]
+    async fn nightly_maintenance_routine_prunes_old_artifacts() {
+        // GIVEN a scratch runtime dir with a 31-day-old artifact and a
+        // fresh artifact (default config: 30 days / 100 files):
+        let (mut cpu, dir) = test_cpu();
+        let artifacts = dir.join("artifacts");
+        std::fs::create_dir_all(&artifacts).unwrap();
+        let old_path = artifacts.join("old.svg");
+        let fresh_path = artifacts.join("fresh.svg");
+        std::fs::write(&old_path, "old\n").unwrap();
+        std::fs::write(&fresh_path, "fresh\n").unwrap();
+        let thirty_one_days_ago =
+            std::time::SystemTime::now() - std::time::Duration::from_secs(31 * 24 * 3600);
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&old_path)
+            .unwrap()
+            .set_times(std::fs::FileTimes::new().set_modified(thirty_one_days_ago))
+            .unwrap();
+        // WHEN the seeded nightly routine fires:
+        cpu.handle_routine_run("nightly_maintenance", "Nightly log maintenance")
+            .await;
+        // THEN the old artifact is gone and the fresh one survives:
+        assert!(!old_path.exists(), "old artifact must be pruned");
+        assert!(fresh_path.exists(), "fresh artifact must survive");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

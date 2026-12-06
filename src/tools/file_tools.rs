@@ -267,6 +267,84 @@ pub fn create_artifact(args: &Value) -> String {
     }
 }
 
+/// Outcome counts for an artifact prune (task 340).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct PruneStats {
+    /// Files deleted because they were older than `max_age_days`.
+    pub deleted_age: usize,
+    /// Files deleted because the dir held more than `max_files`.
+    pub deleted_cap: usize,
+    /// Files left in the dir.
+    pub kept: usize,
+}
+
+/// Prune the artifacts dir (task 340): delete files older than
+/// `max_age_days` (0 = keep forever), then, if more than `max_files`
+/// remain (0 = no cap), delete the oldest beyond the newest `max_files`.
+/// Retention is "younger than max_age AND among the newest max_files":
+/// the age branch alone never deletes a young file, and the cap only
+/// ever deletes the oldest files in the dir. Subdirectories are left
+/// alone (artifacts are flat files); files whose mtime cannot be read
+/// are kept (never delete when uncertain); a missing dir prunes to
+/// zero stats instead of erroring, so the nightly routine stays
+/// fail-soft before the first artifact exists.
+pub fn prune_artifacts_dir(
+    dir: &Path,
+    max_age_days: u64,
+    max_files: usize,
+) -> std::io::Result<PruneStats> {
+    let mut stats = PruneStats::default();
+    let Ok(entries) = fs::read_dir(dir) else {
+        return Ok(stats);
+    };
+    let mut files: Vec<(PathBuf, std::time::SystemTime)> = Vec::new();
+    for entry in entries.flatten() {
+        let Ok(ft) = entry.file_type() else {
+            continue;
+        };
+        if !ft.is_file() {
+            continue;
+        }
+        let path = entry.path();
+        // No mtime -> treat as young (keep); never delete when uncertain.
+        let mtime = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .unwrap_or(std::time::SystemTime::now());
+        files.push((path, mtime));
+    }
+    let now = std::time::SystemTime::now();
+    let cutoff = (max_age_days > 0).then(|| {
+        now.checked_sub(std::time::Duration::from_secs(max_age_days * 24 * 3600))
+            .unwrap_or(std::time::SystemTime::UNIX_EPOCH)
+    });
+    // Age pass: delete everything older than the cutoff.
+    let mut survivors: Vec<(PathBuf, std::time::SystemTime)> = Vec::new();
+    for (path, mtime) in files {
+        let old = cutoff.is_some_and(|c| mtime < c);
+        if old && fs::remove_file(&path).is_ok() {
+            stats.deleted_age += 1;
+            continue;
+        }
+        // Not old, or removal failed: the file stays, count it as kept.
+        survivors.push((path, mtime));
+    }
+    // Cap pass: keep only the newest `max_files` survivors.
+    if max_files > 0 && survivors.len() > max_files {
+        survivors.sort_by_key(|(_, mtime)| *mtime);
+        let excess = survivors.len() - max_files;
+        for (path, _) in survivors.drain(..excess) {
+            if fs::remove_file(&path).is_ok() {
+                stats.deleted_cap += 1;
+            } else {
+                stats.kept += 1;
+            }
+        }
+    }
+    stats.kept += survivors.len();
+    Ok(stats)
+}
+
 /// Escape text for embedding in SVG/XML element content or attributes.
 fn xml_escape(s: &str) -> String {
     s.replace('&', "&amp;")
@@ -1598,5 +1676,117 @@ mod tests {
         assert!(!svg.contains("<script>"), "raw script tag must not appear");
         assert!(svg.contains("&lt;script&gt;"), "must be escaped");
         assert!(svg.contains("Map &lt;&amp;&gt;"), "title must be escaped");
+    }
+
+    // ── Task 340: artifact retention ──────────────────────────────────
+
+    fn prune_tree(tag: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("helix-prune-test-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn backdate(path: &Path, days_ago: u64) {
+        let when =
+            std::time::SystemTime::now() - std::time::Duration::from_secs(days_ago * 24 * 3600);
+        fs::OpenOptions::new()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_times(fs::FileTimes::new().set_modified(when))
+            .unwrap();
+    }
+
+    #[test]
+    fn prune_artifacts_deletes_old_and_keeps_new() {
+        // GIVEN a dir with a 31-day-old file and a fresh file:
+        let dir = prune_tree("age");
+        let _guard = Cleanup::new(|| {
+            let _ = fs::remove_dir_all(&dir);
+        });
+        let old = dir.join("old.svg");
+        let fresh = dir.join("fresh.svg");
+        fs::write(&old, b"old").unwrap();
+        fs::write(&fresh, b"fresh").unwrap();
+        backdate(&old, 31);
+        // WHEN pruning at 30 days with no cap:
+        let stats = prune_artifacts_dir(&dir, 30, 0).expect("prune runs");
+        // THEN the old file is gone, the fresh file survives:
+        assert_eq!(stats.deleted_age, 1);
+        assert_eq!(stats.deleted_cap, 0);
+        assert_eq!(stats.kept, 1);
+        assert!(!old.exists(), "old file must be deleted");
+        assert!(fresh.exists(), "fresh file must survive");
+    }
+
+    #[test]
+    fn prune_artifacts_cap_keeps_newest() {
+        // GIVEN 4 fresh files and a cap of 2:
+        let dir = prune_tree("cap");
+        let _guard = Cleanup::new(|| {
+            let _ = fs::remove_dir_all(&dir);
+        });
+        let mut paths = Vec::new();
+        for i in 0..4 {
+            let p = dir.join(format!("f{i}.svg"));
+            fs::write(&p, b"x").unwrap();
+            // Distinct mtimes, oldest first.
+            backdate(&p, 4 - i as u64);
+            paths.push(p);
+        }
+        // WHEN pruning with no age limit and max_files = 2:
+        let stats = prune_artifacts_dir(&dir, 0, 2).expect("prune runs");
+        // THEN the 2 newest remain, the 2 oldest are cap-deleted:
+        assert_eq!(stats.deleted_age, 0);
+        assert_eq!(stats.deleted_cap, 2);
+        assert_eq!(stats.kept, 2);
+        assert!(!paths[0].exists() && !paths[1].exists());
+        assert!(paths[2].exists() && paths[3].exists());
+    }
+
+    #[test]
+    fn prune_artifacts_zero_knobs_and_missing_dir_keep_everything() {
+        // GIVEN a dir with one file:
+        let dir = prune_tree("zero");
+        let _guard = Cleanup::new(|| {
+            let _ = fs::remove_dir_all(&dir);
+        });
+        let p = dir.join("keep.svg");
+        fs::write(&p, b"x").unwrap();
+        // WHEN both knobs are 0 (keep forever):
+        let stats = prune_artifacts_dir(&dir, 0, 0).expect("prune runs");
+        // THEN nothing is deleted (the one file is kept):
+        assert_eq!(stats.deleted_age, 0);
+        assert_eq!(stats.deleted_cap, 0);
+        assert_eq!(stats.kept, 1);
+        assert!(p.exists());
+        // AND a missing dir prunes to zero stats instead of erroring:
+        let missing = dir.join("no-such-dir");
+        let stats = prune_artifacts_dir(&missing, 30, 100).expect("prune runs");
+        assert_eq!(stats, PruneStats::default());
+    }
+
+    #[test]
+    fn prune_artifacts_leaves_subdirectories_alone() {
+        // GIVEN a subdir (old mtime) holding a file:
+        let dir = prune_tree("subdir");
+        let _guard = Cleanup::new(|| {
+            let _ = fs::remove_dir_all(&dir);
+        });
+        let sub = dir.join("nested");
+        fs::create_dir_all(&sub).unwrap();
+        let inner = sub.join("inner.svg");
+        fs::write(&inner, b"x").unwrap();
+        // (No backdating: a directory cannot be opened for write on
+        // Linux, and the prune only ever looks at file mtimes anyway.)
+        // WHEN pruning at 30 days:
+        let stats = prune_artifacts_dir(&dir, 30, 0).expect("prune runs");
+        // THEN the subdir (and its contents) survive — only flat files
+        // are pruned:
+        assert_eq!(stats.deleted_age, 0);
+        assert!(sub.exists());
+        assert!(inner.exists());
     }
 }

@@ -401,16 +401,18 @@ async fn run_helix() {
             llm.clone(),
         ));
         let reasoning_config = config::reasoning::ReasoningConfig::load_from_toml(&config_str);
+        let artifacts_config = config::artifacts::ArtifactsConfig::load_from_toml(&config_str);
 
-        match cpu::Cpu::new(
+        match cpu::Cpu::new(cpu::CpuArgs {
             memory,
             skills,
             llm,
-            bus.clone(),
+            bus: bus.clone(),
             hyevo,
-            &manifest_path_str,
+            manifest_path: manifest_path_str.clone(),
             reasoning_config,
-        ) {
+            artifacts_config,
+        }) {
             Ok(cpu) => {
                 // Task 315: the heartbeat loop locks ONLY the shared
                 // heartbeat state, never the Cpu mutex — a routine
