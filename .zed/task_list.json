@@ -11035,6 +11035,89 @@
     ],
     "testStrategy": "Unit tests for upload-context injection (record present after upload, path confined, stale pruning, no leak of absolute paths); full lib + bin + integration suite green, clippy clean, rustfmt clean, BIN target compiles. Live R630 drill (Johns step, 429.4): upload AccountHistory3.csv, ask the server backend for the largest debit in November, confirm $663.70 Select Portfolio 11/5 with no re-upload; verify by reading the reply, never by the backend saying done.",
     "title": "Server backend cannot find an uploaded file when answering questions about it (no upload context reaches the model)"
-  }
+  },
+    {
+      "dependencies": [],
+      "description": "FEATURE (John, 2026-12-06 01:01 EST): some time, low priority - he wants a different voice for each agent, so the voice server knows who is calling and can reply with a custom voice per agent (each crew member / backend gets its own voice). Possibly add voice cloning later so each agent can have a cloned voice. The TTS request today carries no caller identity at all: the browser sends {text} only, Helix forwards {model, input, voice, response_format} with the single global default voice M1. The voice override already reaches the server (proven by test), so per-agent voices are a Helix-side mapping job plus confirming which presets the live voice box actually offers; cloning is a separate later-phase question about the voice-box engine.",
+      "details": "Survey (Surveyor 1, Dec 6 01:02 EST, main checkout ~/workspace/bot-repo, base 32f590a). 1. Current TTS path, Helix side only: browser speakText(text) (src/io/web_server/static/index.html:2258) POSTs /api/voice/speak with body {text} only - no voice, no agent/backend identity. It is called from the speak button on agent replies (index.html:2992) and autoplay (index.html:3008). The message renderer HAS the reply sender (the backend/agent name shown in chat) at both call sites - it is just never passed to speakText. 2. Helix proxy voice_speak (src/io/web_server/mod.rs:2447) accepts {text, voice?} and calls voice::speak(cfg, text, req.voice). 3. Voice client speak (src/voice/client.rs) POSTs {base}/v1/audio/speech with {model: supertonic-tts, input, voice, response_format: wav}; voice defaults to cfg.default_voice (M1). The voice override already flows end to end - test speak_voice_override_reaches_server proves F1 reaches the server - the browser just never sends one. 4. Config [voice] (src/voice/config.rs) has a single global default_voice (M1); no per-agent mapping exists. 5. No caller identity exists anywhere in the chain: no agent/speaker/backend field in the browser request, the Helix proxy, or the voice-box request. The voice box only ever sees a preset name in voice. 6. Voice box is audiocpp_server on 192.168.1.142:8081, a separate codebase (audio.cpp server, NOT in this repo) - Helix cannot change what presets exist or add cloning; that is server-side. 7. Cheapest fix direction (Helix-side only, no voice-box change): browser passes the reply sender with the speak request, Helix maps agent to voice preset via a new [voice] config map with default_voice fallback for unknown agents, the existing voice field carries it to the server. Works as long as the wanted presets exist on the box - hence subtask 430.4 to confirm the live preset list first. 8. Voice cloning: supertonic-tts as configured is a fixed-preset model; cloning needs an engine that supports reference audio / speaker embeddings plus per-agent samples plus server-side support. Recorded as later-phase research only (430.9) - do not promise it.",
+      "id": 430,
+      "priority": "low",
+      "status": "pending",
+      "subtasks": [
+        {
+          "dependencies": [],
+          "id": "430.1",
+          "status": "done",
+          "title": "Survey: trace the TTS request path (browser speakText, /api/voice/speak proxy, voice client, voice-box endpoint, config); confirm no caller identity flows today and the voice override already reaches the server"
+        },
+        {
+          "dependencies": [
+            "430.1"
+          ],
+          "id": "430.2",
+          "status": "pending",
+          "title": "Design the per-agent voice mapping: config shape for agent-to-voice presets (four picker backends plus crew sub-agents), unknown-agent fallback to default_voice, where the map lives ([voice] section)"
+        },
+        {
+          "dependencies": [
+            "430.2"
+          ],
+          "id": "430.3",
+          "status": "pending",
+          "title": "Build (Helix side, no voice-box change): browser passes the reply sender/agent with the speak request, proxy resolves agent to voice preset via the map, existing voice field carries it to the server"
+        },
+        {
+          "dependencies": [
+            "430.1"
+          ],
+          "id": "430.4",
+          "status": "pending",
+          "title": "Voice-box preset check: confirm which voice presets the live audiocpp_server offers and whether unknown voice values are rejected or ignored; record the available preset list (server-side research, no Helix code)"
+        },
+        {
+          "dependencies": [
+            "430.3",
+            "430.4"
+          ],
+          "id": "430.5",
+          "status": "pending",
+          "title": "Live R630 drill (Johns step): speak a reply from two different backends, confirm distinct voices by ear"
+        },
+        {
+          "dependencies": [
+            "430.3"
+          ],
+          "id": "430.6",
+          "status": "pending",
+          "title": "Error checking: unknown agent falls back to default_voice (never errors the speak), unknown preset surfaces a structured error (no silent wrong voice), request validation unchanged (empty/too-long text still rejected)"
+        },
+        {
+          "dependencies": [
+            "430.3"
+          ],
+          "id": "430.7",
+          "status": "pending",
+          "title": "Cargo test coverage: unit tests for agent-to-voice mapping (known agent, unknown agent fallback, empty map), proxy voice resolution, mock voice-box asserting the voice value reaches the server"
+        },
+        {
+          "dependencies": [
+            "430.3"
+          ],
+          "id": "430.8",
+          "status": "pending",
+          "title": "Documentation: per-agent voice mapping and request flow recorded in code comments (voice config, speak proxy, browser speakText)"
+        },
+        {
+          "dependencies": [
+            "430.4"
+          ],
+          "id": "430.9",
+          "status": "pending",
+          "title": "Voice cloning feasibility (later phase, research only): check whether audiocpp_server / supertonic-tts supports speaker cloning or reference-audio voices at all, what samples and server changes it would need; no build until the research says the engine supports it - do not promise cloning"
+        }
+      ],
+      "testStrategy": "Unit tests for the agent-to-voice mapping (known agent, unknown agent fallback to default_voice, empty map) and the speak proxy; mock voice-box asserting the voice value reaches the server. Full lib + bin + integration suite green, clippy clean, rustfmt clean, BIN target compiles. Live R630 drill (Johns step, 430.5): speak a reply from two different backends, confirm distinct voices by ear; verify by listening, never by the backend saying done.",
+      "title": "Different voice per agent for TTS (caller identity reaches the voice server, custom reply voice per agent)"
+    }
   ]
 }
