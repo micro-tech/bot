@@ -11394,6 +11394,48 @@
       ],
       "testStrategy": "Unit tests for the close/park state machine (disabled routine writes no ledger entry, phase-0 cycle writes exactly one entry, kill switches still abort first) and the ledger append path. Full lib + bin + integration suite green, clippy clean, rustfmt clean, BIN target compiles. Live R630 step (Johns call, 434.5): run the ledger check, then either enable the routine (close path) or park per the verdict; record which end state was chosen.",
       "title": "Self-improve loop: close the first cycle or park it honestly (routine ships disabled, no ledger entry has ever been written)"
+    },
+    {
+      "dependencies": [],
+      "description": "John, Dec 6 09:46 EST: ./install.sh takes a long time building. He walks away to another page or window and misses the last line asking for the sudo password - it times out on him. Ask: can install.sh ask for the password (or require sudo) at the START instead of at the end? Survey found the installer binary already prompts ONCE for sudo at its own start (src/bin/installer.rs:39-55, re-exec under sudo if not root), but the binary only runs AFTER install.sh's long cargo build, so the prompt lands at the end of the run when John has walked away. There is no install.sh in the bot repo (not tracked, no history) - it is a local R630 wrapper that does git pull + cargo build + runs the installer binary. sudo timestamp timeout is 15 minutes (sudo -V), so a bare upfront sudo -v alone is NOT enough - the build outlasts it. Fix direction: sudo -v at the top of install.sh plus a background keep-alive loop (sudo -n true every 60s, killed on exit via trap) so the credential survives the build and the prompt happens while John is watching.",
+      "details": "Survey (Surveyor 1, Dec 6 09:47 EST, main checkout ~/workspace/bot-repo, base 63e53c7). 1. install.sh location: NOT in the repo. Verified: no install.sh tracked (git ls-files), none in history (git log --all -- *install.sh* empty), none on disk outside target/.git. Task 427 details already recorded this: the R630 install.sh drives the installer binary. Presumed location /home/cobble/helix/install.sh on the R630 - Ranger must confirm the actual content and path on the R630 first; the sandbox cannot see it. 2. Sudo flow today: src/bin/installer.rs:39-55 re-execs under sudo if not root, printing Not running as root - requesting sudo privileges... and You should only be prompted for your password once. That prompt is at the BINARY start, but the binary starts only after install.sh finishes git pull + cargo build --release (the installer itself never runs cargo build - the only cargo build mention in installer.rs:257 is an error-message hint). So the one sudo prompt lands at the end of a long run, when John has walked away. 3. Timeouts (sandbox sudo -V, same sudo build family as Ubuntu/R630): authentication timestamp timeout 15.0 minutes; password prompt timeout 0.0 minutes (no prompt timeout compiled in). Consequence: a bare sudo -v at script start expires mid-build, so the late prompt returns anyway - the keep-alive loop is required, not optional. The exact timeout John hit is UNCONFIRMED from the sandbox (prompt timeout 0 here means the R630 side differs: /etc/sudoers passwd_timeout override, or his terminal/SSH session timing out while he is away) - 435.2 verifies sudo -V and /etc/sudoers on the R630 before building. 4. No duplicate: no task in the list covers install.sh sudo timing (grep for sudo -v, keep-alive, passwd_timeout, timestamp_timeout: no matches; task 398 M8 Installer + git robustness is done and covers the Windows sudo re-exec recursion and other installer robustness, not prompt timing). 5. Alternatives considered: (A, picked) sudo -v upfront + keep-alive loop - smallest change, prompt while the user watches, credential survives the build. (B) Run all of install.sh under sudo from the start - REJECTED: cargo build and git then run as root, build artifacts and configs end up root-owned, worse than targeted sudo. (C) NOPASSWD sudoers entry for the installer commands - REJECTED: weakens security for a problem a keep-alive solves, would need Johns explicit call. (D) Move the cargo build inside the installer binary so its early sudo re-exec covers everything - REJECTED: big restructure, and the binary runs as root after re-exec so the build-as-root problem from (B) returns. 6. Decision point for 435.2: install.sh is not tracked in the repo. Either bring it into the repo (Johns call - it holds R630 paths) and fix it there, or apply the edit directly on the R630 and keep it local - record which was chosen in the commit message.",
+      "id": 435,
+      "priority": "medium",
+      "status": "pending",
+      "subtasks": [
+        {
+          "id": "435.1",
+          "status": "done",
+          "title": "Survey: install.sh sudo flow, late prompt site, sudo timeouts (Surveyor 1, Dec 6)"
+        },
+        {
+          "id": "435.2",
+          "status": "pending",
+          "title": "Build: sudo -v upfront + keep-alive loop in install.sh; settle where install.sh lives (repo vs R630-local) and verify R630 sudo timeouts first"
+        },
+        {
+          "id": "435.3",
+          "status": "pending",
+          "title": "Live R630 drill (Johns step): run install.sh, walk away during the build, confirm no late sudo prompt blocks it"
+        },
+        {
+          "id": "435.4",
+          "status": "pending",
+          "title": "Error checking"
+        },
+        {
+          "id": "435.5",
+          "status": "pending",
+          "title": "Cargo test coverage"
+        },
+        {
+          "id": "435.6",
+          "status": "pending",
+          "title": "Documentation"
+        }
+      ],
+      "testStrategy": "Shell-level verification (this fix is a shell wrapper change, not Rust): shellcheck clean on install.sh if available; a timing dry-run proving the keep-alive holds the sudo timestamp across a sleep longer than 15 minutes (sudo -n true still succeeds, no re-prompt); full lib + bin + integration suite green if any Rust code is touched, clippy clean, rustfmt clean, BIN target compiles. Live R630 drill (Johns step, 435.3): run install.sh, walk away during the build, confirm the install completes with no late sudo prompt; verify by reading the install output, never by the installer saying done.",
+      "title": "install.sh sudo password prompt comes only after the long build - ask upfront at script start"
     }
   ]
 }
