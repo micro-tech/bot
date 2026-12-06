@@ -165,7 +165,6 @@ pub fn scan_project(
 }
 
 /// Walks a local (or mounted) directory. Respects include/exclude globs at a basic level.
-#[allow(clippy::too_many_arguments)]
 fn walk_local_directory(
     base_path: &str,
     max_depth: usize,
@@ -205,21 +204,29 @@ fn walk_local_directory(
         true
     }
 
-    fn walk(
-        dir: &Path,
+    /// Read-only inputs for the recursive `walk` below (task 389: bundling
+    /// them keeps `walk` under clippy's 7-argument limit without an allow —
+    /// the outer `#[allow]` used to suppress this lint for the nested fn).
+    #[derive(Clone, Copy)]
+    struct WalkArgs<'a> {
+        dir: &'a Path,
         current_depth: usize,
         max_depth: usize,
-        include: &Option<Vec<String>>,
-        exclude: &Option<Vec<String>>,
+        include: &'a Option<Vec<String>>,
+        exclude: &'a Option<Vec<String>>,
+    }
+
+    fn walk(
+        args: WalkArgs<'_>,
         tree: &mut Vec<Value>,
         file_count: &mut usize,
         dir_count: &mut usize,
     ) {
-        if current_depth > max_depth {
+        if args.current_depth > args.max_depth {
             return;
         }
 
-        if let Ok(entries) = fs::read_dir(dir) {
+        if let Ok(entries) = fs::read_dir(args.dir) {
             for entry in entries.flatten() {
                 let path = entry.path();
                 let name = path
@@ -228,12 +235,12 @@ fn walk_local_directory(
                     .to_string_lossy()
                     .to_string();
                 let rel_path = path
-                    .strip_prefix(dir)
+                    .strip_prefix(args.dir)
                     .unwrap_or(&path)
                     .to_string_lossy()
                     .to_string();
 
-                if !should_include(&name, &rel_path, include, exclude) {
+                if !should_include(&name, &rel_path, args.include, args.exclude) {
                     continue;
                 }
 
@@ -243,11 +250,11 @@ fn walk_local_directory(
                     *dir_count += 1;
                     let mut children = Vec::new();
                     walk(
-                        &path,
-                        current_depth + 1,
-                        max_depth,
-                        include,
-                        exclude,
+                        WalkArgs {
+                            dir: &path,
+                            current_depth: args.current_depth + 1,
+                            ..args
+                        },
                         &mut children,
                         file_count,
                         dir_count,
@@ -274,11 +281,13 @@ fn walk_local_directory(
 
     let start = Path::new(base_path);
     walk(
-        start,
-        0,
-        max_depth,
-        include_globs,
-        exclude_globs,
+        WalkArgs {
+            dir: start,
+            current_depth: 0,
+            max_depth,
+            include: include_globs,
+            exclude: exclude_globs,
+        },
         &mut tree,
         &mut file_count,
         &mut dir_count,

@@ -444,7 +444,7 @@ mod tests {
     // a module-private lock cannot serialize against env mutations in
     // other modules (M23, task 411).
 
-    fn with_test_file(_guard: &std::sync::MutexGuard<'static, ()>) -> String {
+    fn with_test_file(_guard: &crate::tools::subagent_tool::TestEnvGuard) -> String {
         // M25: temp_dir(), not a hard-coded /tmp — on Windows /tmp
         // resolves to a drive-relative I:\tmp\... path.
         let p = std::env::temp_dir()

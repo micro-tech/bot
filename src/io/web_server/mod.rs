@@ -1361,12 +1361,14 @@ async fn handle_ws(socket: WebSocket, state: AppState) {
                         let mut reg = state.routines.write().await;
                         let reply = match reg.update(
                             &id,
-                            opt("name"),
-                            opt("schedule"),
-                            opt("agent_role"),
-                            opt("task"),
-                            opt("backend"),
-                            enabled,
+                            crate::cron::registry::RoutineUpdate {
+                                name: opt("name"),
+                                schedule: opt("schedule"),
+                                agent_role: opt("agent_role"),
+                                task: opt("task"),
+                                backend: opt("backend"),
+                                enabled,
+                            },
                         ) {
                             Ok(r) => json!({
                                 "type": "routine_saved",
@@ -3476,7 +3478,7 @@ mod tests {
             )
     }
 
-    fn support_route_env(name: &str) -> std::sync::MutexGuard<'static, ()> {
+    fn support_route_env(name: &str) -> crate::tools::subagent_tool::TestEnvGuard {
         // Hermetic: disabled MCP (the bridge panics on the current-thread
         // test runtime when [mcp] is ambient-enabled), isolated runtime dir.
         let guard = crate::tools::subagent_tool::test_env_lock();
@@ -3500,7 +3502,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[allow(clippy::await_holding_lock)]
     async fn support_status_and_drafts_are_public() {
         use tower::ServiceExt;
         let _g = support_route_env("helix-support-route-public");
@@ -3551,7 +3552,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[allow(clippy::await_holding_lock)]
     async fn self_improve_status_requires_token_and_reports_snapshot() {
         use tower::ServiceExt;
         let _g = crate::tools::subagent_tool::test_env_lock();
@@ -3625,7 +3625,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[allow(clippy::await_holding_lock)]
     async fn support_mutations_require_token() {
         use tower::ServiceExt;
         let _g = support_route_env("helix-support-route-auth");
@@ -3666,7 +3665,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[allow(clippy::await_holding_lock)]
     async fn support_approve_send_flow_via_routes() {
         use tower::ServiceExt;
         let _g = support_route_env("helix-support-route-flow");
@@ -3707,7 +3705,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[allow(clippy::await_holding_lock)]
     async fn support_send_unapproved_is_bad_request() {
         use tower::ServiceExt;
         let _g = support_route_env("helix-support-route-noauto");
@@ -3901,7 +3898,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[allow(clippy::await_holding_lock)]
     async fn file_upload_saves_file_under_uploads() {
         use tower::ServiceExt;
         let _g = crate::tools::subagent_tool::test_env_lock();
@@ -3963,7 +3959,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[allow(clippy::await_holding_lock)]
     async fn display_csv_renders_table() {
         use tower::ServiceExt;
         let _g = crate::tools::subagent_tool::test_env_lock();
@@ -4000,7 +3995,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[allow(clippy::await_holding_lock)]
     async fn display_rejects_traversal_and_sensitive_names() {
         use tower::ServiceExt;
         let _g = crate::tools::subagent_tool::test_env_lock();
@@ -4019,7 +4013,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[allow(clippy::await_holding_lock)]
     async fn serve_upload_returns_bytes_with_content_type() {
         use tower::ServiceExt;
         let _g = crate::tools::subagent_tool::test_env_lock();
@@ -4053,7 +4046,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[allow(clippy::await_holding_lock)]
     async fn file_upload_rejects_path_traversal() {
         use tower::ServiceExt;
         let _g = crate::tools::subagent_tool::test_env_lock();
@@ -4080,7 +4072,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[allow(clippy::await_holding_lock)]
     async fn file_upload_rejects_oversize() {
         use tower::ServiceExt;
         let _g = crate::tools::subagent_tool::test_env_lock();
@@ -4106,7 +4097,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[allow(clippy::await_holding_lock)]
     async fn file_upload_requires_file_field() {
         use tower::ServiceExt;
         let _g = crate::tools::subagent_tool::test_env_lock();
@@ -4887,7 +4877,7 @@ mod tests {
 
     // ── /support commands (task 257, SYSADMIN-01) ─────────────────────────
 
-    fn support_test_env(name: &str) -> std::sync::MutexGuard<'static, ()> {
+    fn support_test_env(name: &str) -> crate::tools::subagent_tool::TestEnvGuard {
         let guard = crate::tools::subagent_tool::test_env_lock();
         let dir = std::env::temp_dir().join(name);
         let _ = std::fs::remove_dir_all(&dir);

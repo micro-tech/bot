@@ -9233,38 +9233,38 @@
         388
       ],
       "description": "Task 388 cleared the clippy gate with targeted #[allow] on the two judgment-call buckets that are real refactors, not mechanical fixes. (1) await_holding_lock, 27 sites, ALL in tests: every site holds the guard from test_env_lock() (src/tools/subagent_tool.rs:623, returns std::sync::MutexGuard<'static, ()> from a OnceLock<Mutex<()>> TEST_LOCK) across .await by design to serialize env-mutating tests. Production code has zero await_holding_lock sites. (2) too_many_arguments, 5 functions: run_and_reply (src/chat_command/mod.rs), call_ollama_tools (src/io/ollama/mod.rs), deliver_promoted_proposal + request_pr_open (src/self_improve/pr.rs), walk_local_directory (src/tools/project_scanner.rs). Removing the allows means doing the underlying refactors.",
-      "details": "389.1 await_holding_lock refactor: replace the MutexGuard-returning test_env_lock() helper with a wrapper guard type (or an async-aware lock) so the guard is not a std MutexGuard held across .await. Scope: 12+ helper functions with explicit -> std::sync::MutexGuard<'static, ()> return types (a2a_handler.rs:401, acp/agent.rs:278, subagent_registry.rs:326, browser/tool.rs:42, web_server/mod.rs:2960 and 4013, mcp_client/mod.rs:270, persona.rs:604, spend.rs:352, drafter.rs:255, drafts.rs:310) plus spend.rs:359 which takes &MutexGuard as a parameter. Then remove the 27 #[allow(clippy::await_holding_lock)] attributes added by task 388 (a2a_handler x2, acp/agent x2, cpu/mod x9, cron/registry x1, llm_gemini x2, web_server x5, drafter x1, support_watch/mod x1, subagent_tool x4) and confirm clippy stays green. 389.2 too_many_arguments refactor: bundle each flagged function's parameters into a params struct (run_and_reply 8 args, call_ollama_tools 8, deliver_promoted_proposal 8, request_pr_open 7, walk_local_directory 7), update all call sites, then remove the 5 #[allow(clippy::too_many_arguments)] attributes added by task 388. Keep -D warnings in CI throughout; both subtasks verify with cargo clippy --all-targets -- -D warnings (exit 0) + cargo test --all-targets (1707 baseline).",
+      "details": "389.1 await_holding_lock refactor: replace the MutexGuard-returning test_env_lock() helper with a wrapper guard type (or an async-aware lock) so the guard is not a std MutexGuard held across .await. Scope: 12+ helper functions with explicit -> std::sync::MutexGuard<'static, ()> return types (a2a_handler.rs:401, acp/agent.rs:278, subagent_registry.rs:326, browser/tool.rs:42, web_server/mod.rs:2960 and 4013, mcp_client/mod.rs:270, persona.rs:604, spend.rs:352, drafter.rs:255, drafts.rs:310) plus spend.rs:359 which takes &MutexGuard as a parameter. Then remove the 27 #[allow(clippy::await_holding_lock)] attributes added by task 388 (a2a_handler x2, acp/agent x2, cpu/mod x9, cron/registry x1, llm_gemini x2, web_server x5, drafter x1, support_watch/mod x1, subagent_tool x4) and confirm clippy stays green. 389.2 too_many_arguments refactor: bundle each flagged function's parameters into a params struct (run_and_reply 8 args, call_ollama_tools 8, deliver_promoted_proposal 8, request_pr_open 7, walk_local_directory 7), update all call sites, then remove the 5 #[allow(clippy::too_many_arguments)] attributes added by task 388. Keep -D warnings in CI throughout; both subtasks verify with cargo clippy --all-targets -- -D warnings (exit 0) + cargo test --all-targets (1707 baseline).\n\nRESOLVED (Code Ranger 1, 2026-12-06, batch build). Counts GREW since filing: await_holding_lock 40 sites (task said 27 -- new in src/io/browser/session.rs x5, extra in web_server/mod.rs 12 total and llm_gemini/mod.rs 3); too_many_arguments 8 sites (task said 5 -- new in task_handler.rs:584, cron/registry.rs:552, evaluator.rs:448). All 48 allows removed; grep confirms 0 remaining in src/ + tests/. 389.1: new wrapper type TestEnvGuard in src/tools/subagent_tool.rs (holds the std MutexGuard privately; test_env_lock() now returns it; doc records the hold-across-await as intentional test serialization per M23/task 411). 9 helpers converted to return it (a2a_handler, acp/agent, browser/tool tuple, web_server x2, mcp_client, drafter, drafts) plus spend.rs with_test_file taking &TestEnvGuard; M23 scanner updated to match TestEnvGuard. 3 own-lock helpers KEPT their std MutexGuard return type (they lock module-private locks, never hold across await, and carry no allows): subagent_registry tlock, persona dir_lock, chat_mcp_install lock_build (which must stay std: chat_mcp_install.rs also compiles into the installer bin crate where crate::tools does not exist). 389.2: params structs RunAndReplyArgs, SubmitLlmTaskArgs, RoutineUpdate, CallOllamaToolsArgs, EvaluateProposalArgs, DeliverPromotedProposalArgs, RequestPrOpenArgs; walk_local_directory itself has only 4 params, but the outer allow also suppressed the lint on its nested recursive walk fn (8 args), so the inner fn got WalkArgs. Verified: cargo clippy --all-targets -- -D warnings exit 0; fmt clean; full suite 1971 passed / 0 failed / 13 ignored (all-targets 1970/0/12 + doctests 1/0/1), baseline-exact.",
       "id": 389,
       "priority": "low",
-      "status": "pending",
+      "status": "done",
       "subtasks": [
         {
           "dependencies": [],
           "id": 389.1,
-          "status": "pending",
+          "status": "done",
           "title": "Refactor test_env_lock() to a non-MutexGuard guard type; remove the 27 #[allow(clippy::await_holding_lock)] attributes; clippy -D warnings stays green"
         },
         {
           "dependencies": [],
           "id": 389.2,
-          "status": "pending",
+          "status": "done",
           "title": "Bundle the 5 too_many_arguments functions' params into structs; remove the 5 #[allow(clippy::too_many_arguments)] attributes; clippy -D warnings stays green"
         },
         {
           "id": "389.3",
-          "status": "pending",
+          "status": "done",
           "title": "Error checking: backfilled by M29 (task-list hygiene)"
         },
         {
           "dependencies": ["389.3"],
           "id": "389.4",
-          "status": "pending",
+          "status": "done",
           "title": "Cargo test coverage: backfilled by M29 (task-list hygiene)"
         },
         {
           "dependencies": ["389.4"],
           "id": "389.5",
-          "status": "pending",
+          "status": "done",
           "title": "Documentation: backfilled by M29 (task-list hygiene)"
         }
       ],

@@ -1530,7 +1530,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[allow(clippy::await_holding_lock)]
     async fn gmail_oauth_timeout_reports_reauth_needed_not_success() {
         let _lock = crate::tools::subagent_tool::test_env_lock();
         crate::mcp_client::stub_try_execute_for_tests(
@@ -1549,7 +1548,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[allow(clippy::await_holding_lock)]
     async fn gmail_oauth_bridge_timeout_reports_reauth_needed() {
         let _lock = crate::tools::subagent_tool::test_env_lock();
         crate::mcp_client::stub_try_execute_for_tests(
@@ -1567,7 +1565,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[allow(clippy::await_holding_lock)]
     async fn gmail_oauth_consent_url_navigates_browser() {
         let _lock = crate::tools::subagent_tool::test_env_lock();
         crate::mcp_client::stub_try_execute_for_tests(
@@ -1590,7 +1587,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[allow(clippy::await_holding_lock)]
     async fn gmail_oauth_success_reports_token_valid() {
         let _lock = crate::tools::subagent_tool::test_env_lock();
         crate::mcp_client::stub_try_execute_for_tests(
@@ -1607,7 +1603,6 @@ mod tests {
     }
 
     #[tokio::test]
-    #[allow(clippy::await_holding_lock)]
     async fn gmail_oauth_check_timeout_names_reauth_needed() {
         let _lock = crate::tools::subagent_tool::test_env_lock();
         let token_path = std::env::temp_dir().join("helix-gmail-oauth-check-test-token.json");

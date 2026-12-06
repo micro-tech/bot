@@ -299,17 +299,29 @@ impl PrBackend for QueueBackend {
 /// only queued AFTER the push succeeds, so the queue consumer never
 /// opens a PR for a branch that isn't on origin. The temp worktree
 /// used for the push is removed either way.
-#[allow(clippy::too_many_arguments)]
-pub fn deliver_promoted_proposal(
-    backend: &mut dyn PrBackend,
-    repo: &Path,
-    rt_dir: &Path,
-    proposal: &mut ProposalRecord,
-    audit: &AuditReport,
-    cfg: &crate::self_improve::SelfImproveConfig,
-    target_branch: &str,
-    now_ms: u64,
-) -> Result<String, String> {
+/// Bundled arguments for `deliver_promoted_proposal` (task 389).
+pub struct DeliverPromotedProposalArgs<'a> {
+    pub backend: &'a mut dyn PrBackend,
+    pub repo: &'a Path,
+    pub rt_dir: &'a Path,
+    pub proposal: &'a mut ProposalRecord,
+    pub audit: &'a AuditReport,
+    pub cfg: &'a crate::self_improve::SelfImproveConfig,
+    pub target_branch: &'a str,
+    pub now_ms: u64,
+}
+
+pub fn deliver_promoted_proposal(args: DeliverPromotedProposalArgs<'_>) -> Result<String, String> {
+    let DeliverPromotedProposalArgs {
+        backend,
+        repo,
+        rt_dir,
+        proposal,
+        audit,
+        cfg,
+        target_branch,
+        now_ms,
+    } = args;
     let head_branch = proposal.eval_branch.clone();
     if head_branch.is_empty() {
         return Err("no eval branch recorded on proposal (not promoted?)".to_string());
@@ -373,16 +385,16 @@ pub fn deliver_oldest_promoted_proposal(
         return Ok(Some(format!("audit-not-clean:{outcome:?}")));
     }
     let mut backend = QueueBackend::new(rt_dir);
-    match deliver_promoted_proposal(
-        &mut backend,
+    match deliver_promoted_proposal(DeliverPromotedProposalArgs {
+        backend: &mut backend,
         repo,
         rt_dir,
-        &mut record,
-        &audit,
+        proposal: &mut record,
+        audit: &audit,
         cfg,
-        "PreRelese",
+        target_branch: "PreRelese",
         now_ms,
-    ) {
+    }) {
         Ok(id) => Ok(Some(id)),
         Err(e) => Ok(Some(format!("delivery-failed:{e}"))),
     }
@@ -392,17 +404,29 @@ pub fn deliver_oldest_promoted_proposal(
 /// and (for the D1-disabled case) the `pr-opening-disabled` line is
 /// logged — the proposal stays as it was, never dropped. On open, the
 /// backend is called once and the record becomes `queued`.
-#[allow(clippy::too_many_arguments)]
-pub fn request_pr_open(
-    backend: &mut dyn PrBackend,
-    rt_dir: &Path,
-    proposal: &mut ProposalRecord,
-    audit: &AuditReport,
-    cfg: &crate::self_improve::SelfImproveConfig,
-    target_branch: &str,
-    head_branch: &str,
-    now_ms: u64,
-) -> Result<String, String> {
+/// Bundled arguments for `request_pr_open` (task 389).
+pub struct RequestPrOpenArgs<'a> {
+    pub backend: &'a mut dyn PrBackend,
+    pub rt_dir: &'a Path,
+    pub proposal: &'a mut ProposalRecord,
+    pub audit: &'a AuditReport,
+    pub cfg: &'a crate::self_improve::SelfImproveConfig,
+    pub target_branch: &'a str,
+    pub head_branch: &'a str,
+    pub now_ms: u64,
+}
+
+pub fn request_pr_open(args: RequestPrOpenArgs<'_>) -> Result<String, String> {
+    let RequestPrOpenArgs {
+        backend,
+        rt_dir,
+        proposal,
+        audit,
+        cfg,
+        target_branch,
+        head_branch,
+        now_ms,
+    } = args;
     match phase3_gate(proposal, audit, cfg, target_branch, head_branch) {
         GateDecision::Refuse(reason) => {
             if reason == "pr-opening-disabled" {
@@ -553,16 +577,16 @@ mod tests {
         let mut p = green_proposal();
         let cfg = crate::self_improve::SelfImproveConfig::default();
         assert!(!cfg.pr_opening);
-        let r = request_pr_open(
-            &mut backend,
-            &dir,
-            &mut p,
-            &clean_audit(),
-            &cfg,
-            "PreRelese",
-            "self-improve/test",
-            2_000,
-        );
+        let r = request_pr_open(RequestPrOpenArgs {
+            backend: &mut backend,
+            rt_dir: &dir,
+            proposal: &mut p,
+            audit: &clean_audit(),
+            cfg: &cfg,
+            target_branch: "PreRelese",
+            head_branch: "self-improve/test",
+            now_ms: 2_000,
+        });
         assert!(r.is_err());
         assert!(r.unwrap_err().contains("pr-opening-disabled"));
         assert!(
@@ -585,16 +609,16 @@ mod tests {
         let dir = tmpdir("helix-self-improve-pr-green");
         let mut backend = RecordingBackend::new();
         let mut p = green_proposal();
-        let r = request_pr_open(
-            &mut backend,
-            &dir,
-            &mut p,
-            &clean_audit(),
-            &cfg_open(),
-            "PreRelese",
-            "self-improve/test",
-            2_000,
-        );
+        let r = request_pr_open(RequestPrOpenArgs {
+            backend: &mut backend,
+            rt_dir: &dir,
+            proposal: &mut p,
+            audit: &clean_audit(),
+            cfg: &cfg_open(),
+            target_branch: "PreRelese",
+            head_branch: "self-improve/test",
+            now_ms: 2_000,
+        });
         assert!(r.is_ok(), "green gate must open: {:?}", r);
         assert_eq!(backend.opened.len(), 1);
         let payload = &backend.opened[0];
@@ -644,16 +668,16 @@ mod tests {
         audit
             .sensitive_paths
             .push("sensitive-path:src/security.rs".to_string());
-        let r = request_pr_open(
-            &mut backend,
-            &dir,
-            &mut p,
-            &audit,
-            &cfg_open(),
-            "PreRelese",
-            "self-improve/test",
-            2_000,
-        );
+        let r = request_pr_open(RequestPrOpenArgs {
+            backend: &mut backend,
+            rt_dir: &dir,
+            proposal: &mut p,
+            audit: &audit,
+            cfg: &cfg_open(),
+            target_branch: "PreRelese",
+            head_branch: "self-improve/test",
+            now_ms: 2_000,
+        });
         assert!(r.is_err());
         assert!(r.unwrap_err().contains("audit-not-clean"));
         assert!(backend.opened.is_empty());
@@ -672,32 +696,32 @@ mod tests {
         let mut p = green_proposal();
         p.promoted = false;
         assert!(
-            request_pr_open(
-                &mut backend,
-                &dir,
-                &mut p,
-                &clean_audit(),
-                &cfg_open(),
-                "PreRelese",
-                "self-improve/test",
-                2_000
-            )
+            request_pr_open(RequestPrOpenArgs {
+                backend: &mut backend,
+                rt_dir: &dir,
+                proposal: &mut p,
+                audit: &clean_audit(),
+                cfg: &cfg_open(),
+                target_branch: "PreRelese",
+                head_branch: "self-improve/test",
+                now_ms: 2_000,
+            })
             .is_err()
         );
         // (b) missing eval report.
         let mut p = green_proposal();
         p.eval_report_json = serde_json::Value::Null;
         assert!(
-            request_pr_open(
-                &mut backend,
-                &dir,
-                &mut p,
-                &clean_audit(),
-                &cfg_open(),
-                "PreRelese",
-                "self-improve/test",
-                2_000
-            )
+            request_pr_open(RequestPrOpenArgs {
+                backend: &mut backend,
+                rt_dir: &dir,
+                proposal: &mut p,
+                audit: &clean_audit(),
+                cfg: &cfg_open(),
+                target_branch: "PreRelese",
+                head_branch: "self-improve/test",
+                now_ms: 2_000,
+            })
             .is_err()
         );
         // (c) secret-dirty audit.
@@ -711,16 +735,16 @@ mod tests {
                 pattern_class: "github-token".to_string(),
             });
         assert!(
-            request_pr_open(
-                &mut backend,
-                &dir,
-                &mut p,
-                &audit,
-                &cfg_open(),
-                "PreRelese",
-                "self-improve/test",
-                2_000
-            )
+            request_pr_open(RequestPrOpenArgs {
+                backend: &mut backend,
+                rt_dir: &dir,
+                proposal: &mut p,
+                audit: &audit,
+                cfg: &cfg_open(),
+                target_branch: "PreRelese",
+                head_branch: "self-improve/test",
+                now_ms: 2_000,
+            })
             .is_err()
         );
         // (d) D5 gate closed after eval.
@@ -728,16 +752,16 @@ mod tests {
         let mut cfg = cfg_open();
         cfg.eval_set_approved = false;
         assert!(
-            request_pr_open(
-                &mut backend,
-                &dir,
-                &mut p,
-                &clean_audit(),
-                &cfg,
-                "PreRelese",
-                "self-improve/test",
-                2_000
-            )
+            request_pr_open(RequestPrOpenArgs {
+                backend: &mut backend,
+                rt_dir: &dir,
+                proposal: &mut p,
+                audit: &clean_audit(),
+                cfg: &cfg,
+                target_branch: "PreRelese",
+                head_branch: "self-improve/test",
+                now_ms: 2_000,
+            })
             .is_err()
         );
         assert!(backend.opened.is_empty(), "no incomplete gate may open");
@@ -867,16 +891,16 @@ mod tests {
         let mut backend = RecordingBackend::new();
         let mut p = green_proposal();
         p.eval_branch = "self-improve/deliver-test".to_string();
-        let r = deliver_promoted_proposal(
-            &mut backend,
-            &repo,
-            &rt,
-            &mut p,
-            &clean_audit(),
-            &cfg_open(),
-            "PreRelese",
-            2_000,
-        );
+        let r = deliver_promoted_proposal(DeliverPromotedProposalArgs {
+            backend: &mut backend,
+            repo: &repo,
+            rt_dir: &rt,
+            proposal: &mut p,
+            audit: &clean_audit(),
+            cfg: &cfg_open(),
+            target_branch: "PreRelese",
+            now_ms: 2_000,
+        });
         assert!(r.is_ok(), "delivery must succeed: {:?}", r);
         let ls = git(&["ls-remote", "--heads", remote.to_str().unwrap()], &repo);
         assert!(
@@ -911,16 +935,16 @@ mod tests {
         let mut p = green_proposal();
         p.eval_branch = "self-improve/deliver-test".to_string();
         let cfg = crate::self_improve::SelfImproveConfig::default(); // pr_opening false
-        let r = deliver_promoted_proposal(
-            &mut backend,
-            &repo,
-            &rt,
-            &mut p,
-            &clean_audit(),
-            &cfg,
-            "PreRelese",
-            2_000,
-        );
+        let r = deliver_promoted_proposal(DeliverPromotedProposalArgs {
+            backend: &mut backend,
+            repo: &repo,
+            rt_dir: &rt,
+            proposal: &mut p,
+            audit: &clean_audit(),
+            cfg: &cfg,
+            target_branch: "PreRelese",
+            now_ms: 2_000,
+        });
         assert!(r.is_err());
         assert!(r.unwrap_err().contains("pr-opening-disabled"));
         let ls = git(&["ls-remote", "--heads", remote.to_str().unwrap()], &repo);
@@ -941,16 +965,16 @@ mod tests {
         let mut backend = RecordingBackend::new();
         let mut p = green_proposal();
         assert!(p.eval_branch.is_empty());
-        let r = deliver_promoted_proposal(
-            &mut backend,
-            Path::new("/nonexistent"),
-            &dir,
-            &mut p,
-            &clean_audit(),
-            &cfg_open(),
-            "PreRelese",
-            2_000,
-        );
+        let r = deliver_promoted_proposal(DeliverPromotedProposalArgs {
+            backend: &mut backend,
+            repo: Path::new("/nonexistent"),
+            rt_dir: &dir,
+            proposal: &mut p,
+            audit: &clean_audit(),
+            cfg: &cfg_open(),
+            target_branch: "PreRelese",
+            now_ms: 2_000,
+        });
         assert!(r.is_err());
         assert!(r.unwrap_err().contains("no eval branch"));
         assert!(backend.opened.is_empty());
