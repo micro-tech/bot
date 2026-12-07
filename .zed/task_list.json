@@ -11710,6 +11710,63 @@
           "title": "Documentation"
         }
       ]
+    },
+    {
+      "id": 442,
+      "title": "Nightly system health check: OKF, voice box, every LLM backend, and chat hub, reported in nightly report and error log",
+      "description": "Helix should check its external dependencies every night - OKF server, voice box, both/all LLM chat servers, and the chat hub at chat.micro-tech.xyz - so failures land in the nightly report and error log instead of being discovered weeks later by accident (John, Dec 7).",
+      "status": "pending",
+      "dependencies": [],
+      "priority": "medium",
+      "details": "EVIDENCE (Dec 6-7): standalone OKF server at the configured [helix.okf] server_url was bound to 127.0.0.1 only since Nov 14, so Helix got connection refused for weeks and nobody knew until a manual test; after rebinding 0.0.0.0, /health and /bundles/shared answer and a write/read bundle test passed, but Helix fetcher GET /okf/manifest.json still 404s on the standalone server (protocol mismatch - health check must name that distinctly, not report OKF simply down). SURVEY (Surveyor 1, Dec 7, origin/PreRelese 74950ab): extend, do not duplicate. Routines: src/cron/registry.rs default_routines seeds in-process no-LLM routines (network-capture-log every 1h enabled, support-mail-watch, chat-command-watch) and load_or_seed merge carries new seeds to existing deployments; dispatch is Cpu::handle_routine_run match in src/cpu/mod.rs. Reporting: Cpu::nightly_report appends sections to <runtime>/logs/nightly_report.md; routine_error_log_review (daily 06:30) already reports error counts there and bus-alerts web_interface on findings; log_to_file writes ~/.helix/logs/error_log.md. Backend probes exist: src/io/ollama/mod.rs probe_backend/probe_backend_fresh is kind-aware (ollama GET /api/tags, openai GET /v1/models with bearer api_key), short-timeout probe_client (5s connect, 10s total), 60s TTL cache - reuse or expose it, do not write a second prober. Backend config is parsed in src/main.rs into Vec<BackendConfig> (name/url/model/kind/api_key) from [[ollama]] entries - health check must be config-driven from those entries, no hardcoded IPs. OKF config: src/config/okf.rs OkfConfig::load_from_toml/server_url/is_enabled; fetcher src/okf/fetcher.rs health_check hits {server_url}/okf/health and fetch_manifest hits /okf/manifest.json, both with retry backoff - note standalone server serves /health and /bundles/{id}, so probe all three shapes and classify: unreachable vs healthy-standalone-but-manifest-404 (protocol mismatch) vs fully healthy. Voice: src/voice/config.rs VoiceConfig::load_from_toml/base_url (host/port from [voice]), src/voice/mod.rs live_config reads live config.toml; client endpoints POST /v1/audio/speech (TTS) and /v1/audio/transcriptions (STT) in src/voice/client.rs - nightly probe should be reachability-level (short timeout, no real synthesis/transcription burn unless a cheap models/health GET exists on the box; decide in build and document). Gemini: src/io/llm_gemini/mod.rs, model from env/config, key from GEMINI_API_KEY env - probe must not burn a paid generation nightly by default; check key presence plus a cheap metadata/models GET if available, never log the key. Cobble-jr: src/cobblejr.rs resolve_health_tool/chat_health pre-flight already distinguishes hub unreachable - reuse that probe; missing chat tools is its own status, and cobble-jr never enters any fallback ladder. Chat hub (John, Dec 7: do not forget chat.micro-tech.xyz): hub was unreachable repeatedly on Dec 6 (RemoteDisconnected) and still down at last check, so this check would have caught it. Hub URL constant HUB_URL in src/chat_mcp_install.rs, also hub_url in chat-mcp config - read from config where available, fall back to the constant, never log the hub token. Probe layers: HTTPS reachability of the hub root, crew-status.json feed fetch + freshness (parseable JSON, report age of latest entry if timestamps exist, stale feed is degraded not down), and hub API read via existing chat_health/chat_rooms MCP tools when configured (token stays inside chat-mcp; no new token handling in Helix). Classify distinctly: DNS/TLS/connect failure vs HTTP error vs feed stale vs API read failure. DESIGN: seed routine id system-health-check, daily inside the 1-7am window before error_log_review 06:30 (suggest daily 06:00), enabled by default like network-capture-log (read-only, fail-soft), empty agent_role/task so no LLM is spawned to poll. New in-process handler (suggest src/health_check.rs plus Cpu arm) runs each check with its own short timeout, one failure never aborts the rest, and builds a status table: check name, target (host:port or backend name/kind, never api_key/token), status ok/degraded/down/disabled/skipped, latency ms, one-line detail. Disabled/unconfigured pieces (OKF disabled, no Gemini key, no chat tools) report skipped/disabled, not failure. Output: always append the table to nightly_report; failures also go to error log via log_to_file with a grep-able prefix (e.g. health-check: FAIL <name> <detail>) so the 06:30 error-log review counts them; bus alert to web_interface only when something failed, mirroring routine_error_log_review; healthy run stays quiet beyond the nightly-report table and one log line. Hub reporting: if chat tools resolve, post the failure summary (or one-line all-healthy only if John wants it) through the existing chat send path - decide in build, keep bodies small, never let hub failure fail the routine. RESPONSE VALIDATION (John, Dec 7): a probe that merely connects is not a pass - each check validates expected HTTP status and response shape (OKF health JSON/bundle meta id, backend model list contains configured model, voice endpoint shape, hub feed JSON, Gemini metadata shape); wrong response is a failure recorded as expected-vs-got (status, content type, truncated body snippet with secrets redacted) in error log + nightly/hub report. ESCALATION (John, Dec 7): on failure, report + log first, then an agent can get on it to fix it - file a fix task and/or dispatch an agent with the findings, deduped by check name + failure signature so a down server does not spawn a new task/agent every night (one open escalation per signature, update last-seen/count instead), capped retries/escalations per signature, and never auto-fix destructive or config changes without John - agent output is diagnosis + proposed fix or a branch/PR for his tap, mirroring Quartermaster-files-and-dispatches-Surveyor. No hardcoded IPs where config carries them ([[ollama]] url, [helix.okf] server_url, [voice] host/port). RUST TESTS (John, Dec 7: could it also run the Rust tests?): tiered and optional, not a silent full build every night. Honest cost: Quartermaster already runs nightly cargo tests in the sandbox for grok-cli + Helix, so Helix-side cargo test on the R630 duplicates that coverage and is heavy (full suite compile+run on the R630, target-dir disk, CPU contention with live Helix). Spec/build must decide scope explicitly: tier 0 off (default), tier 1 cargo test --lib, tier 2 full suite; run only when the R630 checkout HEAD changed since last test run (record last-tested commit), hard timeout, nice/low priority if available, never in the live runtime dir if that risks the running binary, failures to error log + nightly/hub report with failing test names and the same deduped agent escalation as probe failures. Value over Quartermaster is catching R630-specific breakage (toolchain, config, live checkout state), so document that as the reason if enabled.",
+      "testStrategy": "Unit tests with mock HTTP servers (existing mock patterns in src/voice/client.rs and src/okf/fetcher.rs tests): each probe classifies ok/down/timeout/non-2xx/wrong-shape (200 with wrong body is failure with expected-vs-got recorded); escalation dedupe: same check+signature twice files/dispatches once and updates last-seen, changed signature re-escalates, retry cap enforced, no destructive/config auto-fix path exists; OKF manifest-404 with healthy /health reports protocol mismatch, not down; kind-aware backend probe paths (/api/tags vs /v1/models) and configured-model-missing is degraded; disabled/unconfigured checks skip without failing the run; one failing check does not abort the rest; status table rendering; failure writes error-log line and nightly-report section, healthy run writes table only. Registry test: system-health-check seed exists enabled and merges into pre-existing routines.json. Full cargo test + BIN compile + validator green. Live drill (John): after install, trigger or await the routine on the R630 and confirm the table in logs/nightly_report.md names OKF (expect manifest-mismatch until unification), voice box, server, desktop, Gemini, cobble-jr, chat hub with true statuses; then stop one service (e.g. okf) and confirm the failure lands in error log and nightly report.",
+      "subtasks": [
+        {
+          "id": "442.1",
+          "status": "done",
+          "title": "Survey: routines registry/dispatch, nightly report + error log paths, kind-aware backend probe, OKF/voice/Gemini/cobble-jr config and probe surfaces (Surveyor 1, Dec 7 - findings in details)"
+        },
+        {
+          "id": "442.2",
+          "status": "pending",
+          "title": "Build health probes: OKF (health + bundle read + manifest-mismatch classification), voice reachability, every configured [[ollama]] backend via existing kind-aware probe, Gemini key/metadata, cobble-jr chat_health, chat hub HTTPS + crew-status.json freshness + hub API read; per-check timeout, config-driven targets, no secrets logged"
+        },
+        {
+          "id": "442.3",
+          "status": "pending",
+          "title": "Seed system-health-check routine (daily, enabled, in-process no-LLM) + Cpu handler: status table to nightly report, failures to error log and bus alert, healthy run quiet, optional hub summary fail-soft"
+        },
+        {
+          "id": "442.4",
+          "status": "pending",
+          "title": "Escalation: wrong-response failures carry expected-vs-got; file fix task and/or dispatch agent with findings, deduped by check+signature with retry cap; no destructive/config auto-fix without John"
+        },
+        {
+          "id": "442.5",
+          "status": "pending",
+          "title": "Optional tiered Rust tests: decide scope vs Quartermaster sandbox nightly (off default / --lib / full), only on new R630 checkout commits, hard timeout, failures to error log/report + deduped escalation; document cost"
+        },
+        {
+          "id": "442.6",
+          "status": "pending",
+          "title": "Johns live drill on R630: nightly-report table shows true status for OKF/voice/server/desktop/Gemini/cobble-jr/chat hub; stop one service and confirm failure in error log + nightly report"
+        },
+        {
+          "id": "442.7",
+          "status": "pending",
+          "title": "Error checking"
+        },
+        {
+          "id": "442.8",
+          "status": "pending",
+          "title": "Cargo test coverage"
+        },
+        {
+          "id": "442.9",
+          "status": "pending",
+          "title": "Documentation"
+        }
+      ]
     }
   ]
 }
