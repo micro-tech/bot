@@ -6,7 +6,10 @@ use serde_json::{Value, json};
 use super::llm_trait::OllamaLlm;
 use crate::cpu::interfaces::LlmInterface;
 use crate::hy_evo::node::NodeResult;
-use crate::io::ollama::build_client;
+use crate::io::ollama::{
+    BackendKind, apply_auth, build_client, messages_for_openai, normalize_openai_response,
+    tool_arguments_value,
+};
 use crate::io::retry::{RetryError, RetryPolicy, is_retryable_reqwest_error, is_retryable_status};
 
 /// Default cap on tool-call rounds in one `chat_with_tools` run (task 425.3).
@@ -25,6 +28,9 @@ pub const MAX_TOOL_ROUNDS_LIMIT: usize = 100;
 pub struct OllamaLlmImpl {
     pub base_url: String,
     pub model: String,
+    /// Wire protocol (task 437): Ollama native or OpenAI-compat.
+    pub kind: BackendKind,
+    api_key: Option<String>,
     client: Client,
     max_tool_rounds: usize,
     retry_policy: RetryPolicy,
@@ -32,9 +38,22 @@ pub struct OllamaLlmImpl {
 
 impl OllamaLlmImpl {
     pub fn new(base_url: impl Into<String>, model: impl Into<String>) -> Self {
+        Self::with_kind(base_url, model, BackendKind::Ollama, None)
+    }
+
+    /// Construct for a specific protocol kind (+ optional bearer api_key
+    /// for llama-server `--api-key`). The key is never logged.
+    pub fn with_kind(
+        base_url: impl Into<String>,
+        model: impl Into<String>,
+        kind: BackendKind,
+        api_key: Option<String>,
+    ) -> Self {
         Self {
             base_url: base_url.into(),
             model: model.into(),
+            kind,
+            api_key,
             client: build_client(),
             max_tool_rounds: DEFAULT_MAX_TOOL_ROUNDS,
             retry_policy: RetryPolicy::default(),
@@ -59,51 +78,95 @@ impl OllamaLlmImpl {
 #[async_trait]
 impl OllamaLlm for OllamaLlmImpl {
     async fn generate(&self, prompt: &str) -> anyhow::Result<String> {
-        let resp = self
-            .client
-            .post(format!("{}/api/generate", self.base_url))
-            .json(&json!({
-                "model": self.model,
-                "prompt": prompt,
-                "stream": false,
-                "keep_alive": super::OLLAMA_KEEP_ALIVE
-            }))
+        // OpenAI-compat has no /api/generate: map to a single-user-message
+        // chat completion (task 437).
+        let (url, body) = match self.kind {
+            BackendKind::Ollama => (
+                format!("{}/api/generate", self.base_url),
+                json!({
+                    "model": self.model,
+                    "prompt": prompt,
+                    "stream": false,
+                    "keep_alive": super::OLLAMA_KEEP_ALIVE
+                }),
+            ),
+            BackendKind::OpenAi => (
+                format!("{}/v1/chat/completions", self.base_url),
+                json!({
+                    "model": self.model,
+                    "messages": [{"role": "user", "content": prompt}],
+                    "stream": false
+                }),
+            ),
+        };
+        let resp = apply_auth(self.client.post(url).json(&body), self.api_key.as_deref())
             .send()
             .await?;
-
         if !resp.status().is_success() {
+            let status = resp.status();
             let body = resp.text().await.unwrap_or_default();
-            anyhow::bail!("Ollama /api/generate failed: {}", body);
+            anyhow::bail!(
+                "{} generate failed (HTTP {}): {}",
+                self.kind.label(),
+                status,
+                body
+            );
         }
-
         let parsed: Value = resp.json().await?;
-        let content = parsed["response"].as_str().unwrap_or("").to_string();
+        let content = match self.kind {
+            BackendKind::Ollama => parsed["response"].as_str().unwrap_or("").to_string(),
+            BackendKind::OpenAi => parsed["choices"][0]["message"]["content"]
+                .as_str()
+                .unwrap_or("")
+                .to_string(),
+        };
         Ok(content)
     }
 
     async fn chat(&self, messages: &[Value]) -> anyhow::Result<String> {
-        let resp = self
-            .client
-            .post(format!("{}/api/chat", self.base_url))
-            .json(&json!({
-                "model": self.model,
-                "messages": messages,
-                "stream": false,
-                "keep_alive": super::OLLAMA_KEEP_ALIVE
-            }))
+        let (url, body) = match self.kind {
+            BackendKind::Ollama => (
+                format!("{}/api/chat", self.base_url),
+                json!({
+                    "model": self.model,
+                    "messages": messages,
+                    "stream": false,
+                    "keep_alive": super::OLLAMA_KEEP_ALIVE
+                }),
+            ),
+            BackendKind::OpenAi => (
+                format!("{}/v1/chat/completions", self.base_url),
+                json!({
+                    "model": self.model,
+                    "messages": messages_for_openai(messages),
+                    "stream": false
+                }),
+            ),
+        };
+        let resp = apply_auth(self.client.post(url).json(&body), self.api_key.as_deref())
             .send()
             .await?;
-
         if !resp.status().is_success() {
+            let status = resp.status();
             let body = resp.text().await.unwrap_or_default();
-            anyhow::bail!("Ollama /api/chat failed: {}", body);
+            anyhow::bail!(
+                "{} chat failed (HTTP {}): {}",
+                self.kind.label(),
+                status,
+                body
+            );
         }
-
         let parsed: Value = resp.json().await?;
-        let content = parsed["message"]["content"]
-            .as_str()
-            .unwrap_or("")
-            .to_string();
+        let content = match self.kind {
+            BackendKind::Ollama => parsed["message"]["content"]
+                .as_str()
+                .unwrap_or("")
+                .to_string(),
+            BackendKind::OpenAi => parsed["choices"][0]["message"]["content"]
+                .as_str()
+                .unwrap_or("")
+                .to_string(),
+        };
         Ok(content)
     }
 
@@ -125,22 +188,37 @@ impl OllamaLlm for OllamaLlmImpl {
             // The body is only read for a fatal status, so a retryable
             // response is dropped unparsed. The driver re-sends the HTTP
             // request only; it never re-runs the caller's work.
-            let request_body = json!({
-                "model": self.model,
-                "messages": history,
-                "tools": tools_json,
-                "stream": false,
-                "keep_alive": super::OLLAMA_KEEP_ALIVE
-            });
+            let request_body = match self.kind {
+                BackendKind::Ollama => json!({
+                    "model": self.model,
+                    "messages": history,
+                    "tools": tools_json,
+                    "stream": false,
+                    "keep_alive": super::OLLAMA_KEEP_ALIVE
+                }),
+                BackendKind::OpenAi => json!({
+                    "model": self.model,
+                    "messages": messages_for_openai(&history),
+                    "tools": tools_json,
+                    "stream": false
+                }),
+            };
             let policy = self.retry_policy;
             let client = self.client.clone();
             let base_url = self.base_url.clone();
+            let kind = self.kind;
+            let api_key = self.api_key.clone();
             let resp = crate::io::retry::retry_with_backoff(&policy, |attempt| {
                 let client = client.clone();
-                let url = format!("{}/api/chat", base_url);
+                let url = match kind {
+                    BackendKind::Ollama => format!("{}/api/chat", base_url),
+                    BackendKind::OpenAi => format!("{}/v1/chat/completions", base_url),
+                };
                 let body = request_body.clone();
+                let api_key = api_key.clone();
                 async move {
-                    match client.post(url).json(&body).send().await {
+                    let req = apply_auth(client.post(url).json(&body), api_key.as_deref());
+                    match req.send().await {
                         Err(e) => {
                             let mapped: Box<dyn std::error::Error + Send + Sync> = if e.is_timeout()
                             {
@@ -166,14 +244,16 @@ impl OllamaLlm for OllamaLlmImpl {
                             } else if is_retryable_status(status) {
                                 let delay = policy.delay_for_response(attempt, resp.headers());
                                 Err(RetryError::Retryable {
-                                    source: format!("Ollama returned HTTP {}", status).into(),
+                                    source: format!("{} returned HTTP {}", kind.label(), status)
+                                        .into(),
                                     delay,
                                 })
                             } else {
                                 // Fatal: read the body so the error is diagnosable.
                                 let body = resp.text().await.unwrap_or_default();
                                 Err(RetryError::Fatal(
-                                    format!("Ollama returned HTTP {}: {}", status, body).into(),
+                                    format!("{} returned HTTP {}: {}", kind.label(), status, body)
+                                        .into(),
                                 ))
                             }
                         }
@@ -186,7 +266,8 @@ impl OllamaLlm for OllamaLlmImpl {
                 // budget, so a live failure is distinguishable from a
                 // loop-limit or empty-content failure.
                 anyhow::anyhow!(
-                    "Ollama chat_with_tools failed after {} attempts (backend={} model={}): {}",
+                    "{} chat_with_tools failed after {} attempts (backend={} model={}): {}",
+                    self.kind.label(),
                     policy.max_attempts,
                     self.base_url,
                     self.model,
@@ -194,7 +275,13 @@ impl OllamaLlm for OllamaLlmImpl {
                 )
             })?;
 
-            let parsed: Value = resp.json().await?;
+            let raw: Value = resp.json().await?;
+            // Normalise OpenAI choices[0].message into the internal
+            // {message} shape (string tool arguments preserved for echo).
+            let parsed: Value = match self.kind {
+                BackendKind::Ollama => raw,
+                BackendKind::OpenAi => normalize_openai_response(&raw),
+            };
             let msg = &parsed["message"];
             history.push(msg.clone());
 
@@ -204,7 +291,8 @@ impl OllamaLlm for OllamaLlmImpl {
                     // Task 425.8: the loop-limit error carries the backend
                     // and the loop state instead of a bare error string.
                     anyhow::bail!(
-                        "Ollama tool-call loop exceeded safety limit (backend={} model={} rounds_used={} max={})",
+                        "{} tool-call loop exceeded safety limit (backend={} model={} rounds_used={} max={})",
+                        self.kind.label(),
                         self.base_url,
                         self.model,
                         tool_rounds,
@@ -214,7 +302,8 @@ impl OllamaLlm for OllamaLlmImpl {
 
                 for tool in tool_calls {
                     let name = tool["function"]["name"].as_str().unwrap_or("");
-                    let args = tool["function"]["arguments"].clone();
+                    // OpenAI wire: arguments is a JSON string; Ollama: object.
+                    let args = tool_arguments_value(&tool["function"]["arguments"]);
                     let tool_result = crate::tools::execute(name, &args);
 
                     history.push(json!({
@@ -240,7 +329,8 @@ impl OllamaLlm for OllamaLlmImpl {
                         self.model, self.base_url, tool_rounds, raw_trunc
                     );
                     anyhow::bail!(
-                        "Ollama returned empty content (backend={} model={} rounds_used={} raw_msg={})",
+                        "{} returned empty content (backend={} model={} rounds_used={} raw_msg={})",
+                        self.kind.label(),
                         self.base_url,
                         self.model,
                         tool_rounds,
@@ -446,6 +536,104 @@ mod tests {
         assert!(err.contains("raw_msg="), "got: {err}");
         assert!(err.contains("hmm"), "got: {err}");
         m.assert_async().await;
+    }
+
+    // ── Task 437: OpenAI-compat client path (mock /v1, the same shape
+    // Ollama's own /v1 endpoint serves — de-risk before llama-server) ──
+
+    fn openai_llm(url: String) -> OllamaLlmImpl {
+        OllamaLlmImpl::with_kind(
+            url,
+            "gemma-4-26b",
+            BackendKind::OpenAi,
+            Some("test-key".into()),
+        )
+        .with_retry_policy(fast_retry_policy())
+    }
+
+    #[tokio::test]
+    async fn openai_chat_reads_choices_message_and_sends_bearer() {
+        crate::io::ollama::ensure_crypto_provider();
+        let mut server = mockito::Server::new_async().await;
+        let m = server
+            .mock("POST", "/v1/chat/completions")
+            .match_header("authorization", "Bearer test-key")
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(
+                json!({"choices":[{"message":{"role":"assistant","content":"hello"}}],
+                       "usage":{"prompt_tokens":3,"completion_tokens":1}})
+                .to_string(),
+            )
+            .expect(1)
+            .create_async()
+            .await;
+        let out = openai_llm(server.url())
+            .chat(&[json!({"role": "user", "content": "hi"})])
+            .await
+            .unwrap();
+        assert_eq!(out, "hello");
+        m.assert_async().await;
+    }
+
+    #[tokio::test]
+    async fn openai_generate_maps_to_single_user_chat_completion() {
+        crate::io::ollama::ensure_crypto_provider();
+        let mut server = mockito::Server::new_async().await;
+        let m = server
+            .mock("POST", "/v1/chat/completions")
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(
+                json!({"choices":[{"message":{"role":"assistant","content":"generated"}}]})
+                    .to_string(),
+            )
+            .expect(1)
+            .create_async()
+            .await;
+        let out = openai_llm(server.url()).generate("say hi").await.unwrap();
+        assert_eq!(out, "generated");
+        m.assert_async().await;
+    }
+
+    #[tokio::test]
+    async fn openai_tool_calls_string_arguments_round_trip() {
+        crate::io::ollama::ensure_crypto_provider();
+        let mut server = mockito::Server::new_async().await;
+        // Round 1: tool call with STRING arguments (OpenAI wire shape).
+        let m1 = server
+            .mock("POST", "/v1/chat/completions")
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(
+                json!({"choices":[{"message":{"role":"assistant","content":null,
+                    "tool_calls":[{"id":"call_1","type":"function",
+                    "function":{"name":"totally_unknown_tool_xyz","arguments":"{}"}}]}}]})
+                .to_string(),
+            )
+            .expect(1)
+            .create_async()
+            .await;
+        // Round 2: history echo must carry arguments as a string again.
+        let m2 = server
+            .mock("POST", "/v1/chat/completions")
+            .match_body(mockito::Matcher::Regex(r#""arguments":"\{\}""#.to_string()))
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(
+                json!({"choices":[{"message":{"role":"assistant","content":"final answer"}}]})
+                    .to_string(),
+            )
+            .expect(1)
+            .create_async()
+            .await;
+        let out = openai_llm(server.url())
+            .chat_with_tools(&[json!({"role": "user", "content": "hi"})], json!([]))
+            .await
+            .unwrap();
+        assert_eq!(out, "final answer");
+        m1.assert_async().await;
+        m2.assert_async().await;
     }
 
     #[test]

@@ -138,6 +138,20 @@ pub fn parse_ollama_usage(v: &serde_json::Value) -> Option<TokenUsage> {
     })
 }
 
+/// OpenAI-compat usage (task 437): `usage.prompt_tokens` /
+/// `usage.completion_tokens` on `/v1/chat/completions` responses
+/// (streaming carries it in the final chunk when
+/// `stream_options.include_usage` was requested).
+pub fn parse_openai_usage(v: &serde_json::Value) -> Option<TokenUsage> {
+    let usage = v.get("usage")?;
+    let prompt = usage.get("prompt_tokens")?.as_u64()?;
+    let completion = usage.get("completion_tokens")?.as_u64()?;
+    Some(TokenUsage {
+        prompt_tokens: prompt,
+        completion_tokens: completion,
+    })
+}
+
 #[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
 struct DaySpend {
     usd: f64,
@@ -683,6 +697,19 @@ mod tests {
 
         // GIVEN a response without them:
         assert_eq!(parse_ollama_usage(&serde_json::json!({})), None);
+    }
+
+    #[test]
+    fn parse_openai_usage_handles_present_and_absent_counts() {
+        let v = serde_json::json!({"usage": {"prompt_tokens": 200, "completion_tokens": 75}});
+        let u = parse_openai_usage(&v).expect("should parse");
+        assert_eq!(u.prompt_tokens, 200);
+        assert_eq!(u.completion_tokens, 75);
+        assert_eq!(parse_openai_usage(&serde_json::json!({})), None);
+        assert_eq!(
+            parse_openai_usage(&serde_json::json!({"usage": null})),
+            None
+        );
     }
 
     #[test]

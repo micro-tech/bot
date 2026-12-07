@@ -6,9 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
-### Fixed (task 439 — web UI chat blank: senderSpan undefined in appendChat)
+### Added (task 437 — OpenAI-compat backend protocol for llama-server)
 
-- **Chat messages render again**: `appendChat` (`src/io/web_server/static/index.html`) computed the `sender` label but never created the `senderSpan` element it appended, so every chat append threw `ReferenceError: senderSpan is not defined` and nothing painted (WebSocket, backends and replies were all arriving fine). Restored the span creation (same shape as `appendArtifact`: `span.sender` with `sender + ": "` text) before the mermaid-segment rendering. Sibling scan of the other append/render paths found no other undefined-variable instances. Filed alongside: task 440 (security — raw config.toml sent to the browser over WebSocket, redactor misses MAIL_PASS-style keys; not built in this branch).
+- **`[[ollama]]` entries gain `kind = "ollama"|"openai"` + optional `api_key`** (default `ollama`, back-compat; invalid kind drops the entry with a startup warning). Entry names (`server`/`desktop`) are unchanged, so the backend ladder, web picker, routines and chat-command envelope are untouched. `kind = "openai"` speaks `/v1/chat/completions` + `/v1/models` (llama.cpp `llama-server`, or Ollama's own `/v1`), sends `Authorization: Bearer <api_key>` when configured (never logged), skips the keepalive/preload heartbeat (llama-server holds its model resident), and drops the Ollama-only `keep_alive` field.
+- **Wire translation**: non-stream `choices[0].message`, SSE streaming (`data:` lines, `[DONE]`, tool-call deltas reassembled by index), tool-call `function.arguments` as a JSON string (parsed on receipt, re-serialised verbatim when echoing history), `usage.prompt_tokens`/`completion_tokens` metering (`stream_options.include_usage` on streaming turns), `generate()` mapped to a single-user-message chat completion. Threaded through the bus handler/tool loop, `OllamaLlmImpl` (sub-agents, persona drafting), the router generate path, ladder health probe, and main.rs listeners.
+- **Tests**: 11 new mock/contract tests (kind defaulting + typo rejection, SSE parse, null-content/string-arguments normalisation + round-trip, `/v1/models` probe with bearer auth, streaming tool-delta reassembly, mock `/v1/chat/completions` chat/generate/tool round-trip, OpenAI usage parse, no-`keep_alive` request shape). Live ASUS install + drill remain John's steps (437.4/437.5); rollback is flipping the entry back to Ollama.
+
 
 ### Fixed (tasks 406–410 — Helix review M16–M20: Medium batch 4)
 
