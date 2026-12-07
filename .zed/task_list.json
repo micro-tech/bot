@@ -11631,20 +11631,20 @@
       "id": 440,
       "title": "SECURITY: raw config.toml sent to browser over WebSocket; redactor misses MAIL_PASS-style keys",
       "description": "Helix pushes the full raw config.toml to the web UI over WebSocket (config message). The existing redaction misses MAIL_PASS-style keys: on Dec 6 a live mail password was exposed in a browser-console paste (value burned, John rotating it; never record the value). Anyone who can open the web UI receives every credential in the config file.",
-      "status": "pending",
+      "status": "in_progress",
       "dependencies": [],
       "priority": "high",
-      "details": "EVIDENCE (Dec 6): browser console WS Received type config carried the entire live config.toml. Some values were redacted in the paste (api_key, auth_token, client secret, token cache) but a MAIL_PASS-style key was NOT - the redactor pattern does not cover PASS-style names. FIX DIRECTION (build later, not in the task-439 branch): redact secret-bearing keys server-side before config is sent to the browser - allowlist of safe keys, or broad key-pattern redaction covering PASS, SECRET, TOKEN, KEY, PASSWORD, CREDENTIAL, AUTH (case-insensitive, substring) - or stop sending raw config entirely (send a redacted view; config editor save path must not round-trip redacted placeholders back over real secrets - divergence/save handling needs care, see config editor task 213 notes in index.html). Audit every other WS/HTTP path that echoes config or env. Rotate any credential that transited the browser unredacted (John rotating the exposed mail password).",
+      "details": "EVIDENCE (Dec 6): browser console WS Received type config carried the entire live config.toml. Some values were redacted in the paste (api_key, auth_token, client secret, token cache) but a MAIL_PASS-style key was NOT - the redactor pattern does not cover PASS-style names. FIX DIRECTION (build later, not in the task-439 branch): redact secret-bearing keys server-side before config is sent to the browser - allowlist of safe keys, or broad key-pattern redaction covering PASS, SECRET, TOKEN, KEY, PASSWORD, CREDENTIAL, AUTH (case-insensitive, substring) - or stop sending raw config entirely (send a redacted view; config editor save path must not round-trip redacted placeholders back over real secrets - divergence/save handling needs care, see config editor task 213 notes in index.html). Audit every other WS/HTTP path that echoes config or env. Rotate any credential that transited the browser unredacted (John rotating the exposed mail password). BUILT (Code Ranger 1, Dec 6, branch ranger-helix-440-config-redaction): broad key-pattern redaction kept (fits existing line-based editor) and hardened - fragments now include pass/pwd/session/cookie/bearer/private; scanner masks secret assignments at top level, nested in inline tables (env = { BW_SESSION = ... }), in comments, and across multi-line string/array values. Bigger hole found and closed: after web-token auth the server pushed the FULL unredacted config for the editor; now every config push (connect, post-auth, save echo) is redacted - auth gates writes, never unredacts. Save round-trip: restore_redacted_config in auth.rs merges placeholders back from on-disk config section- and occurrence-aware (repeated [[mcp.servers]] env entries included), operator-changed values kept, unmatched placeholder survives and config_save refuses the write. Sibling scan: no HTTP config endpoint; backends_json is id/label/kind only; voice config is hotkey/autoplay; ops usage is spend summary; manifest (system prompt) and public log/artifact/support-draft reads are pre-existing posture, not config/env. Residual: secret hidden inside a non-secret-named string/array (password in a URL value, flag value in args) is not detected - keep secrets under secret-named keys. REMAINING: 440.3 Johns live check after merge/install (console config message has no secret values incl after auth; editor load/save works; exposed credential rotated).",
       "testStrategy": "Unit tests: config redaction covers PASS/SECRET/TOKEN/KEY/PASSWORD-style keys (incl MAIL_PASS shape) with fake values, non-secret keys pass through, redacted save round-trip cannot overwrite real secrets with placeholders. Full cargo test + BIN compile + clippy -D warnings + validator green. Live check (John): console config message shows no secret values; config editor still loads/saves.",
       "subtasks": [
         {
           "id": "440.1",
-          "status": "pending",
+          "status": "done",
           "title": "Survey: every WS/HTTP path that sends config or env to the browser; current redactor pattern and its gaps"
         },
         {
           "id": "440.2",
-          "status": "pending",
+          "status": "done",
           "title": "Build server-side redaction (allowlist or broad PASS/SECRET/TOKEN/KEY pattern) before config leaves the server; protect config-editor save from placeholder round-trip"
         },
         {
@@ -11654,16 +11654,58 @@
         },
         {
           "id": "440.4",
-          "status": "pending",
+          "status": "done",
           "title": "Error checking"
         },
         {
           "id": "440.5",
-          "status": "pending",
+          "status": "done",
           "title": "Cargo test coverage"
         },
         {
           "id": "440.6",
+          "status": "done",
+          "title": "Documentation"
+        }
+      ]
+    },
+    {
+      "id": 441,
+      "title": "Web UI labels desktop backend as Ollama though kind is openai (llama-server); backend label should come from config, not hard-coded",
+      "description": "The web UI still labels the desktop backend as Ollama even though its config kind is openai / llama-server (task 437). The backend software label must not be hard-coded.",
+      "status": "pending",
+      "dependencies": [],
+      "priority": "low",
+      "details": "ROOT CAUSE (located Dec 6): src/io/web_server/mod.rs build_backend_list hardcodes label format Ollama {name} and kind ollama for every [[ollama]] entry, and the web-server OllamaConfig schema does not carry the per-backend kind added by task 437. PREFERRED DESIGN (John, Dec 6): when Helix loads each [[ollama]] backend entry alongside name/url/model/kind, also load an optional config label/software display field (choose the field name that fits existing config conventions, e.g. label) and pass that through backends_json for picker/header/Computer tab. If no explicit label is configured, fall back to a kind-derived label (ollama -> Ollama {name}; openai -> OpenAI/llama.cpp {name} or similar) so old configs still work. Parse kind in the web-server config schema (default ollama) and emit the real kind in backends_json. Cover picker/header/Computer tab anywhere backendLabels/kind are consumed. Keep id/name stable for routing; do not send url or api_key to the browser just for labeling. Filed on the task-440 branch at Johns request; do not build there.",
+      "testStrategy": "Unit tests for build_backend_list: explicit label wins; missing label with kind=openai falls back to kind-derived label; missing kind legacy entry defaults to ollama label/kind; routing IDs unchanged. Full cargo test + BIN compile + validator green. Live check (John): desktop shows its configured/kind-derived label (not Ollama) in picker/header/Computer tab, server still Ollama server.",
+      "subtasks": [
+        {
+          "id": "441.1",
+          "status": "pending",
+          "title": "Survey: web-server OllamaConfig schema, build_backend_list, and every backendLabels/kind consumer in index.html (picker/header/Computer tab)"
+        },
+        {
+          "id": "441.2",
+          "status": "pending",
+          "title": "Build: parse kind (default ollama) + optional label field in web-server config schema; emit real kind and label (explicit, else kind-derived fallback) in backends_json; id/name unchanged, no url/api_key sent"
+        },
+        {
+          "id": "441.3",
+          "status": "pending",
+          "title": "Johns live UI check: desktop label correct (not Ollama), server still Ollama server, routing unchanged"
+        },
+        {
+          "id": "441.4",
+          "status": "pending",
+          "title": "Error checking"
+        },
+        {
+          "id": "441.5",
+          "status": "pending",
+          "title": "Cargo test coverage"
+        },
+        {
+          "id": "441.6",
           "status": "pending",
           "title": "Documentation"
         }

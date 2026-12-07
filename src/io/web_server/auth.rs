@@ -116,56 +116,476 @@ pub async fn require_okf_write_token(
 }
 
 /// Key-name fragments (case-insensitive) treated as secrets for redaction.
-/// Bare "key" / "credential" are included deliberately: a redactor would
-/// rather over-redact ("monkey" gets masked — harmless) than leak `api-key`.
+/// Bare "key" / "credential" / "pass" are included deliberately: a redactor
+/// would rather over-redact ("monkey", "bypass" get masked — harmless) than
+/// leak `api-key` or `MAIL_PASS` (task 440: the old list had "password" /
+/// "passwd" but not bare "pass", so `MAIL_PASS`-style keys reached the
+/// browser unredacted). "session" covers `BW_SESSION`-style env entries.
 pub fn is_secret_key(key: &str) -> bool {
     let k = key.to_lowercase();
     [
         "token",
         "secret",
-        "password",
-        "passwd",
-        "api_key",
-        "apikey",
+        "pass",
+        "pwd",
         "key",
         "credential",
         "auth",
-        "private_key",
+        "private",
+        "session",
+        "cookie",
+        "bearer",
     ]
     .iter()
     .any(|frag| k.contains(frag))
 }
 
+/// A `key = value` assignment found on one config line. Byte ranges are
+/// within that line; `open` is set when the value continues past end of
+/// line (multi-line string or unbalanced array / inline table).
+struct Assignment {
+    key: String,
+    value_start: usize,
+    value_end: usize,
+    open: Option<OpenValue>,
+}
+
+#[derive(Clone, Copy)]
+enum OpenValue {
+    /// Unterminated `"""` / `'''` string; payload is the delimiter.
+    Triple(&'static str),
+    /// Unbalanced `[` / `{`; payload is the outstanding bracket depth.
+    Brackets(i32),
+}
+
+/// Scan a bracketed value starting at `start` (which points at `[` or `{`
+/// when called for a value, or at a continuation line when resuming).
+/// Returns the outstanding depth and, if the brackets closed, the byte
+/// index just past the closing bracket. String-aware; a `#` outside a
+/// string starts a comment and ends the scan.
+fn bracket_scan(line: &str, start: usize, mut depth: i32) -> (i32, Option<usize>) {
+    let bytes = line.as_bytes();
+    let mut i = start;
+    while i < bytes.len() {
+        let rest = &line[i..];
+        if rest.starts_with("\"\"\"") || rest.starts_with("'''") {
+            let delim = &rest[..3];
+            match rest[3..].find(delim) {
+                Some(pos) => i += 3 + pos + 3,
+                None => return (depth, None),
+            }
+            continue;
+        }
+        match bytes[i] {
+            b'"' | b'\'' => {
+                let quote = bytes[i];
+                i += 1;
+                while i < bytes.len() && bytes[i] != quote {
+                    if quote == b'"' && bytes[i] == b'\\' {
+                        i += 1;
+                    }
+                    i += 1;
+                }
+                i += 1; // past the closing quote (or EOL)
+            }
+            b'#' => return (depth, None),
+            b'[' | b'{' => {
+                depth += 1;
+                i += 1;
+            }
+            b']' | b'}' => {
+                depth -= 1;
+                i += 1;
+                if depth <= 0 {
+                    return (0, Some(i));
+                }
+            }
+            _ => i += 1,
+        }
+    }
+    (depth, None)
+}
+
+/// Find the span of the value starting at `start` (first non-whitespace
+/// byte after `=`). Returns (value_end, open) where `open` marks a value
+/// that continues on following lines.
+fn scan_value(line: &str, start: usize) -> (usize, Option<OpenValue>) {
+    let bytes = line.as_bytes();
+    if start >= bytes.len() {
+        return (start, None);
+    }
+    let rest = &line[start..];
+    for delim in ["\"\"\"", "'''"] {
+        if let Some(after) = rest.strip_prefix(delim) {
+            return match after.find(delim) {
+                Some(pos) => (start + 3 + pos + 3, None),
+                None => (line.len(), Some(OpenValue::Triple(delim))),
+            };
+        }
+    }
+    match bytes[start] {
+        b'"' | b'\'' => {
+            let quote = bytes[start];
+            let mut i = start + 1;
+            while i < bytes.len() && bytes[i] != quote {
+                if quote == b'"' && bytes[i] == b'\\' {
+                    i += 1;
+                }
+                i += 1;
+            }
+            ((i + 1).min(line.len()), None)
+        }
+        b'[' | b'{' => match bracket_scan(line, start, 0) {
+            (_, Some(end)) => (end, None),
+            (depth, None) => (line.len(), Some(OpenValue::Brackets(depth))),
+        },
+        _ => {
+            // Bare value (number, bool, datetime, unquoted word): runs to
+            // the next inline-table/array delimiter or comment.
+            let mut end = line.len();
+            for (off, ch) in rest.char_indices() {
+                if matches!(ch, ',' | '}' | ']' | '#') {
+                    end = start + off;
+                    break;
+                }
+            }
+            while end > start && line.as_bytes()[end - 1].is_ascii_whitespace() {
+                end -= 1;
+            }
+            (end, None)
+        }
+    }
+}
+
+/// Extract the key from the text before an `=`. Handles bare, dotted and
+/// quoted keys, and comment prose (`# MAIL_PASS = ...`, `the password =`).
+fn extract_key(segment: &str) -> Option<String> {
+    let seg = segment.trim().trim_start_matches('#').trim();
+    if seg.is_empty() {
+        return None;
+    }
+    // Quoted key: take the quoted span.
+    if let Some(qpos) = seg.find(['"', '\'']) {
+        let quote = seg.as_bytes()[qpos] as char;
+        if let Some(end) = seg[qpos + 1..].find(quote) {
+            let key = &seg[qpos + 1..qpos + 1 + end];
+            if !key.is_empty() {
+                return Some(key.to_string());
+            }
+        }
+        return None;
+    }
+    let key = seg.split_whitespace().last()?;
+    if key
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.'))
+    {
+        Some(key.to_string())
+    } else {
+        None
+    }
+}
+
+/// Find every `key = value` assignment on a line, including assignments
+/// nested in inline tables (`env = { BW_SESSION = "..." }`) and in
+/// comments. `=` inside a string value is not an assignment.
+fn scan_assignments(line: &str) -> Vec<Assignment> {
+    let bytes = line.as_bytes();
+    let mut out = Vec::new();
+    let mut seg_start = 0usize;
+    let mut i = 0usize;
+    while i < bytes.len() {
+        let rest = &line[i..];
+        if rest.starts_with("\"\"\"") || rest.starts_with("'''") {
+            // A multi-line string opening outside an assignment value
+            // (array element etc.): skip to its close on this line, or
+            // stop — the rest of the line is string content.
+            let delim = &rest[..3];
+            match rest[3..].find(delim) {
+                Some(pos) => {
+                    i += 3 + pos + 3;
+                    seg_start = i;
+                    continue;
+                }
+                None => break,
+            }
+        }
+        match bytes[i] {
+            b'"' | b'\'' => {
+                let quote = bytes[i];
+                i += 1;
+                while i < bytes.len() && bytes[i] != quote {
+                    if quote == b'"' && bytes[i] == b'\\' {
+                        i += 1;
+                    }
+                    i += 1;
+                }
+                i = (i + 1).min(bytes.len());
+                seg_start = i;
+            }
+            b'{' | b'[' | b',' => {
+                i += 1;
+                seg_start = i;
+            }
+            b'=' => {
+                let Some(key) = extract_key(&line[seg_start..i]) else {
+                    i += 1;
+                    continue;
+                };
+                let mut value_start = i + 1;
+                while value_start < bytes.len() && bytes[value_start].is_ascii_whitespace() {
+                    value_start += 1;
+                }
+                let (value_end, open) = scan_value(line, value_start);
+                let bracket_value = value_start < bytes.len()
+                    && matches!(bytes[value_start], b'[' | b'{');
+                out.push(Assignment {
+                    key,
+                    value_start,
+                    value_end,
+                    open,
+                });
+                if open.is_some() {
+                    break; // rest of the line is this value
+                }
+                if bracket_value {
+                    // Keep scanning inside the table/array for nested
+                    // assignments; the delimiters reset seg_start.
+                    i += 1;
+                } else {
+                    i = value_end;
+                    seg_start = i;
+                }
+            }
+            _ => i += 1,
+        }
+    }
+    out
+}
+
 /// Render a display-safe copy of the raw config TOML with secret values
-/// replaced by `***REDACTED***`.
+/// replaced by `***REDACTED***` (task 440).
 ///
-/// Line-based (not a TOML re-serialize) so comments, ordering, and formatting
-/// survive for the config editor. Best-effort: only `key = value` lines whose
-/// key looks secret are masked — the real security boundary is the web token +
-/// loopback bind (task 183); this is defense-in-depth for the WS push.
+/// Line-based (not a TOML re-serialize) so comments, ordering, and
+/// formatting survive for the config editor, but assignment-aware: secret
+/// keys are masked wherever they appear — top level, nested in inline
+/// tables (`env = { BW_SESSION = ... }`), in comments, and across
+/// multi-line string / array values (continuation lines are blanked).
+/// This is the ONLY form of the config that may reach a browser; there is
+/// no authenticated unredacted push. Residual, by design: a secret hidden
+/// inside a non-secret-named string/array (e.g. a password inside a URL
+/// value, or a flag value in `args = [...]`) is not detected — keep
+/// secrets under secret-named keys.
 pub fn redacted_config_str(config_str: &str) -> String {
-    config_str
-        .lines()
-        .map(|line| {
-            let trimmed = line.trim_start();
-            // Skip section headers, comments, blank lines, and lines without '='.
-            if trimmed.is_empty()
-                || trimmed.starts_with('[')
-                || trimmed.starts_with('#')
-                || !trimmed.contains('=')
-            {
-                return line.to_string();
+    let mut out: Vec<String> = Vec::new();
+    // Continuation state: masking a secret multi-line value, or passing
+    // through a non-secret multi-line string untouched.
+    let mut mask: Option<OpenValue> = None;
+    let mut in_string: Option<&'static str> = None;
+    for line in config_str.lines() {
+        if let Some(open) = mask {
+            match open {
+                OpenValue::Triple(delim) => {
+                    if line.contains(delim) {
+                        mask = None;
+                    }
+                }
+                OpenValue::Brackets(depth) => {
+                    let (depth, closed) = bracket_scan(line, 0, depth);
+                    mask = if closed.is_some() {
+                        None
+                    } else {
+                        Some(OpenValue::Brackets(depth))
+                    };
+                }
             }
-            let raw_key = trimmed.split_once('=').map(|(k, _)| k.trim()).unwrap_or("");
-            let key = raw_key.trim_matches('"').trim_matches('\'');
-            if key.is_empty() || !is_secret_key(key) {
-                return line.to_string();
+            out.push(String::new());
+            continue;
+        }
+        if let Some(delim) = in_string {
+            if line.contains(delim) {
+                in_string = None;
             }
-            let indent: String = line.chars().take_while(|c| c.is_whitespace()).collect();
-            format!("{}{} = \"{}\"", indent, raw_key, REDACTED)
-        })
-        .collect::<Vec<_>>()
-        .join("\n")
+            out.push(line.to_string());
+            continue;
+        }
+        let assignments = scan_assignments(line);
+        // Decide replacements left-to-right (an outer secret table wins
+        // over secrets nested inside it), apply right-to-left so byte
+        // ranges stay valid.
+        let mut replacements: Vec<(usize, usize)> = Vec::new();
+        let mut covered_until = 0usize;
+        for a in &assignments {
+            if let Some(open) = a.open {
+                if is_secret_key(&a.key) {
+                    mask = Some(open);
+                } else if let OpenValue::Triple(delim) = open {
+                    in_string = Some(delim);
+                }
+            }
+            if is_secret_key(&a.key) && a.value_start >= covered_until {
+                replacements.push((a.value_start, a.value_end));
+                covered_until = a.value_end;
+            }
+        }
+        let mut redacted = line.to_string();
+        for (start, end) in replacements.into_iter().rev() {
+            redacted.replace_range(start..end, &format!("\"{REDACTED}\""));
+        }
+        out.push(redacted);
+    }
+    out.join("\n")
+}
+
+/// Parse a `[section]` / `[[section]]` header line; returns the section name.
+fn section_of(line: &str) -> Option<String> {
+    let t = line.trim();
+    if t.starts_with('[') && t.ends_with(']') {
+        Some(
+            t.trim_matches(|c| c == '[' || c == ']')
+                .trim()
+                .trim_matches('"')
+                .to_string(),
+        )
+    } else {
+        None
+    }
+}
+
+/// Collect (section, key, raw value text) for every secret assignment in
+/// `text`, in order. Multi-line values are captured whole.
+fn collect_secret_values(text: &str) -> Vec<(String, String, String)> {
+    let lines: Vec<&str> = text.lines().collect();
+    let mut out = Vec::new();
+    let mut section = String::new();
+    let mut in_string: Option<&'static str> = None;
+    let mut idx = 0usize;
+    while idx < lines.len() {
+        let line = lines[idx];
+        idx += 1;
+        if let Some(delim) = in_string {
+            if line.contains(delim) {
+                in_string = None;
+            }
+            continue;
+        }
+        if let Some(s) = section_of(line) {
+            section = s;
+            continue;
+        }
+        for a in scan_assignments(line) {
+            if !is_secret_key(&a.key) {
+                if let Some(OpenValue::Triple(delim)) = a.open {
+                    in_string = Some(delim);
+                }
+                continue;
+            }
+            let mut raw = line[a.value_start..a.value_end].to_string();
+            match a.open {
+                Some(OpenValue::Triple(delim)) => {
+                    while idx < lines.len() {
+                        let cont = lines[idx];
+                        idx += 1;
+                        raw.push('\n');
+                        match cont.find(delim) {
+                            Some(pos) => {
+                                raw.push_str(&cont[..pos + delim.len()]);
+                                break;
+                            }
+                            None => raw.push_str(cont),
+                        }
+                    }
+                }
+                Some(OpenValue::Brackets(mut depth)) => {
+                    while idx < lines.len() {
+                        let cont = lines[idx];
+                        idx += 1;
+                        raw.push('\n');
+                        let (d, closed) = bracket_scan(cont, 0, depth);
+                        depth = d;
+                        match closed {
+                            Some(end) => {
+                                raw.push_str(&cont[..end]);
+                                break;
+                            }
+                            None => raw.push_str(cont),
+                        }
+                    }
+                }
+                None => {}
+            }
+            out.push((section.clone(), a.key.clone(), raw));
+        }
+    }
+    out
+}
+
+/// Restore `***REDACTED***` placeholders in `new_text` (what the config
+/// editor was shown and saved back) from the on-disk `orig_text`, so a
+/// save can never overwrite real secrets with placeholders (task 440).
+/// Matching is section-aware and occurrence-aware: the nth secret
+/// assignment for a (section, key) in the new text takes the nth on-disk
+/// value for that (section, key) — this covers repeated tables such as
+/// `[[mcp.servers]]` env entries. Values the operator actually changed
+/// are kept as-is. A placeholder with no on-disk match is left in place;
+/// the caller must refuse the save if any placeholder survives.
+pub fn restore_redacted_config(orig_text: &str, new_text: &str) -> String {
+    if !new_text.contains(REDACTED) {
+        return new_text.to_string();
+    }
+    let orig_values = collect_secret_values(orig_text);
+    let placeholder = format!("\"{REDACTED}\"");
+    let mut counters: std::collections::HashMap<(String, String), usize> =
+        std::collections::HashMap::new();
+    let mut section = String::new();
+    let mut in_string: Option<&'static str> = None;
+    let mut out: Vec<String> = Vec::new();
+    for line in new_text.lines() {
+        if let Some(delim) = in_string {
+            if line.contains(delim) {
+                in_string = None;
+            }
+            out.push(line.to_string());
+            continue;
+        }
+        if let Some(s) = section_of(line) {
+            section = s;
+            out.push(line.to_string());
+            continue;
+        }
+        let assignments = scan_assignments(line);
+        // Count occurrences left-to-right; apply replacements
+        // right-to-left so byte ranges stay valid.
+        let mut replacements: Vec<(usize, usize, String)> = Vec::new();
+        for a in &assignments {
+            if !is_secret_key(&a.key) {
+                if let Some(OpenValue::Triple(delim)) = a.open {
+                    in_string = Some(delim);
+                }
+                continue;
+            }
+            let counter = counters
+                .entry((section.clone(), a.key.clone()))
+                .or_insert(0);
+            let occurrence = *counter;
+            *counter += 1;
+            if &line[a.value_start..a.value_end] == placeholder.as_str() {
+                let orig = orig_values
+                    .iter()
+                    .filter(|(s, k, _)| s == &section && k == &a.key)
+                    .nth(occurrence);
+                if let Some((_, _, raw)) = orig {
+                    replacements.push((a.value_start, a.value_end, raw.clone()));
+                }
+            }
+        }
+        let mut restored = line.to_string();
+        for (start, end, raw) in replacements.into_iter().rev() {
+            restored.replace_range(start..end, &raw);
+        }
+        out.push(restored);
+    }
+    out.join("\n")
 }
 
 #[cfg(test)]
@@ -268,6 +688,12 @@ mod tests {
         assert!(is_secret_key("db_password"));
         assert!(is_secret_key("api-key"));
         assert!(is_secret_key("credential"));
+        // Task 440 regression: bare PASS-style names were missed.
+        assert!(is_secret_key("MAIL_PASS"));
+        assert!(is_secret_key("mail_pass"));
+        assert!(is_secret_key("passphrase"));
+        assert!(is_secret_key("BW_SESSION"));
+        assert!(is_secret_key("session_cookie"));
         assert!(!is_secret_key("timeout"));
         assert!(!is_secret_key("port"));
         assert!(!is_secret_key("theme"));
@@ -284,5 +710,71 @@ port = 8080
         assert!(red.contains("token = \"***REDACTED***\""));
         assert!(red.contains("port = 8080"));
         assert!(!red.contains("s3cr3t"));
+    }
+
+    #[test]
+    fn redaction_covers_mail_pass_regression() {
+        // Task 440: MAIL_PASS reached the browser because the fragment
+        // list had "password"/"passwd" but not bare "pass".
+        let cfg = "[support]\nMAIL_PASS = \"fake-mail-pass-value\"\nmail_user = \"a@example.com\"\n";
+        let red = redacted_config_str(cfg);
+        assert!(!red.contains("fake-mail-pass-value"), "leaked: {red}");
+        assert!(red.contains("MAIL_PASS = \"***REDACTED***\""));
+        assert!(red.contains("mail_user = \"a@example.com\""));
+    }
+
+    #[test]
+    fn redaction_covers_inline_table_and_comment_secrets() {
+        let cfg = "[[mcp.servers]]\nname = \"bitwarden\"\nenv = { BW_SESSION = \"fake-session-value\", FOO = \"bar\" }\n# GOOGLE_CLIENT_SECRET = \"fake-comment-secret\"\n";
+        let red = redacted_config_str(cfg);
+        assert!(!red.contains("fake-session-value"), "leaked: {red}");
+        assert!(!red.contains("fake-comment-secret"), "leaked: {red}");
+        assert!(red.contains("FOO = \"bar\""), "non-secret lost: {red}");
+        assert!(red.contains("name = \"bitwarden\""));
+    }
+
+    #[test]
+    fn redaction_masks_multiline_secret_values() {
+        let cfg = "[x]\nprivate_key = \"\"\"\nfake-multiline-secret\n\"\"\"\nname = \"ok\"\napi_keys = [\n  \"fake-array-secret\",\n]\nport = 1\n";
+        let red = redacted_config_str(cfg);
+        assert!(!red.contains("fake-multiline-secret"), "leaked: {red}");
+        assert!(!red.contains("fake-array-secret"), "leaked: {red}");
+        assert!(red.contains("name = \"ok\""));
+        assert!(red.contains("port = 1"));
+    }
+
+    #[test]
+    fn restore_round_trip_never_clobbers_secrets() {
+        // The editor shows the redacted text; saving it back untouched
+        // must reproduce the on-disk secrets, not the placeholders.
+        let cfg = "[support]\nMAIL_PASS = \"fake-mail-pass-value\"\nport = 8443\n[[mcp.servers]]\nenv = { BW_SESSION = \"fake-session-value\" }\n";
+        let shown = redacted_config_str(cfg);
+        assert!(!shown.contains("fake-"));
+        let merged = restore_redacted_config(cfg, &shown);
+        assert_eq!(merged, cfg.trim_end());
+        assert!(!merged.contains(REDACTED));
+    }
+
+    #[test]
+    fn restore_keeps_operator_changes_and_unmatched_placeholders() {
+        let orig = "[web]\nauth_token = \"old-fake\"\nport = 8443\n";
+        // Operator typed a new secret: kept. Port change: kept.
+        let new = "[web]\nauth_token = \"new-fake\"\nport = 9999\n";
+        assert_eq!(restore_redacted_config(orig, new), new);
+        // Placeholder with no on-disk match stays, so the caller can
+        // refuse the save instead of persisting the placeholder.
+        let orphan = "[other]\nauth_token = \"***REDACTED***\"\n";
+        let merged = restore_redacted_config(orig, orphan);
+        assert!(merged.contains(REDACTED));
+    }
+
+    #[test]
+    fn restore_multiline_secret_round_trip() {
+        let cfg = "[x]\nprivate_key = \"\"\"\nfake-multiline-secret\n\"\"\"\nname = \"ok\"\n";
+        let shown = redacted_config_str(cfg);
+        let merged = restore_redacted_config(cfg, &shown);
+        assert!(merged.contains("fake-multiline-secret"), "got: {merged}");
+        assert!(!merged.contains(REDACTED), "got: {merged}");
+        assert!(merged.contains("name = \"ok\""));
     }
 }

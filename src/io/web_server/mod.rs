@@ -35,8 +35,9 @@ use toml;
 // re-exports them so existing call sites and tests keep working.
 mod auth;
 use auth::{
-    OkfWriteAuth, REDACTED, constant_time_token_eq, is_secret_key, redacted_config_str,
+    OkfWriteAuth, REDACTED, constant_time_token_eq, redacted_config_str,
     require_okf_write_token, require_web_token,
+    restore_redacted_config as restore_redacted_text,
 };
 
 // ── AppState ──────────────────────────────────────────────────────────────────
@@ -657,87 +658,16 @@ pub async fn start_web_server(
 // require_web_token, OkfWriteAuth, require_okf_write_token. (`http_token_ok`
 // is only used by the tests below, via `super::auth`.)
 
-// ── Config redaction (task 184) ───────────────────────────────────────────────
+// ── Config redaction (tasks 184, 440) ────────────────────────────────────────
 // The full config.toml (API keys, tokens, hosts, paths) must never be pushed
-// to WS clients unfiltered. The initial "config" push — and the echo after a
-// save — carry a redacted rendering instead. The config editor keeps working:
-// the redactor is line-based (comments/formatting survive), and config_save
-// restores any ***REDACTED*** placeholders the operator left untouched from
-// the on-disk config before validating + writing.
-
-// Placeholder substituted for secret values in config text sent to clients.
-// REDACTED, is_secret_key and redacted_config_str live in `auth`
-// (task 321 dedupe) and are imported at the top of this file.
-
-/// Parse a `[section]` / `[[section]]` header line; returns the section name.
-fn section_of(line: &str) -> Option<String> {
-    let t = line.trim();
-    if t.starts_with('[') && t.ends_with(']') {
-        Some(
-            t.trim_matches(|c| c == '[' || c == ']')
-                .trim()
-                .trim_matches('"')
-                .to_string(),
-        )
-    } else {
-        None
-    }
-}
-
-/// Find the raw value text for `key` under `section` in TOML `text`.
-/// Section-aware so the same key under different tables resolves correctly.
-fn find_orig_value<'a>(text: &'a str, section: &str, key: &str) -> Option<&'a str> {
-    let mut cur = String::new();
-    for line in text.lines() {
-        if let Some(s) = section_of(line) {
-            cur = s;
-            continue;
-        }
-        let t = line.trim();
-        if t.is_empty() || t.starts_with('#') {
-            continue;
-        }
-        if let Some((k, v)) = t.split_once('=') {
-            let k = k.trim().trim_matches('"').trim_matches('\'');
-            if k == key && cur == section {
-                return Some(v.trim());
-            }
-        }
-    }
-    None
-}
-
-/// Restore `***REDACTED***` placeholders in `new_text` from the on-disk
-/// `orig_text`, section-aware and formatting-preserving. Values the operator
-/// actually changed are kept as-is.
-fn restore_redacted_text(orig_text: &str, new_text: &str) -> String {
-    if !new_text.contains(REDACTED) {
-        return new_text.to_string();
-    }
-    let mut cur_section = String::new();
-    let mut out = Vec::new();
-    for line in new_text.lines() {
-        if let Some(s) = section_of(line) {
-            cur_section = s;
-            out.push(line.to_string());
-            continue;
-        }
-        let mut restored: Option<String> = None;
-        if let Some((k, v)) = line.trim().split_once('=') {
-            let raw_key = k.trim();
-            let key = raw_key.trim_matches('"').trim_matches('\'');
-            if v.trim() == format!("\"{}\"", REDACTED)
-                && is_secret_key(key)
-                && let Some(orig_v) = find_orig_value(orig_text, &cur_section, key)
-            {
-                let indent: String = line.chars().take_while(|c| c.is_whitespace()).collect();
-                restored = Some(format!("{}{} = {}", indent, raw_key, orig_v));
-            }
-        }
-        out.push(restored.unwrap_or_else(|| line.to_string()));
-    }
-    out.join("\n")
-}
+// to WS clients unfiltered — not on connect, not after auth, not as a save
+// echo. Every "config" push carries redacted_config_str output. The config
+// editor keeps working: the redactor is line-based (comments/formatting
+// survive), and config_save restores any ***REDACTED*** placeholders the
+// operator left untouched from the on-disk config (restore_redacted_text)
+// before validating + writing, refusing the save if a placeholder survives.
+// REDACTED, is_secret_key, redacted_config_str and the restore live in
+// `auth` (task 321 dedupe; task 440 hardened them) and are imported above.
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -1061,7 +991,7 @@ async fn handle_ws(socket: WebSocket, state: AppState) {
     let _ = state.msg_tx.send(test_log_msg);
 
     // Per-connection reply channel: for messages that must reach ONLY this
-    // client (auth replies, the unredacted config). The broadcast channel
+    // client (auth replies, the config re-push). The broadcast channel
     // carries public traffic; secrets never go on it — every connection
     // subscribes to broadcast, so anything sent there leaks to all clients.
     let (direct_tx, mut direct_rx) = tokio::sync::mpsc::unbounded_channel::<String>();
@@ -1141,8 +1071,11 @@ async fn handle_ws(socket: WebSocket, state: AppState) {
                 match msg_type {
                     // ── Auth: present the web token ──────────────────────
                     // Client sends {"type":"auth","token":"..."}. On success
-                    // the connection is marked authenticated and the full
-                    // (unredacted) config is pushed for the editor.
+                    // the connection is marked authenticated and the config
+                    // is re-pushed for the editor — still REDACTED (task
+                    // 440): auth gates writes, it never unredacts secrets
+                    // into the browser. The editor saves placeholders back
+                    // and config_save restores real values from disk.
                     "auth" => {
                         let tok = json_val["token"].as_str().unwrap_or("");
                         if !state.auth_token.is_empty()
@@ -1158,12 +1091,12 @@ async fn handle_ws(socket: WebSocket, state: AppState) {
                             })
                             .to_string();
                             let _ = direct_tx.send(ok_msg);
-                            let full_config_msg = json!({
+                            let config_msg = json!({
                                 "type": "config",
-                                "data": state.config_str.clone()
+                                "data": redacted_config_str(&state.config_str)
                             })
                             .to_string();
-                            let _ = direct_tx.send(full_config_msg);
+                            let _ = direct_tx.send(config_msg);
                         } else {
                             let err_msg = json!({
                                 "type": "auth_status",
@@ -1601,7 +1534,7 @@ async fn handle_ws(socket: WebSocket, state: AppState) {
                             let error_msg = json!({
                                 "type": "config_status",
                                 "status": "error",
-                                "msg": "Config still contains ***REDACTED*** placeholders that could not be matched to the on-disk config. Re-authenticate (or replace them with real values) and save again."
+                                "msg": "Config still contains ***REDACTED*** placeholders that could not be matched to the on-disk config. Replace them with real values and save again."
                             })
                             .to_string();
                             let bus_msg = Message {
@@ -3134,7 +3067,7 @@ fn handle_slash_command(cmd: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::auth::http_token_ok;
+    use super::auth::{http_token_ok, is_secret_key};
     use super::*;
     use crate::bus::Bus;
     use axum::http::HeaderMap;

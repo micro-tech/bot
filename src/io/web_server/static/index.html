@@ -1443,9 +1443,9 @@
             }
 
             // DETAILS tab: read-only summary derived from the `config` WS
-            // message. The config arrives REDACTED until auth — values are
-            // displayed exactly as received; nothing is unredacted or
-            // reconstructed client-side, ever.
+            // message. The config always arrives REDACTED (task 440: auth
+            // gates writes, it never unredacts) — values are displayed
+            // exactly as received; nothing is reconstructed client-side.
             function renderConfigSummary(tomlText) {
                 const box = document.getElementById("config-summary");
                 if (!box) return;
