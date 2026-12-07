@@ -11710,6 +11710,48 @@
           "title": "Documentation"
         }
       ]
+    },
+    {
+      "id": 443,
+      "title": "CI fmt gate red on PreRelese tip 74950ab: task-440 files not rustfmt-clean (both OS fail in ~22-33s)",
+      "description": "Quartermaster 2026-12-07: Gmail CI mail for PreRelese 74950ab (PR #105 merge) shows BOTH ubuntu (22s) and windows (33s) failed - a new mode vs the known windows-only Test-step failure (task 423). Root cause proven locally: cargo fmt --all -- --check exits 1 with 3 hunks in task-440 files src/io/web_server/auth.rs (337, 716) and src/io/web_server/mod.rs (35). CI step order is fmt, clippy, test, so fmt failure masks everything after it. Task 442 number skipped: already used by the open task-442 PR branch (e60be50), whose CI fails the same way until it rebases onto this fix.",
+      "status": "in_progress",
+      "dependencies": [],
+      "priority": "high",
+      "details": "FIXED by Quartermaster 2026-12-07: applied exactly the 3 rustfmt hunks surgically (no bare cargo fmt, per repo rule). cargo fmt --all -- --check now exit 0. Ruled out: code/test breakage - local check+build zero warnings, full suite 2093 passed / 0 failed / 13 ignored on the same tip; ubuntu CI passed on prior tip 8ec8688, so the regression arrived with fa79f79 (task 440). Windows Test-step failure remains task 423, untouched. Awaiting Johns push tap; after push, ubuntu CI should go green and windows should return to the known 423 mode. Prevention for Surveyor/Ranger: fmt --check belongs in the pre-PR checklist for every branch (PR #105 merged red).",
+      "testStrategy": "cargo fmt --all -- --check exit 0 (done); cargo clippy --all-targets -- -D warnings clean; cargo test --test validate_task_list green; full suite already green pre-fix (formatting-only change). Post-push: confirm ubuntu CI green on the new tip via Gmail/Actions.",
+      "subtasks": [
+        {
+          "id": "443.1",
+          "status": "done",
+          "title": "Diagnose both-OS fast CI failure on 74950ab (fmt check, 3 hunks, task-440 files)"
+        },
+        {
+          "id": "443.2",
+          "status": "done",
+          "title": "Apply the 3 rustfmt hunks surgically; fmt --check exit 0"
+        },
+        {
+          "id": "443.3",
+          "status": "pending",
+          "title": "Johns push tap, then confirm ubuntu CI green on new tip (windows stays task 423)"
+        },
+        {
+          "id": "443.4",
+          "status": "pending",
+          "title": "Error checking"
+        },
+        {
+          "id": "443.5",
+          "status": "pending",
+          "title": "Cargo test coverage"
+        },
+        {
+          "id": "443.6",
+          "status": "pending",
+          "title": "Documentation"
+        }
+      ]
     }
   ]
 }

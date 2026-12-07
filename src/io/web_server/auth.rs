@@ -337,8 +337,8 @@ fn scan_assignments(line: &str) -> Vec<Assignment> {
                     value_start += 1;
                 }
                 let (value_end, open) = scan_value(line, value_start);
-                let bracket_value = value_start < bytes.len()
-                    && matches!(bytes[value_start], b'[' | b'{');
+                let bracket_value =
+                    value_start < bytes.len() && matches!(bytes[value_start], b'[' | b'{');
                 out.push(Assignment {
                     key,
                     value_start,
@@ -716,7 +716,8 @@ port = 8080
     fn redaction_covers_mail_pass_regression() {
         // Task 440: MAIL_PASS reached the browser because the fragment
         // list had "password"/"passwd" but not bare "pass".
-        let cfg = "[support]\nMAIL_PASS = \"fake-mail-pass-value\"\nmail_user = \"a@example.com\"\n";
+        let cfg =
+            "[support]\nMAIL_PASS = \"fake-mail-pass-value\"\nmail_user = \"a@example.com\"\n";
         let red = redacted_config_str(cfg);
         assert!(!red.contains("fake-mail-pass-value"), "leaked: {red}");
         assert!(red.contains("MAIL_PASS = \"***REDACTED***\""));

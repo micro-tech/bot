@@ -35,9 +35,8 @@ use toml;
 // re-exports them so existing call sites and tests keep working.
 mod auth;
 use auth::{
-    OkfWriteAuth, REDACTED, constant_time_token_eq, redacted_config_str,
-    require_okf_write_token, require_web_token,
-    restore_redacted_config as restore_redacted_text,
+    OkfWriteAuth, REDACTED, constant_time_token_eq, redacted_config_str, require_okf_write_token,
+    require_web_token, restore_redacted_config as restore_redacted_text,
 };
 
 // ── AppState ──────────────────────────────────────────────────────────────────
