@@ -77,7 +77,7 @@
     <div class="diagram-container">
       <svg viewBox="0 0 960 1200" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="bot-web-routes-flow-title bot-web-routes-flow-desc">
         <title id="bot-web-routes-flow-title">Helix — web server routes</title>
-        <desc id="bot-web-routes-flow-desc">Architecture detail of the Helix axum web server routes, grouped by area: the browser reaches /ws chat, /support draft review, /okf knowledge, /a2a agent endpoints, and the public /artifacts/{name} download and the vendored /mermaid.min.js bundle (task 342) publicly, while /ops management, the /api/voice endpoints, the /api/upload file upload, the /api/display file preview and /api/uploads/{name} upload-serving routes (task 422), the /browser screenshot and input routes, and the /self_improve/status snapshot sit behind one shared token gate in auth.rs (constant-time compare, lowercase bearer accepted, dual-token OKF writes).</desc>
+        <desc id="bot-web-routes-flow-desc">Architecture detail of the Helix axum web server routes, grouped by area: the browser reaches /ws chat, /support draft review, /okf knowledge, /a2a agent endpoints, and the public /artifacts/{name} download and the vendored /mermaid.min.js bundle (task 342) publicly, while /ops management, the /api/voice endpoints, the /api/upload file upload, the /api/display file preview and /api/uploads/{name} upload-serving routes (task 422), the /browser screenshot and input routes, and the /self_improve/status snapshot sit behind one shared token gate in auth.rs (task 440: config pushes over /ws are always redacted, even after auth — the redactor masks secret-named keys including inline-table, comment, and multi-line values, and saves restore placeholders from disk; constant-time compare, lowercase bearer accepted, dual-token OKF writes).</desc>
         <defs>
           <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
           <marker id="arrow-link" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#2e5aa8"/></marker>
@@ -154,7 +154,7 @@
         <rect x="308" y="92" width="24" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
         <text x="320" y="101" fill="#2d3142" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">WS</text>
         <text x="480" y="118" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">/ws chat</text>
-        <text x="480" y="132" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">websocket · chat stream</text>
+        <text x="480" y="132" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">chat · config push redacted</text>
 
         <!-- Node: /support/* -->
         <rect x="300" y="164" width="360" height="56" rx="6" fill="#f5f5f5"/>
