@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+### Fixed (task 439 — web UI chat blank: senderSpan undefined in appendChat)
+
+- **Chat messages render again**: `appendChat` (`src/io/web_server/static/index.html`) computed the `sender` label but never created the `senderSpan` element it appended, so every chat append threw `ReferenceError: senderSpan is not defined` and nothing painted (WebSocket, backends and replies were all arriving fine). Restored the span creation (same shape as `appendArtifact`: `span.sender` with `sender + ": "` text) before the mermaid-segment rendering. Sibling scan of the other append/render paths found no other undefined-variable instances. Filed alongside: task 440 (security — raw config.toml sent to the browser over WebSocket, redactor misses MAIL_PASS-style keys; not built in this branch).
+
 ### Fixed (tasks 406–410 — Helix review M16–M20: Medium batch 4)
 
 - **CRLF persona files parse correctly (task 406, M16)**: `split_frontmatter` (`src/persona.rs`) used `text.lines()` (which strips a trailing `\r` per line) but accumulated byte offsets as `line.len() + 1`, so on CRLF files the offset drifted by 1 per line and the body started mid-fence (stray `-\r\n`, as seen on `agents/loop-worker.md` in the Windows checkout). Now normalises `\r\n` → `\n` up front, so CRLF and LF parse identically. New test `crlf_frontmatter_parses_like_lf` (inline + dash-list + no-frontmatter CRLF forms).

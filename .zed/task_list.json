@@ -11584,6 +11584,90 @@
           "title": "Documentation"
         }
       ]
+    },
+    {
+      "id": 439,
+      "title": "Web UI chat blank: senderSpan undefined in appendChat throws on every append",
+      "description": "Johns live console Dec 6 evening: Uncaught ReferenceError senderSpan is not defined at appendChat (served page line 3123) from handleMessage (line 2088). Every chat append threw, nothing rendered, whole UI down for chat. WebSocket, backends and llm_output all arrived fine - rendering only.",
+      "status": "in_progress",
+      "dependencies": [],
+      "priority": "high",
+      "details": "ROOT CAUSE (Sapper 1, Dec 6): appendChat in src/io/web_server/static/index.html computed the sender label (user_msg/error/warning/backendLabel) but never created the senderSpan element it appended at line 3123 - the creation lines were lost, likely when task 342 mermaid-segment rendering was inserted at that spot. FIX: restored span creation identical in shape to appendArtifact (span.sender, textContent sender + colon-space) immediately before p.appendChild(senderSpan) and appendChatSegments. Minimal, no refactor, no backend change. SIBLING SCAN: identifier scan of appendArtifact, appendChatSegments, renderMermaidInto, appendChat, renderDelegationCard, renderRoutines, renderRoutinesEmpty, renderSubagents, renderComputerTab, renderConfigSummary, handleMessage - every other not-locally-declared identifier resolves to an outer-scope declaration or is an object key; no other undefined-variable instances in append/render paths. Inline script parses clean; node static tests (mermaid, voice-tuning, voice-wav) pass. REMAINING: Johns live re-check after merge + pull + install + restart - open web UI, send a chat on desktop and server backends, confirm user and agent bubbles paint with sender labels and console shows no ReferenceError.",
+      "testStrategy": "Node static tests in src/io/web_server/static pass; inline script parses; sibling undefined-variable scan clean. Cargo: full cargo test green, BIN compiles (UI embedded), clippy clean, validator task_list_is_clean green. Live re-check (John): chat bubbles render with sender labels, no console ReferenceError.",
+      "subtasks": [
+        {
+          "id": "439.1",
+          "status": "done",
+          "title": "Fix appendChat: create senderSpan (span.sender, sender label) before appending; minimal change in index.html"
+        },
+        {
+          "id": "439.2",
+          "status": "done",
+          "title": "Sibling scan: no other undefined variables in append/render paths of index.html"
+        },
+        {
+          "id": "439.3",
+          "status": "pending",
+          "title": "Johns live re-check after merge/install: chat renders with sender labels, console clean"
+        },
+        {
+          "id": "439.4",
+          "status": "done",
+          "title": "Error checking"
+        },
+        {
+          "id": "439.5",
+          "status": "done",
+          "title": "Cargo test coverage"
+        },
+        {
+          "id": "439.6",
+          "status": "done",
+          "title": "Documentation"
+        }
+      ]
+    },
+    {
+      "id": 440,
+      "title": "SECURITY: raw config.toml sent to browser over WebSocket; redactor misses MAIL_PASS-style keys",
+      "description": "Helix pushes the full raw config.toml to the web UI over WebSocket (config message). The existing redaction misses MAIL_PASS-style keys: on Dec 6 a live mail password was exposed in a browser-console paste (value burned, John rotating it; never record the value). Anyone who can open the web UI receives every credential in the config file.",
+      "status": "pending",
+      "dependencies": [],
+      "priority": "high",
+      "details": "EVIDENCE (Dec 6): browser console WS Received type config carried the entire live config.toml. Some values were redacted in the paste (api_key, auth_token, client secret, token cache) but a MAIL_PASS-style key was NOT - the redactor pattern does not cover PASS-style names. FIX DIRECTION (build later, not in the task-439 branch): redact secret-bearing keys server-side before config is sent to the browser - allowlist of safe keys, or broad key-pattern redaction covering PASS, SECRET, TOKEN, KEY, PASSWORD, CREDENTIAL, AUTH (case-insensitive, substring) - or stop sending raw config entirely (send a redacted view; config editor save path must not round-trip redacted placeholders back over real secrets - divergence/save handling needs care, see config editor task 213 notes in index.html). Audit every other WS/HTTP path that echoes config or env. Rotate any credential that transited the browser unredacted (John rotating the exposed mail password).",
+      "testStrategy": "Unit tests: config redaction covers PASS/SECRET/TOKEN/KEY/PASSWORD-style keys (incl MAIL_PASS shape) with fake values, non-secret keys pass through, redacted save round-trip cannot overwrite real secrets with placeholders. Full cargo test + BIN compile + clippy -D warnings + validator green. Live check (John): console config message shows no secret values; config editor still loads/saves.",
+      "subtasks": [
+        {
+          "id": "440.1",
+          "status": "pending",
+          "title": "Survey: every WS/HTTP path that sends config or env to the browser; current redactor pattern and its gaps"
+        },
+        {
+          "id": "440.2",
+          "status": "pending",
+          "title": "Build server-side redaction (allowlist or broad PASS/SECRET/TOKEN/KEY pattern) before config leaves the server; protect config-editor save from placeholder round-trip"
+        },
+        {
+          "id": "440.3",
+          "status": "pending",
+          "title": "Johns live check: console config message carries no secret values; config editor load/save still works; exposed credential rotated"
+        },
+        {
+          "id": "440.4",
+          "status": "pending",
+          "title": "Error checking"
+        },
+        {
+          "id": "440.5",
+          "status": "pending",
+          "title": "Cargo test coverage"
+        },
+        {
+          "id": "440.6",
+          "status": "pending",
+          "title": "Documentation"
+        }
+      ]
     }
   ]
 }

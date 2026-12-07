@@ -3117,10 +3117,13 @@
                     divider.textContent = "— NEW —";
                     div.appendChild(divider);
                 }
+                const senderSpan = document.createElement("span");
+                senderSpan.className = "sender";
+                senderSpan.textContent = sender + ": ";
+                p.appendChild(senderSpan);
                 // Task 342: split ```mermaid fences out of the reply and
                 // render them to SVG inline; plain text stays a textContent
                 // span (the old safe path).
-                p.appendChild(senderSpan);
                 appendChatSegments(p, text);
                 // Task 267.4: Speak button on agent replies (not user, not
                 // error). Browser -> Helix -> voice box proxy.
