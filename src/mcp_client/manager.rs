@@ -1,7 +1,8 @@
 //! Async MCP (Model Context Protocol) connection manager.
 //!
-//! Spawns each configured MCP server as a subprocess over stdio, performs the
-//! MCP initialize handshake, and exposes `tools/list` + `tools/call`.
+//! Connects to each configured MCP server (stdio subprocess or streamable
+//! HTTP), performs the MCP initialize handshake, and exposes the
+//! `tools/list` and `tools/call` operations.
 //! Connections are established lazily on first use and tool schemas are
 //! cached after the first fetch.
 
@@ -14,12 +15,15 @@ use rmcp::{
     RoleClient, ServiceError, ServiceExt,
     model::{CallToolRequestParams, CallToolResult, ContentBlock},
     service::RunningService,
-    transport::TokioChildProcess,
+    transport::{
+        StreamableHttpClientTransport, TokioChildProcess,
+        streamable_http_client::StreamableHttpClientTransportConfig,
+    },
 };
 use serde_json::Value;
 use tokio::sync::Mutex as TokioMutex;
 
-use crate::config::mcp::{McpConfig, McpServerConfig};
+use crate::config::mcp::{McpConfig, McpServerConfig, McpTransport};
 
 use super::naming;
 
@@ -45,7 +49,7 @@ fn is_transport_error(e: &ServiceError) -> bool {
     )
 }
 
-/// One live connection to an MCP server subprocess.
+/// One live connection to an MCP server.
 ///
 /// `RunningService` derefs to `Peer`, whose `call_tool` / `list_all_tools`
 /// take `&self`, so a connection is shared through `Arc` and needs no
@@ -82,6 +86,11 @@ pub struct McpManager {
 
 impl McpManager {
     pub fn new(config: McpConfig) -> Self {
+        for server in &config.servers {
+            if let Some(err) = server.validation_error() {
+                warn!("{err}");
+            }
+        }
         Self {
             config,
             connections: TokioMutex::new(HashMap::new()),
@@ -113,34 +122,49 @@ impl McpManager {
             }
         }
 
-        info!(
-            "mcp: spawning server '{}' ({} {:?})",
-            server.name, server.command, server.args
-        );
-
-        let mut cmd = tokio::process::Command::new(&server.command);
-        cmd.args(&server.args);
-        for (k, v) in &server.env {
-            cmd.env(k, v);
-        }
-
-        let transport = TokioChildProcess::new(cmd)
-            .map_err(|e| format!("mcp: failed to spawn server '{}': {e}", server.name))?;
-
-        let service = tokio::time::timeout(CONNECT_TIMEOUT, ().serve(transport))
-            .await
-            .map_err(|_| {
-                format!(
-                    "mcp: server '{}' did not complete the MCP handshake within {CONNECT_TIMEOUT:?}",
-                    server.name
-                )
-            })?
-            .map_err(|e| format!("mcp: handshake with server '{}' failed: {e}", server.name))?;
+        let service = match server.transport() {
+            Some(McpTransport::Stdio) => {
+                info!(
+                    "mcp: spawning server '{}' ({} {:?})",
+                    server.name, server.command, server.args
+                );
+                let mut cmd = tokio::process::Command::new(&server.command);
+                cmd.args(&server.args);
+                for (k, v) in &server.env {
+                    cmd.env(k, v);
+                }
+                let transport = TokioChildProcess::new(cmd)
+                    .map_err(|e| format!("mcp: failed to spawn server '{}': {e}", server.name))?;
+                tokio::time::timeout(CONNECT_TIMEOUT, ().serve(transport))
+                    .await
+                    .map_err(|_| handshake_timeout(server))?
+                    .map_err(|e| handshake_failed(server, e))?
+            }
+            Some(McpTransport::Http) => {
+                // Header values are secrets: log the URL only, never headers.
+                info!(
+                    "mcp: connecting server '{}' over HTTP ({})",
+                    server.name, server.url
+                );
+                let headers = build_headers(server)?;
+                let config = StreamableHttpClientTransportConfig::with_uri(server.url.clone())
+                    .custom_headers(headers);
+                let transport = StreamableHttpClientTransport::from_config(config);
+                tokio::time::timeout(CONNECT_TIMEOUT, ().serve(transport))
+                    .await
+                    .map_err(|_| handshake_timeout(server))?
+                    .map_err(|e| handshake_failed(server, e))?
+            }
+            None => {
+                return Err(server
+                    .validation_error()
+                    .unwrap_or_else(|| format!("mcp: server '{}' is unusable", server.name)));
+            }
+        };
 
         let conn = Arc::new(McpConnection { service });
         // First-wins on a concurrent-connect race: if another task already
-        // inserted this server while we handshook, use theirs and drop
-        // ours (its stdio closes, so the child exits on its own).
+        // inserted this server while we handshook, use theirs and drop ours.
         let mut guard = self.connections.lock().await;
         Ok(match guard.get(&server.name) {
             Some(existing) => Arc::clone(existing),
@@ -282,6 +306,41 @@ impl McpManager {
             ))),
         }
     }
+}
+
+fn handshake_timeout(server: &McpServerConfig) -> String {
+    format!(
+        "mcp: server '{}' did not complete the MCP handshake within {CONNECT_TIMEOUT:?}",
+        server.name
+    )
+}
+
+fn handshake_failed(server: &McpServerConfig, e: impl std::fmt::Display) -> String {
+    format!("mcp: handshake with server '{}' failed: {e}", server.name)
+}
+
+/// Parse configured HTTP headers. Error names the header only; values are
+/// secrets and are never logged or echoed.
+fn build_headers(
+    server: &McpServerConfig,
+) -> Result<HashMap<http::HeaderName, http::HeaderValue>, String> {
+    let mut headers = HashMap::new();
+    for (name, value) in &server.headers {
+        let header_name = http::HeaderName::from_bytes(name.as_bytes()).map_err(|_| {
+            format!(
+                "mcp: server '{}' has an invalid HTTP header name '{name}'",
+                server.name
+            )
+        })?;
+        let header_value = http::HeaderValue::from_str(value).map_err(|_| {
+            format!(
+                "mcp: server '{}' has an invalid value for HTTP header '{name}'",
+                server.name
+            )
+        })?;
+        headers.insert(header_name, header_value);
+    }
+    Ok(headers)
 }
 
 /// One call attempt's failure, so `call_tool` can tell a dead transport
@@ -464,6 +523,25 @@ mod tests {
         assert!(s.contains("boom"), "got: {s}");
     }
 
+    #[test]
+    fn build_headers_parses_and_never_echoes_values() {
+        let server = McpServerConfig {
+            name: "you".into(),
+            url: "https://api.you.com/mcp/free".into(),
+            headers: HashMap::from([("X-Api-Key".to_string(), "secret-value".to_string())]),
+            ..Default::default()
+        };
+        let headers = build_headers(&server).unwrap();
+        assert_eq!(headers.len(), 1);
+        let bad = McpServerConfig {
+            headers: HashMap::from([("Bad Header".to_string(), "secret-value".to_string())]),
+            ..server
+        };
+        let err = build_headers(&bad).unwrap_err();
+        assert!(err.contains("Bad Header"), "got: {err}");
+        assert!(!err.contains("secret-value"), "got: {err}");
+    }
+
     // Live end-to-end test against the real google-mcp server binary.
     // Requires the binary on PATH (or MCP_TEST_SERVER set) AND Google OAuth
     // credentials; tools/list itself needs no auth, but the binary must run.
@@ -488,6 +566,30 @@ mod tests {
         assert!(
             names.iter().any(|n| n.contains("gmail_search")),
             "missing gmail_search in {names:?}"
+        );
+    }
+
+    // Live test against You.com free MCP endpoint (100 queries/day, no key).
+    // tools/list only; run manually with --ignored.
+    #[tokio::test]
+    #[ignore = "needs network access to api.you.com"]
+    async fn live_list_tools_against_you_free_mcp() {
+        let mgr = McpManager::new(McpConfig {
+            enabled: true,
+            servers: vec![McpServerConfig {
+                name: "you".into(),
+                url: "https://api.you.com/mcp/free".into(),
+                ..Default::default()
+            }],
+        });
+        let defs = mgr.tool_definitions().await;
+        let names: Vec<_> = defs
+            .iter()
+            .filter_map(|d| d.get("function")?.get("name")?.as_str())
+            .collect();
+        assert!(
+            names.iter().any(|n| n.starts_with("mcp__you__")),
+            "expected mcp__you__* tools, got {names:?}"
         );
     }
 }

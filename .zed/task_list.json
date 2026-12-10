@@ -11752,6 +11752,38 @@
           "title": "Documentation"
         }
       ]
+    },
+    {
+      "id": 444,
+      "title": "You.com free web search via remote MCP (streamable HTTP transport)",
+      "description": "Helix has no web search tool. You.com free MCP endpoint https://api.you.com/mcp/free gives 100 queries/day, no key, tools you-search/you-extract/you-discover. Helix MCP client was stdio-only, so add optional url + headers to [[mcp.servers]] (command xor url), rmcp streamable-HTTP client transport, same timeout/reconnect/namespace mcp__you__*. Privacy: queries leave the machine, never finance/private data.",
+      "status": "in_progress",
+      "dependencies": [],
+      "priority": "medium",
+      "details": "Implemented on ranger-helix-you-search: config url/headers + validation, manager HTTP branch, docs. Sandbox live tools/list attempt timed out on egress to api.you.com (30s handshake, no tools); R630 drill pending: add you server block, restart, confirm mcp__you__* tools and one search answer.",
+      "testStrategy": "cargo test mcp unit tests (config parse, xor validation, header build); full cargo test; BIN compile; clippy all-targets -D warnings; validate_task_list; ignored live tools/list test against api.you.com when network allows; R630 live drill by John.",
+      "subtasks": [
+        {
+          "id": "444.1",
+          "status": "done",
+          "title": "Error checking: command xor url validation, invalid header name/value errors never echo values"
+        },
+        {
+          "id": "444.2",
+          "status": "done",
+          "title": "Cargo test coverage: config parse/validation/transport selection/header build tests"
+        },
+        {
+          "id": "444.3",
+          "status": "done",
+          "title": "Documentation: docs/mcp.md You.com section, configuration.md url/headers rows, config example"
+        },
+        {
+          "id": "444.4",
+          "status": "pending",
+          "title": "Live drill on R630: add you block, restart Helix, mcp__you__* tools listed, one search works"
+        }
+      ]
     }
   ]
 }

@@ -1,7 +1,7 @@
 # MCP Client (Model Context Protocol)
 
-Helix can spawn **external MCP servers** as subprocesses over stdio and use
-their tools — for example the standalone `google-mcp` server that exposes
+Helix can connect to **external MCP servers** — spawned as subprocesses
+over stdio, or remote over streamable HTTP — and use their tools — for example the standalone `google-mcp` server that exposes
 Gmail + Google Calendar.
 
 > Not to be confused with `src/mcp/` ("Master Control Program"), which is
@@ -69,6 +69,23 @@ list_tools
 Record the confirmed `mcp__mail__*` names in this section when known
 (expected: some form of check_inbox/list_messages plus a send/reply tool).
 
+## You.com free web search (task 444)
+
+Helix has no built-in web search. You.com offers a free MCP endpoint,
+100 queries/day, no API key, with `you-search`, `you-extract`, and
+`you-discover` tools. Add it as a remote (streamable HTTP) server:
+
+```toml
+[[mcp.servers]]
+name = "you"
+url = "https://api.you.com/mcp/free"
+```
+
+Tools appear as `mcp__you__you-search` etc. Privacy: search queries leave
+the machine and go to You.com — never send finance or private data through
+it. Past 100 queries/day the free endpoint stops answering; a paid key can
+go in `[mcp.servers.headers]` later if ever needed.
+
 ## Config reference
 
 ```toml
@@ -77,11 +94,18 @@ enabled = false            # master switch; default false (silent no-op)
 
 [[mcp.servers]]            # repeat per server
 name = "google"            # namespace used in tool names; must not contain "__"
-command = "/path/to/bin"   # executable to spawn (PATH lookup works too)
+command = "/path/to/bin"   # stdio: executable to spawn (PATH lookup works too)
 args = ["--flag"]          # optional extra argv entries
 
 [mcp.servers.env]          # optional extra env vars for the server process
 FOO = "bar"
+
+[[mcp.servers]]            # remote server: url instead of command (not both)
+name = "you"
+url = "https://api.you.com/mcp/free"
+
+# [mcp.servers.headers]    # optional HTTP headers; values never logged
+# X-Api-Key = "..."
 ```
 
 ## Tool naming
@@ -100,8 +124,9 @@ origin. The upstream JSON schema is passed through unchanged as the
 ## How it works
 
 - `src/config/mcp.rs`: parses the `[mcp]` section.
-- `src/mcp_client/manager.rs`: spawns each server once (lazily, on first
-  use), runs the MCP initialize handshake (30 s timeout), caches the
+- `src/mcp_client/manager.rs`: connects to each server once (lazily, on
+  first use; stdio spawn or streamable HTTP), runs the MCP initialize
+  handshake (30 s timeout), caches the
   `tools/list` result, and forwards `tools/call` (120 s timeout).
 - `src/tools/mod.rs`: `tool_definitions()` appends the namespaced schemas;
   `execute()` routes any `mcp__*` name to the manager.
