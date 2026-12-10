@@ -92,10 +92,11 @@ thirtyfour = { version = "0.38.3", features = ["bidi", "manager"] }
 url = "2.5"
 
 # === MCP (Model Context Protocol) client support ===
-# Lets Helix spawn external MCP servers (e.g. the standalone google-mcp
-# Gmail/Calendar server) as subprocesses over stdio and expose their tools.
+# Lets Helix connect to external MCP servers (stdio subprocesses like the
+# standalone google-mcp, or remote streamable HTTP like You.com search).
 # Pinned to the same rmcp version the google-mcp server was built with.
-rmcp = { version = "3.9.0", features = ["transport-child-process", "client"] }
+rmcp = { version = "3.9.0", features = ["transport-child-process", "transport-streamable-http-client-reqwest", "client"] }
+http = "1"
 
 # === SSH / Remote Project Scanner support (Task 171) ===
 # Optional because ssh2 -> libssh2-sys -> openssl-sys tends to trigger a full

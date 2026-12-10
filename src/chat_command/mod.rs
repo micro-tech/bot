@@ -1794,12 +1794,14 @@ mod tests {
                     command: "/bin/true".to_string(),
                     args: vec![],
                     env: Default::default(),
+                    ..Default::default()
                 },
                 McpServerConfig {
                     name: "chat".to_string(),
                     command: "/bin/true".to_string(),
                     args: vec![],
                     env: Default::default(),
+                    ..Default::default()
                 },
             ],
         };

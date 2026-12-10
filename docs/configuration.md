@@ -106,15 +106,17 @@ Helix as its own OKF server.
 
 ## `[mcp]` / `[[mcp.servers]]`
 
-External MCP servers over stdio. Disabled unless `[mcp] enabled = true`.
+External MCP servers over stdio or streamable HTTP. Disabled unless `[mcp] enabled = true`.
 
 | Key | Required? | Default | Description |
 |-----|-----------|---------|-------------|
 | `[mcp] enabled` | No | `false` | Master switch |
 | `name` | **Yes** (per server) | — | Namespace: tools appear as `mcp__<name>__<tool>` |
-| `command` | **Yes** (per server) | — | Executable to spawn |
+| `command` | One of `command`/`url` | — | Stdio executable to spawn |
 | `args` | No | `[]` | Extra argv |
 | `[mcp.servers.env]` | No | — | Extra env vars (e.g. `GOOGLE_CLIENT_ID`) |
+| `url` | One of `command`/`url` | — | Streamable-HTTP endpoint, e.g. You.com free search `https://api.you.com/mcp/free` (100/day, no key; queries leave the machine — not for finance/private data) |
+| `[mcp.servers.headers]` | No | — | Extra HTTP headers for a `url` server; values never logged |
 
 ## `[helix.commander]` (task 215)
 

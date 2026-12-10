@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
+### Added (task 444 — You.com free web search via remote MCP)
+
+- **MCP client gains streamable-HTTP transport**: `[[mcp.servers]]` entries take exactly one of `command` (stdio subprocess, existing) or `url` (remote HTTP, new), plus optional `[mcp.servers.headers]` whose values are never logged. Both/neither entries are dropped with a startup warning. Same lazy connect, 30 s handshake, 120 s call timeout, reconnect-once, and `mcp__<name>__<tool>` namespace as stdio.
+- **You.com free search**: `name = "you"`, `url = "https://api.you.com/mcp/free"` — 100 queries/day, no key, tools `you-search`/`you-extract`/`you-discover` as `mcp__you__*`. Privacy: queries leave the machine; never finance or private data. Docs in `docs/mcp.md` + `docs/configuration.md`.
+- **Tests**: config parse, command-xor-url validation, transport selection, header build (values never echoed); ignored live tools/list test against api.you.com (sandbox egress to api.you.com timed out, so live proof is the R630 drill, 444.4).
 
 ### Added (task 437 — OpenAI-compat backend protocol for llama-server)
 
