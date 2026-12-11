@@ -1440,7 +1440,8 @@ async fn handle_ws(socket: WebSocket, state: AppState) {
                             from: "web_interface".to_string(),
                             data: json!({
                                 "type": "chat_request",
-                                "prompt": chat_msg,
+                                // Task 446: emotion pre-process hook.
+                                "prompt": crate::emotion::observe_and_inject(&chat_msg),
                                 "correlation_id": correlation_id,
                             })
                             .to_string(),
@@ -2898,6 +2899,7 @@ fn handle_slash_command(cmd: &str) -> String {
                 ),
             }
         }
+        "emotion" => crate::emotion::debug_state(),
         "persona" => {
             // /persona [status|approve [role]|discard [role]|draft [role]]
             // Task 233: review self-authored persona drafts. Drafts land as
@@ -3050,6 +3052,7 @@ fn handle_slash_command(cmd: &str) -> String {
              /bayes show          — show Bayesian belief state\n\
              /bayes update <ev>   — apply Bayesian evidence update\n\
              /bayes reset         — reset to default priors\n\
+             /emotion             — emotion bubble state (task 446)\n\
              /persona [status]    — persona files + pending drafts\n\
              /persona approve [r] — apply a pending persona draft\n\
              /persona discard [r] — discard a pending persona draft\n\

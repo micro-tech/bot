@@ -11816,6 +11816,38 @@
           "title": "Live drill on R630: install fix, restore non-ASCII config, restart, web page loads, no auth.rs panic"
         }
       ]
+    },
+    {
+      "id": 446,
+      "title": "Integrate emotion-bubble-mcp into Helix with pre-process hook",
+      "description": "Grill Q1-Q22 Dec 11: mood layer only, independent agent feelings, bubble valence/arousal, analyzer local LLM on .149 inside emotion-bubble-mcp. Q22 hard layer: Helix pre-process hook auto-calls emotion_observe on user prompt and injects tone hint per guardrail off/middle/on; agent.md rule is soft backup. Failure/timeout proceeds without mood, never blocks chat. /emotion debug state.",
+      "status": "in_progress",
+      "dependencies": [],
+      "priority": "medium",
+      "details": "Implemented on ranger-helix-emotion-bubble: [emotion] config, src/emotion.rs hook wired into web chat dispatch and CPU user_input, /emotion slash command, docs/emotion-bubble.md with exact R630 config. Analyzer config lives in emotion-bubble.toml pointing at http://192.168.1.149:11434.",
+      "testStrategy": "cargo test emotion config/injection tests; full cargo test; BIN compile; clippy all-targets -D warnings; validate_task_list; R630 live drill by John (446.4).",
+      "subtasks": [
+        {
+          "id": "446.1",
+          "status": "done",
+          "title": "Error checking: timeout/failure/disabled paths proceed without mood, garbage reply injects nothing"
+        },
+        {
+          "id": "446.2",
+          "status": "done",
+          "title": "Cargo test coverage: config parse, guardrail injection levels, error reply"
+        },
+        {
+          "id": "446.3",
+          "status": "done",
+          "title": "Documentation: docs/emotion-bubble.md install and exact config, CHANGELOG, task entry"
+        },
+        {
+          "id": "446.4",
+          "status": "pending",
+          "title": "Live drill on R630: build emotion-bubble-mcp, config blocks, restart, chat, /emotion shows state"
+        }
+      ]
     }
   ]
 }

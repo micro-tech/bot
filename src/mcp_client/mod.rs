@@ -79,6 +79,11 @@ fn load_config_from(path: &std::path::Path) -> McpConfig {
     }
 }
 
+/// The live config file path (task 446: [emotion] reads the same file).
+pub fn config_path() -> std::path::PathBuf {
+    CONFIG_PATH.get().cloned().unwrap_or_else(|| std::path::PathBuf::from("config.toml"))
+}
+
 fn load_config() -> McpConfig {
     let path = CONFIG_PATH
         .get()
