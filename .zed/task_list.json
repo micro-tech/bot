@@ -11784,6 +11784,38 @@
           "title": "Live drill on R630: add you block, restart Helix, mcp__you__* tools listed, one search works"
         }
       ]
+    },
+    {
+      "id": 445,
+      "title": "Fix web config-redaction UTF-8 panic blanking the page",
+      "description": "Live Dec 10: web page blank, journal panics src/io/web_server/auth.rs:298 every poll. scan_assignments stepped i bytewise; non-ASCII config comments (em dash, box-drawing rules) put i inside a multi-byte UTF-8 char and the line slice panicked. bracket_scan had the same flaw. Advance whole chars in both scanners; secrets still redacted, comments preserved.",
+      "status": "in_progress",
+      "dependencies": [],
+      "priority": "high",
+      "details": "Implemented on ranger-helix-auth-utf8-panic: char-boundary-safe advance in scan_assignments and bracket_scan, regression tests with em dash/box chars in comments, secret and non-secret values, inline tables and multi-line bracket values, restore round trip. R630 live drill pending: pull, build, install, restart, web page loads with original non-ASCII config restored.",
+      "testStrategy": "cargo test auth redaction tests incl new non-ASCII regressions; full cargo test; BIN compile; clippy all-targets -D warnings; validate_task_list; R630 live drill by John.",
+      "subtasks": [
+        {
+          "id": "445.1",
+          "status": "done",
+          "title": "Error checking: audit every slice/index in redaction path for char-boundary safety"
+        },
+        {
+          "id": "445.2",
+          "status": "done",
+          "title": "Cargo test coverage: non-ASCII comment/value/inline/bracket redaction and restore regressions"
+        },
+        {
+          "id": "445.3",
+          "status": "done",
+          "title": "Documentation: task 445 entry and scanner comments explaining whole-char advance"
+        },
+        {
+          "id": "445.4",
+          "status": "pending",
+          "title": "Live drill on R630: install fix, restore non-ASCII config, restart, web page loads, no auth.rs panic"
+        }
+      ]
     }
   ]
 }
