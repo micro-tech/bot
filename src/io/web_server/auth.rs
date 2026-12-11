@@ -200,7 +200,10 @@ fn bracket_scan(line: &str, start: usize, mut depth: i32) -> (i32, Option<usize>
                     return (0, Some(i));
                 }
             }
-            _ => i += 1,
+            // Advance a whole char: bytewise stepping lands inside a
+            // multi-byte UTF-8 char (em dash, box drawing in comments)
+            // and the &line[i..] slice above panics (task 445).
+            _ => i += line[i..].chars().next().map_or(1, |c| c.len_utf8()),
         }
     }
     (depth, None)
@@ -357,7 +360,10 @@ fn scan_assignments(line: &str) -> Vec<Assignment> {
                     seg_start = i;
                 }
             }
-            _ => i += 1,
+            // Advance a whole char: bytewise stepping lands inside a
+            // multi-byte UTF-8 char (em dash, box drawing in comments)
+            // and the &line[i..] slice above panics (task 445).
+            _ => i += line[i..].chars().next().map_or(1, |c| c.len_utf8()),
         }
     }
     out
@@ -767,6 +773,46 @@ port = 8080
         let orphan = "[other]\nauth_token = \"***REDACTED***\"\n";
         let merged = restore_redacted_config(orig, orphan);
         assert!(merged.contains(REDACTED));
+    }
+
+    #[test]
+    fn redaction_non_ascii_comments_and_values_no_panic() {
+        // Task 445: live config comments carry em dashes and box-drawing
+        // rules; the scanner stepped bytewise into a multi-byte char and
+        // panicked slicing &line[i..] on every web poll, blanking the page.
+        let cfg = "# note \u{2014} rejected by security\n# \u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\u{2500}\n[web]\nauth_token = \"fake-secret-\u{2014}-value\" # trailing \u{2014} comment\nname = \"caf\u{e9} \u{2014} ok\"\nport = 8443\n";
+        let red = redacted_config_str(cfg);
+        assert!(!red.contains("fake-secret"), "leaked: {red}");
+        assert!(
+            red.contains("auth_token = \"***REDACTED***\""),
+            "got: {red}"
+        );
+        assert!(
+            red.contains("# note \u{2014} rejected"),
+            "comment lost: {red}"
+        );
+        assert!(red.contains("\u{2500}\u{2500}\u{2500}"), "rule lost: {red}");
+        assert!(
+            red.contains("name = \"caf\u{e9} \u{2014} ok\""),
+            "got: {red}"
+        );
+        assert!(red.contains("port = 8443"));
+        // Restore path scans the same lines; must not panic either.
+        let merged = restore_redacted_config(cfg, &red);
+        assert_eq!(merged, cfg.trim_end());
+    }
+
+    #[test]
+    fn redaction_non_ascii_inline_and_bracket_values() {
+        // Non-ASCII inside inline tables and multi-line bracket values
+        // exercises bracket_scan, which had the same bytewise slice.
+        let cfg = "[[mcp.servers]]\nenv = { BW_SESSION = \"fake-\u{2014}-session\", LABEL = \"\u{2500} ok\" }\napi_keys = [\n  \"fake-\u{2500}-array-secret\", # \u{2014} note\n]\nname = \"ok\"\n";
+        let red = redacted_config_str(cfg);
+        assert!(!red.contains("fake-"), "leaked: {red}");
+        assert!(red.contains("name = \"ok\""), "got: {red}");
+        let merged = restore_redacted_config(cfg, &red);
+        assert!(merged.contains("fake-\u{2014}-session"), "got: {merged}");
+        assert!(!merged.contains(REDACTED), "got: {merged}");
     }
 
     #[test]
