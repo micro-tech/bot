@@ -5,6 +5,10 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
+### Added (task 446 - emotion-bubble pre-process hook)
+
+- **Helix calls emotion_observe before the LLM runs** (web chat + user_input) on the emotion-bubble-mcp server named in [emotion], prepends the tone hint per guardrail off/middle/on, timeout/failure proceeds without mood. /emotion shows debug state. Analyzer stays in emotion-bubble-mcp pointing at Ollama on .149. Install/config in docs/emotion-bubble.md. R630 live drill 446.4 pending.
+
 ### Added (task 444 — You.com free web search via remote MCP)
 
 - **MCP client gains streamable-HTTP transport**: `[[mcp.servers]]` entries take exactly one of `command` (stdio subprocess, existing) or `url` (remote HTTP, new), plus optional `[mcp.servers.headers]` whose values are never logged. Both/neither entries are dropped with a startup warning. Same lazy connect, 30 s handshake, 120 s call timeout, reconnect-once, and `mcp__<name>__<tool>` namespace as stdio.

@@ -1680,6 +1680,8 @@ where
                         serde_json::Value::String(format!("user: {}", prompt)),
                     );
 
+                    // Task 446: emotion pre-process hook.
+                    let prompt = crate::emotion::observe_and_inject(&prompt);
                     self.route_llm_request(prompt, correlation_id);
                     log_to_file("CPU routed user_input via Context Engine");
                 }
