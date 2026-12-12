@@ -11877,7 +11877,12 @@
         {
           "id": "447.4",
           "status": "pending",
-          "title": "Live drill on R630: desktop error and picker read llama.cpp desktop, server still Ollama server"
+          "title": "Live drill on R630: desktop error and picker read llama.cpp desktop, server still Ollama server; rename [[ollama]] to [[backends]] in live config"
+        },
+        {
+          "id": "447.5",
+          "status": "done",
+          "title": "Canonical [[backends]] section, [[ollama]] deprecated alias merged, duplicate name keeps first with warning, docs/example updated"
         }
       ]
     }

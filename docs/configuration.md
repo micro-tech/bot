@@ -21,7 +21,13 @@ env var overrides `[web] auth_token`.
 |-----|-----------|---------|-------------|
 | `name` | No | `"Helix"` | Agent display name |
 
-## `[[ollama]]` (repeatable — one per Ollama instance)
+## `[[backends]]` (repeatable — one per local backend)
+
+Canonical section name. `[[ollama]]` is a deprecated alias that still
+loads: both sections merge (canonical first) and a duplicate `name`
+keeps the first entry with a startup warning. Rename `[[ollama]]` to
+`[[backends]]` when convenient — a desktop entry speaking llama.cpp
+(`kind = "openai"`) no longer sits under an Ollama heading.
 
 | Key | Required? | Default | Description |
 |-----|-----------|---------|-------------|
@@ -158,7 +164,7 @@ Local shell tool (`run_shell`). **Disabled by default**; explicit opt-in.
 [helix]
 name = "Helix"
 
-[[ollama]]
+[[backends]]
 name = "server"
 url = "http://192.168.1.149:11434"
 model = "llama3.2:1b"

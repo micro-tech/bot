@@ -101,7 +101,7 @@ struct BackendEndpoints {
 
 static ENDPOINTS: OnceLock<BackendEndpoints> = OnceLock::new();
 
-/// Called once at startup (main.rs) from the `[[ollama]]` config entries.
+/// Called once at startup (main.rs) from the `[[backends]]` config entries.
 pub fn set_ollama_endpoints(local: Option<OllamaEndpoint>, lan: Option<OllamaEndpoint>) {
     let _ = ENDPOINTS.set(BackendEndpoints { local, lan });
 }

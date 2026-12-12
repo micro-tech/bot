@@ -42,7 +42,7 @@ pub mod keepalive;
 
 // ── Backend protocol kind (task 437) ────────────────────────────────────────
 
-/// Wire protocol for one `[[ollama]]` backend entry.
+/// Wire protocol for one `[[backends]]` backend entry.
 ///
 /// The section name is historical: entries named `server`/`desktop` stay put
 /// (ladder, picker, routines and chat-command all key off those names), but
@@ -105,7 +105,7 @@ impl BackendKind {
     }
 }
 
-/// One parsed `[[ollama]]` config entry (task 437).
+/// One parsed `[[backends]]` config entry (task 437).
 #[derive(Debug, Clone)]
 pub struct BackendConfig {
     pub name: String,
@@ -115,6 +115,77 @@ pub struct BackendConfig {
     pub api_key: Option<String>,
     /// Optional display label (tasks 441/447); None = kind-derived.
     pub label: Option<String>,
+}
+
+/// Parse local backend entries from config TOML (tasks 437/447).
+/// Canonical section is `[[backends]]`; `[[ollama]]` is a deprecated
+/// alias kept so existing configs keep working. Both lists merge,
+/// canonical entries first; a duplicate name keeps the first entry and
+/// warns (never silently shadows). Invalid kind drops the entry with a
+/// warning. Returns (backends, warnings) — caller prints warnings.
+pub fn parse_backend_configs(config_str: &str) -> (Vec<BackendConfig>, Vec<String>) {
+    let mut warnings = Vec::new();
+    let root = match toml::from_str::<toml::Value>(config_str) {
+        Ok(v) => v,
+        Err(_) => return (Vec::new(), warnings),
+    };
+    let mut backends: Vec<BackendConfig> = Vec::new();
+    for section in ["backends", "ollama"] {
+        let Some(entries) = root.get(section).and_then(|o| o.as_array()) else {
+            continue;
+        };
+        if section == "ollama" && !entries.is_empty() {
+            warnings.push(
+                "[[ollama]] is deprecated; rename the section to [[backends]] (entries still load)"
+                    .to_string(),
+            );
+        }
+        for entry in entries {
+            let (Some(name), Some(url), Some(model)) = (
+                entry.get("name").and_then(|v| v.as_str()),
+                entry.get("url").and_then(|v| v.as_str()),
+                entry.get("model").and_then(|v| v.as_str()),
+            ) else {
+                warnings.push(format!(
+                    "[[{section}]] entry skipped: name, url and model are required"
+                ));
+                continue;
+            };
+            if backends.iter().any(|b| b.name == name) {
+                warnings.push(format!(
+                    "duplicate backend name '{name}' in [[{section}]] skipped; first entry wins"
+                ));
+                continue;
+            }
+            let kind = match BackendKind::parse(entry.get("kind").and_then(|k| k.as_str())) {
+                Ok(k) => k,
+                Err(e) => {
+                    warnings.push(format!("[[{section}]] entry '{name}' skipped: {e}"));
+                    continue;
+                }
+            };
+            let label = entry
+                .get("label")
+                .and_then(|l| l.as_str())
+                .map(str::trim)
+                .filter(|l| !l.is_empty())
+                .map(String::from);
+            let api_key = entry
+                .get("api_key")
+                .and_then(|k| k.as_str())
+                .filter(|k| !k.is_empty())
+                .map(String::from);
+            backends.push(BackendConfig {
+                name: name.to_string(),
+                url: url.to_string(),
+                model: model.to_string(),
+                kind,
+                api_key,
+                label,
+            });
+        }
+    }
+    (backends, warnings)
 }
 
 /// Attach `Authorization: Bearer <key>` when an api_key is configured
@@ -612,7 +683,7 @@ pub async fn handle_backend_message(
                     ),
                     BackendKind::OpenAi => format!(
                         "Model '{}' is NOT served by {} at {}.\n\
-                         Fix: update the [[ollama]] entry model in config.toml, \
+                         Fix: update the [[backends]] entry model in config.toml, \
                          or start llama-server with that model.\n\
                          Available models:\n{}",
                         model, display, base_url, list
@@ -781,7 +852,7 @@ pub async fn handle_backend_message(
             {
                 error!(
                     "Model '{}' not found in {}. \
-                     Check config.toml [[ollama]] model{}.",
+                     Check config.toml [[backends]] model{}.",
                     model,
                     display,
                     match kind {
@@ -1790,6 +1861,42 @@ mod tests {
             "llama.cpp desktop"
         );
         assert!(BackendKind::OpenAi.label().contains("llama.cpp"));
+    }
+
+    #[test]
+    fn parse_backends_canonical_and_deprecated_alias_merge() {
+        // Canonical [[backends]] only.
+        let (b, w) = parse_backend_configs(
+            "[[backends]]\nname='desktop'\nurl='http://x:8080'\nmodel='m'\nkind='openai'\n",
+        );
+        assert_eq!(b.len(), 1);
+        assert_eq!(b[0].kind, BackendKind::OpenAi);
+        assert!(w.is_empty(), "{w:?}");
+        // Deprecated [[ollama]] only still loads, with a rename warning.
+        let (b, w) =
+            parse_backend_configs("[[ollama]]\nname='server'\nurl='http://x:11434'\nmodel='m'\n");
+        assert_eq!(b.len(), 1);
+        assert_eq!(b[0].kind, BackendKind::Ollama);
+        assert!(w.iter().any(|x| x.contains("deprecated")), "{w:?}");
+        // Both merge, canonical first; duplicate name keeps first + warns.
+        let (b, w) = parse_backend_configs(
+            "[[ollama]]\nname='desktop'\nurl='http://old:11434'\nmodel='old'\n\
+             [[backends]]\nname='desktop'\nurl='http://x:8080'\nmodel='m'\nkind='openai'\n\
+             [[backends]]\nname='server'\nurl='http://x:11434'\nmodel='m'\n",
+        );
+        let names: Vec<&str> = b.iter().map(|x| x.name.as_str()).collect();
+        assert_eq!(names, ["desktop", "server"]);
+        assert_eq!(b[0].url, "http://x:8080");
+        assert!(w.iter().any(|x| x.contains("duplicate")), "{w:?}");
+        // Invalid kind drops entry with warning; garbage config is empty.
+        let (b, w) = parse_backend_configs(
+            "[[backends]]\nname='x'\nurl='http://x'\nmodel='m'\nkind='bogus'\n",
+        );
+        assert!(
+            b.is_empty() && w.iter().any(|x| x.contains("bogus")),
+            "{w:?}"
+        );
+        assert!(parse_backend_configs("not toml [[[").0.is_empty());
     }
 
     // ── Task 238: NDJSON stream parser ────────────────────────────────────

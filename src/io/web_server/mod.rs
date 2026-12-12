@@ -121,6 +121,11 @@ struct Config {
     // Schema-only: the web server never reads these tables itself.
     #[allow(dead_code)]
     helix: HelixConfig,
+    // Canonical [[backends]] plus deprecated [[ollama]] alias; merged
+    // (canonical first, duplicate names keep first) by merged_backends().
+    #[serde(default)]
+    backends: Vec<OllamaConfig>,
+    #[serde(default)]
     ollama: Vec<OllamaConfig>,
     // M2 (task 392): a missing [web] table gets defaults instead of
     // failing the whole parse (which used to silently drop auth_token).
@@ -132,17 +137,31 @@ struct Config {
     logging: LoggingConfig,
 }
 
+impl Config {
+    /// Canonical [[backends]] first, then deprecated [[ollama]] alias;
+    /// duplicate names keep the first entry (mirrors parse_backend_configs).
+    fn merged_backends(&self) -> Vec<OllamaConfig> {
+        let mut out: Vec<OllamaConfig> = Vec::new();
+        for b in self.backends.iter().chain(self.ollama.iter()) {
+            if !out.iter().any(|x| x.name == b.name) {
+                out.push(b.clone());
+            }
+        }
+        out
+    }
+}
+
 #[derive(Deserialize)]
 #[allow(dead_code)] // schema-only: name is displayed nowhere in the web UI
 struct HelixConfig {
     name: String,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Clone)]
 struct OllamaConfig {
     name: String,
     // Tasks 441/447: wire kind + optional display label, mirrored from
-    // the canonical [[ollama]] entry so the picker names the real source.
+    // the canonical [[backends]] entry so the picker names the real source.
     #[serde(default)]
     kind: Option<String>,
     #[serde(default)]
@@ -301,6 +320,7 @@ fn parse_config(config_str: &str) -> Config {
                 helix: HelixConfig {
                     name: "Helix".to_string(),
                 },
+                backends: vec![],
                 ollama: vec![],
                 web,
                 heartbeat: HeartbeatConfig {
@@ -374,7 +394,7 @@ pub async fn start_web_server(
 
     // Build backend list (task 426: picker includes Cobble-jr last —
     // see build_backend_list for why the order matters).
-    let backend_list = build_backend_list(&parsed_cfg.ollama);
+    let backend_list = build_backend_list(&parsed_cfg.merged_backends());
     let backends_json = serde_json::to_string(&backend_list).unwrap_or_else(|_| "[]".to_string());
 
     // ── OKF Librarian setup (MUST happen BEFORE moving config_str into AppState) ──
@@ -733,7 +753,7 @@ fn build_agent_status(
 // backend entry was retired and the caller should re-broadcast
 // agent_status so the working indicator flips promptly.
 
-/// Build the picker backend list (task 426): one entry per `[[ollama]]`
+/// Build the picker backend list (task 426): one entry per `[[backends]]`
 /// config entry, then the hardcoded Gemini entry, then Cobble-jr.
 /// Cobble-jr is appended LAST on purpose: the empty-`llm` fallback
 /// takes the FIRST backend in the list, so only an explicit pick ever
@@ -4737,6 +4757,31 @@ mod tests {
         // An unknown pick is an Ollama topic, never a silent fallback
         // to another backend (the bus then reports no subscriber).
         assert_eq!(route_llm_to_bus_topic("nope", "server"), "ollama_nope");
+    }
+
+    #[test]
+    fn config_backends_canonical_and_ollama_alias_merge() {
+        let base = "[helix]\nname='Helix'\n[heartbeat]\ninterval_seconds=300\n";
+        // Canonical only.
+        let cfg = parse_config(&format!(
+            "{base}[[backends]]\nname='desktop'\nurl='http://x:8080'\nmodel='m'\nkind='openai'\n"
+        ));
+        let merged = cfg.merged_backends();
+        assert_eq!(merged.len(), 1);
+        assert_eq!(build_backend_list(&merged)[0]["label"], "llama.cpp desktop");
+        // Deprecated alias only.
+        let cfg = parse_config(&format!(
+            "{base}[[ollama]]\nname='server'\nurl='http://x:11434'\nmodel='m'\n"
+        ));
+        assert_eq!(cfg.merged_backends().len(), 1);
+        // Both: canonical first, duplicate name keeps canonical.
+        let cfg = parse_config(&format!(
+            "{base}[[ollama]]\nname='desktop'\nurl='http://old'\nmodel='old'\n\
+             [[backends]]\nname='desktop'\nurl='http://x:8080'\nmodel='m'\nkind='openai'\n"
+        ));
+        let merged = cfg.merged_backends();
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].url, "http://x:8080");
     }
 
     #[test]

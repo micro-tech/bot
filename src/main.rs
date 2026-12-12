@@ -216,52 +216,15 @@ async fn run_helix() {
         .unwrap_or(8443);
 
     // ── Parse local backends from config ──────────────────────────────────────
-    // Task 437: each [[ollama]] entry may carry kind = "ollama"|"openai"
-    // (default ollama) + optional api_key (llama-server --api-key). Entry
-    // names stay server/desktop so ladder/picker/routines are untouched.
-    // An invalid kind drops the entry with a loud warning — silently
-    // speaking the wrong protocol would 404 every turn.
-    let ollama_backends: Vec<crate::io::ollama::BackendConfig> =
-        toml::from_str::<toml::Value>(&config_str)
-            .ok()
-            .and_then(|v| v.get("ollama").and_then(|o| o.as_array()).cloned())
-            .unwrap_or_default()
-            .into_iter()
-            .filter_map(|entry| {
-                let name = entry.get("name")?.as_str()?.to_string();
-                let url = entry.get("url")?.as_str()?.to_string();
-                let model = entry.get("model")?.as_str()?.to_string();
-                let kind = match crate::io::ollama::BackendKind::parse(
-                    entry.get("kind").and_then(|k| k.as_str()),
-                ) {
-                    Ok(k) => k,
-                    Err(e) => {
-                        eprintln!("WARNING: [[ollama]] entry '{name}' skipped: {e}");
-                        return None;
-                    }
-                };
-                // Tasks 441/447: optional display label; kind-derived if absent.
-                let label = entry
-                    .get("label")
-                    .and_then(|l| l.as_str())
-                    .map(str::trim)
-                    .filter(|l| !l.is_empty())
-                    .map(String::from);
-                let api_key = entry
-                    .get("api_key")
-                    .and_then(|k| k.as_str())
-                    .filter(|k| !k.is_empty())
-                    .map(String::from);
-                Some(crate::io::ollama::BackendConfig {
-                    name,
-                    url,
-                    model,
-                    kind,
-                    api_key,
-                    label,
-                })
-            })
-            .collect();
+    // Canonical [[backends]]; [[ollama]] is a deprecated alias (merged,
+    // duplicate names keep the first entry with a warning). Each entry may
+    // carry kind = "ollama"|"openai" (default ollama) + optional api_key /
+    // label. Entry names stay server/desktop so ladder/picker/routines are
+    // untouched.
+    let (ollama_backends, backend_warnings) = crate::io::ollama::parse_backend_configs(&config_str);
+    for w in &backend_warnings {
+        eprintln!("WARNING: {w}");
+    }
 
     println!(
         "=== Parsed local backends ({} total) ===",
@@ -278,7 +241,7 @@ async fn run_helix() {
         );
     }
     if ollama_backends.is_empty() {
-        println!("WARNING: No [[ollama]] entries found in config!");
+        println!("WARNING: No [[backends]] entries found in config!");
     }
 
     // ── Task 215: commander mode gate ([helix.commander] enabled, default true) ──
@@ -334,7 +297,7 @@ async fn run_helix() {
     }
 
     // ── Task 214/217: register Ollama endpoints for the spawn_subagent tool ──
-    // Maps [[ollama]] entries onto the commander's backend names by matching
+    // Maps [[backends]] entries onto the commander's backend names by matching
     // the entry name. Task 217.1 role decision: "local"/"desktop" -> the fast
     // interactive box (desktop RTX 3060); "lan"/"server" -> the ollama server
     // box (overflow/embeddings). Unmatched entries fall back positionally:
