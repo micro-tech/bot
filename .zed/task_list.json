@@ -11886,5 +11886,22 @@
         }
       ]
     }
+    ,{
+      "id": 448,
+      "title": "TTS speak chunks long text instead of failing at 2000 chars",
+      "description": "John Dec 12: Speak failed text too long max 2000 on long desktop reply. Voice client chunks at sentence boundaries max 2000 chars, synthesizes sequentially, merges WAV data, no truncation. Endpoint total cap 20000.",
+      "status": "in_progress",
+      "dependencies": [],
+      "priority": "medium",
+      "details": "chunk_text sentence/whitespace/hard split unicode safe; merge_wavs identical fmt; endpoint cap raised.",
+      "testStrategy": "Unit chunk no-loss, hard unicode split, WAV merge; full cargo test, BIN, clippy, fmt check, validator. Live drill long reply speak plays full.",
+      "subtasks": [
+        {"id": "448.1", "status": "done", "title": "Error checking: empty text, mismatched fmt, missing fmt/data merge errors"},
+        {"id": "448.2", "status": "done", "title": "Cargo test coverage: chunk boundaries, unicode hard split, WAV merge, endpoint cap"},
+        {"id": "448.3", "status": "done", "title": "Documentation: CHANGELOG and task entry"},
+        {"id": "448.4", "status": "pending", "title": "Live drill on R630: long desktop reply speak plays without 2000 char failure"}
+      ]
+    }
+
   ]
 }

@@ -2428,7 +2428,7 @@ struct VoiceSpeakRequest {
 }
 
 async fn voice_speak(Json(req): Json<VoiceSpeakRequest>) -> impl IntoResponse {
-    const MAX_TEXT_CHARS: usize = 2000;
+    const MAX_TEXT_CHARS: usize = 20_000; // chunked at 2000 in voice client
     let bad = |msg: &str| {
         (
             StatusCode::BAD_REQUEST,
@@ -2441,7 +2441,7 @@ async fn voice_speak(Json(req): Json<VoiceSpeakRequest>) -> impl IntoResponse {
         return bad("empty text");
     }
     if text.chars().count() > MAX_TEXT_CHARS {
-        return bad("text too long (max 2000 chars)");
+        return bad("text too long (max 20000 chars)");
     }
     let cfg = crate::voice::live_config();
     match crate::voice::speak(&cfg, text, req.voice.as_deref()).await {
@@ -3778,7 +3778,7 @@ mod tests {
     async fn voice_speak_rejects_too_long_text() {
         use tower::ServiceExt;
         let tok = support_test_token();
-        let long = "x".repeat(2001);
+        let long = "x".repeat(20_001);
         let req = voice_post(
             "/api/voice/speak",
             axum::body::Body::from(format!(r#"{{"text":"{long}"}}"#)),

@@ -60,11 +60,110 @@ fn map_reqwest_err(e: reqwest::Error) -> VoiceError {
     }
 }
 
-/// Synthesize `text` via /v1/audio/speech. Returns raw WAV bytes on success.
-///
-/// The WAV magic (RIFF....WAVE) is verified before returning — a JSON error
-/// body from the server must never be handed to an audio player as "audio".
+pub const MAX_TTS_CHUNK_CHARS: usize = 2000;
+
+/// Split text into chunks of at most `max_chars` chars, preferring sentence
+/// boundaries, then whitespace, then a hard char-boundary split. No content
+/// is dropped (only boundary whitespace is trimmed).
+pub fn chunk_text(text: &str, max_chars: usize) -> Vec<String> {
+    let max_chars = max_chars.max(1);
+    let mut chunks = Vec::new();
+    let mut rest = text.trim();
+    while rest.chars().count() > max_chars {
+        let limit: usize = rest
+            .char_indices()
+            .nth(max_chars)
+            .map(|(i, _)| i)
+            .unwrap_or(rest.len());
+        let window = &rest[..limit];
+        // Last sentence end within window (keep punctuation with chunk).
+        let sentence = window
+            .char_indices()
+            .rev()
+            .find(|(_, c)| matches!(c, '.' | '!' | '?' | '\n'))
+            .map(|(i, c)| i + c.len_utf8())
+            .filter(|&i| i > limit / 3);
+        let cut = sentence
+            .or_else(|| window.rfind(char::is_whitespace).filter(|&i| i > 0))
+            .unwrap_or(limit);
+        let (head, tail) = rest.split_at(cut);
+        if !head.trim().is_empty() {
+            chunks.push(head.trim().to_string());
+        }
+        rest = tail.trim_start();
+    }
+    if !rest.is_empty() {
+        chunks.push(rest.to_string());
+    }
+    chunks
+}
+
+/// Merge WAV files with identical fmt chunks by concatenating data payloads.
+fn merge_wavs(wavs: Vec<Vec<u8>>) -> Result<Vec<u8>, VoiceError> {
+    if wavs.len() == 1 {
+        return Ok(wavs.into_iter().next().unwrap());
+    }
+    let parse = |w: &[u8]| -> Result<(Vec<u8>, Vec<u8>), VoiceError> {
+        verify_wav(w)?;
+        let mut fmt = None;
+        let mut data = None;
+        let mut pos = 12usize;
+        while pos + 8 <= w.len() {
+            let id = &w[pos..pos + 4];
+            let size = u32::from_le_bytes(w[pos + 4..pos + 8].try_into().unwrap()) as usize;
+            let start = pos + 8;
+            let end = start.saturating_add(size).min(w.len());
+            if id == b"fmt " {
+                fmt = Some(w[start..end].to_vec());
+            } else if id == b"data" {
+                data = Some(w[start..end].to_vec());
+            }
+            pos = start + size + (size % 2);
+        }
+        match (fmt, data) {
+            (Some(f), Some(d)) => Ok((f, d)),
+            _ => Err(VoiceError::InvalidAudio("missing fmt/data chunk for merge")),
+        }
+    };
+    let (fmt, mut data) = parse(&wavs[0])?;
+    for w in &wavs[1..] {
+        let (f, d) = parse(w)?;
+        if f != fmt {
+            return Err(VoiceError::InvalidAudio("mismatched fmt chunks"));
+        }
+        data.extend_from_slice(&d);
+    }
+    let mut out = Vec::with_capacity(44 + data.len());
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&((36 + data.len()) as u32).to_le_bytes());
+    out.extend_from_slice(b"WAVEfmt ");
+    out.extend_from_slice(&(fmt.len() as u32).to_le_bytes());
+    out.extend_from_slice(&fmt);
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+    out.extend_from_slice(&data);
+    Ok(out)
+}
+
+/// Synthesize `text` via /v1/audio/speech, chunking long text at sentence
+/// boundaries and synthesizing sequentially, then merging WAV payloads.
+/// Returns raw WAV bytes. WAV magic verified per chunk.
 pub async fn speak(
+    cfg: &VoiceConfig,
+    text: &str,
+    voice: Option<&str>,
+) -> Result<Vec<u8>, VoiceError> {
+    let mut wavs = Vec::new();
+    for chunk in chunk_text(text, MAX_TTS_CHUNK_CHARS) {
+        wavs.push(speak_one(cfg, &chunk, voice).await?);
+    }
+    if wavs.is_empty() {
+        return Err(VoiceError::InvalidAudio("empty text"));
+    }
+    merge_wavs(wavs)
+}
+
+async fn speak_one(
     cfg: &VoiceConfig,
     text: &str,
     voice: Option<&str>,
@@ -270,6 +369,49 @@ mod tests {
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let out = speak(&test_cfg(port), "hello", Some("F1")).await.unwrap();
         assert_eq!(out, fake_wav());
+    }
+
+    #[test]
+    fn chunk_text_sentence_boundaries_no_loss() {
+        let text = "First sentence here. Second one follows! Third? ".repeat(80);
+        let chunks = chunk_text(&text, 200);
+        assert!(chunks.len() > 1);
+        assert!(chunks.iter().all(|c| c.chars().count() <= 200));
+        let joined: String = chunks.join(" ");
+        assert_eq!(
+            joined.split_whitespace().count(),
+            text.split_whitespace().count()
+        );
+    }
+
+    #[test]
+    fn chunk_text_hard_splits_long_word_unicode() {
+        let text = "é".repeat(250);
+        let chunks = chunk_text(&text, 100);
+        assert_eq!(chunks.len(), 3);
+        assert_eq!(chunks.concat(), text);
+    }
+
+    #[test]
+    fn merge_wavs_concatenates_data() {
+        fn wav(data: &[u8]) -> Vec<u8> {
+            let fmt = [
+                1u8, 0, 1, 0, 0x40, 0x1f, 0, 0, 0x80, 0x3e, 0, 0, 2, 0, 16, 0,
+            ];
+            let mut v = Vec::new();
+            v.extend_from_slice(b"RIFF");
+            v.extend_from_slice(&((36 + data.len()) as u32).to_le_bytes());
+            v.extend_from_slice(b"WAVEfmt ");
+            v.extend_from_slice(&(fmt.len() as u32).to_le_bytes());
+            v.extend_from_slice(&fmt);
+            v.extend_from_slice(b"data");
+            v.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            v.extend_from_slice(data);
+            v
+        }
+        let merged = merge_wavs(vec![wav(&[1, 2]), wav(&[3, 4, 5, 6])]).unwrap();
+        assert_eq!(&merged[merged.len() - 6..], &[1, 2, 3, 4, 5, 6]);
+        assert_eq!(u32::from_le_bytes(merged[40..44].try_into().unwrap()), 6);
     }
 
     /// Mock transcriptions endpoint: requires multipart, returns a transcript.
