@@ -5,6 +5,10 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
+### Fixed (task 448 - TTS long text chunking)
+
+- **Speak no longer fails over 2000 chars**: voice client chunks at sentence boundaries (max 2000 per request), synthesizes sequentially, merges WAV data payloads, no truncation. Endpoint total cap 20000 chars.
+
 ### Fixed (tasks 441/447 - backend label follows actual source)
 
 - **Canonical `[[backends]]` config section**: `[[ollama]]` is now a deprecated alias (both merge, canonical first, duplicate names keep first with a warning, rename warning at startup), so a llama.cpp desktop entry no longer lives under an Ollama heading. Existing configs keep working unchanged.
