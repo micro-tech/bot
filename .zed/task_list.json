@@ -11885,6 +11885,33 @@
           "title": "Canonical [[backends]] section, [[ollama]] deprecated alias merged, duplicate name keeps first with warning, docs/example updated"
         }
       ]
+    },
+    {
+      "id": 449,
+      "title": "Fix rustls deprecated default_provider warnings breaking CI clippy -D warnings (both OSes)",
+      "description": "Quartermaster 2026-12-12: PreRelese tip e647593 CI failed ALL jobs (ubuntu 1m43s, windows 3m24s, Gmail 2026-12-11 22:54 EST); prior tip 2804579 ubuntu succeeded, windows failed (known task 423). Cause reproduced locally: commit 463a62c bumped rustls 0.23.46 to 0.23.49, which deprecates rustls::crypto::ring::default_provider (no post-quantum support). cargo check/build exit 0 with the new warning; cargo clippy --all-targets -- -D warnings exit 101; cargo fmt --check clean; cargo test 2118/0/15 green. Ruled out: fmt, test failures, task 423 windows-only pattern (ubuntu now fails too).",
+      "status": "pending",
+      "dependencies": [],
+      "priority": "high",
+      "details": "Surveyor 1 plan 2026-12-12: ~/workspace/goals/nightly-quartermaster-run/hidden_files/surveyor-task449-plan.md. Verified in vendored rustls-0.23.49 source: ring::default_provider deprecated since 0.23.48 (no post-quantum KEX) and is the ONLY ring CryptoProvider constructor; manual assembly impossible externally (private Ring SecureRandom/KeyProvider impls + private SUPPORTED_SIG_ALGS); rustls itself uses scoped allow(deprecated) for this call in CryptoProvider::from_crate_features. Fix: ONE shared helper install_ring_crypto_provider() in src/utils.rs (declared in both lib.rs and main.rs module trees, unlike a lib.rs helper) carrying the single scoped allow(deprecated) + justification, returning Result<(), Arc<CryptoProvider>> so callers keep failure policy. Rewire four sites semantics-unchanged: src/main.rs:85 (expect stays fatal), src/memory/vector.rs:87 (let _ =), src/okf/fetcher.rs:267 (cfg(test) Once helper delegates), src/io/ollama/mod.rs:331 (cfg(test) ensure_crypto_provider body delegates, ~20 callers untouched). Acceptance: grep ring::default_provider in src/ = exactly one hit (utils.rs); clippy -D warnings 101 -> 0; fmt clean; cargo test 2118/0/15 baseline; validator green; CI ubuntu green, windows red only task 423. Provider switch to aws-lc-rs (PQ) is John's separate decision, NOT this task; pinning rustls 0.23.47 and hand-assembled provider rejected in plan.",
+      "testStrategy": "cargo clippy --all-targets -- -D warnings exit 0, cargo fmt --all -- --check clean, full cargo test green, task-list validator green. CI ubuntu green on the fix branch/PR; windows may stay red only for known task 423.",
+      "subtasks": [
+        {
+          "id": "449.1",
+          "status": "pending",
+          "title": "Error checking: helper in src/utils.rs returns install Result; main.rs expect stays fatal, other three sites keep let _ = double-install tolerance; grep ring::default_provider = one hit"
+        },
+        {
+          "id": "449.2",
+          "status": "pending",
+          "title": "Cargo test coverage: full suite plus clippy -D warnings as the red-to-green loop"
+        },
+        {
+          "id": "449.3",
+          "status": "pending",
+          "title": "Documentation: CHANGELOG entry, task entry, note provider choice in Cargo.toml comment if it changes"
+        }
+      ]
     }
   ]
 }
