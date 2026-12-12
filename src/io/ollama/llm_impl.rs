@@ -325,8 +325,12 @@ impl OllamaLlm for OllamaLlmImpl {
                     let raw = serde_json::to_string(msg).unwrap_or_default();
                     let raw_trunc = crate::utils::truncate_str(&raw, 500).to_string();
                     warn!(
-                        "Ollama empty content: model={} backend={} rounds_used={} raw_msg={}",
-                        self.model, self.base_url, tool_rounds, raw_trunc
+                        "{} empty content: model={} backend={} rounds_used={} raw_msg={}",
+                        self.kind.label(),
+                        self.model,
+                        self.base_url,
+                        tool_rounds,
+                        raw_trunc
                     );
                     anyhow::bail!(
                         "{} returned empty content (backend={} model={} rounds_used={} raw_msg={})",
