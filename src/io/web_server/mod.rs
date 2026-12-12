@@ -141,6 +141,12 @@ struct HelixConfig {
 #[derive(Deserialize)]
 struct OllamaConfig {
     name: String,
+    // Tasks 441/447: wire kind + optional display label, mirrored from
+    // the canonical [[ollama]] entry so the picker names the real source.
+    #[serde(default)]
+    kind: Option<String>,
+    #[serde(default)]
+    label: Option<String>,
     // Schema-only: the web UI lists backends by name; url/model are
     // consumed by the agent core, not the web server.
     #[allow(dead_code)]
@@ -735,10 +741,11 @@ fn build_agent_status(
 fn build_backend_list(ollama: &[OllamaConfig]) -> Vec<serde_json::Value> {
     let mut backend_list = Vec::new();
     for b in ollama {
+        let kind = crate::io::ollama::BackendKind::parse(b.kind.as_deref()).unwrap_or_default();
         backend_list.push(serde_json::json!({
             "id":    b.name,
-            "label": format!("Ollama {}", b.name),
-            "kind":  "ollama"
+            "label": kind.display_label(&b.name, b.label.as_deref()),
+            "kind":  kind.as_str()
         }));
     }
     backend_list.push(serde_json::json!({
@@ -4689,13 +4696,17 @@ mod tests {
         let ollama = [
             OllamaConfig {
                 name: "server".to_string(),
+                kind: None,
+                label: None,
                 url: "http://192.168.1.149:11434".to_string(),
                 model: "gpt-oss:20b".to_string(),
             },
             OllamaConfig {
                 name: "desktop".to_string(),
-                url: "http://192.168.1.196:11434".to_string(),
-                model: "gemma4:e4b".to_string(),
+                kind: Some("openai".to_string()),
+                label: None,
+                url: "http://192.168.1.196:8080".to_string(),
+                model: "gemma-4-26b".to_string(),
             },
         ];
         let list = build_backend_list(&ollama);
@@ -4704,6 +4715,11 @@ mod tests {
             .map(|b| b["id"].as_str().unwrap_or(""))
             .collect();
         assert_eq!(ids, ["server", "desktop", "gemini", "cobble-jr"]);
+        // Tasks 441/447: label/kind follow config, never hard-coded Ollama.
+        assert_eq!(list[0]["label"], "Ollama server");
+        assert_eq!(list[0]["kind"], "ollama");
+        assert_eq!(list[1]["label"], "llama.cpp desktop");
+        assert_eq!(list[1]["kind"], "openai");
         assert_eq!(list[3]["label"], "Cobble jr");
         assert_eq!(list[3]["kind"], "hub");
 

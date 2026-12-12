@@ -21,6 +21,7 @@ model = "gemma4:e4b"
 #url = "http://192.168.1.196:8080"
 #model = "gemma-4-26b"
 #api_key = "<same key as llama-server --api-key>"
+#label = "llama.cpp desktop"  # optional display label for UI/errors; default is kind-derived
 
 [gemini]
 # Model to use for Gemini API calls.

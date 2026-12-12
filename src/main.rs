@@ -240,6 +240,13 @@ async fn run_helix() {
                         return None;
                     }
                 };
+                // Tasks 441/447: optional display label; kind-derived if absent.
+                let label = entry
+                    .get("label")
+                    .and_then(|l| l.as_str())
+                    .map(str::trim)
+                    .filter(|l| !l.is_empty())
+                    .map(String::from);
                 let api_key = entry
                     .get("api_key")
                     .and_then(|k| k.as_str())
@@ -251,6 +258,7 @@ async fn run_helix() {
                     model,
                     kind,
                     api_key,
+                    label,
                 })
             })
             .collect();
@@ -749,6 +757,7 @@ async fn run_helix() {
         let backend_url = backend.url.clone();
         let backend_model = backend.model.clone();
         let backend_kind = backend.kind;
+        let backend_label = backend.label.clone();
         let backend_api_key = backend.api_key.clone();
 
         tokio::spawn(async move {
@@ -775,8 +784,10 @@ async fn run_helix() {
                 println!("[{}] startup health probe: OK ✅", topic);
             } else {
                 println!(
-                    "[{}] startup health probe: FAILED ❌  (Ollama not reachable at {})",
-                    topic, backend_url
+                    "[{}] startup health probe: FAILED ❌  ({} not reachable at {})",
+                    topic,
+                    backend_kind.display_label(&backend_name, backend_label.as_deref()),
+                    backend_url
                 );
                 match backend_kind {
                     crate::io::ollama::BackendKind::Ollama => println!(
@@ -855,6 +866,7 @@ async fn run_helix() {
                         &backend_name,
                         backend_kind,
                         backend_api_key.as_deref(),
+                        backend_label.as_deref(),
                     )
                     .await;
                 } else {

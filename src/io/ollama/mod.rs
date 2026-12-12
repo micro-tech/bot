@@ -81,11 +81,27 @@ impl BackendKind {
     }
 
     /// Human label for logs/errors. Never carries the api_key.
+    /// Task 447: kind=openai is llama.cpp llama-server in practice, so
+    /// name it — a desktop failure must not read as an Ollama failure.
     pub fn label(self) -> &'static str {
         match self {
             Self::Ollama => "Ollama",
-            Self::OpenAi => "OpenAI-compat backend",
+            Self::OpenAi => "llama.cpp (OpenAI-compat)",
         }
+    }
+
+    /// Soft-coded display label for one backend entry (tasks 441/447):
+    /// an explicit config `label` wins; otherwise kind-derived, e.g.
+    /// "Ollama server" / "llama.cpp desktop". Routing ids never use this.
+    pub fn display_label(self, name: &str, explicit: Option<&str>) -> String {
+        if let Some(label) = explicit.map(str::trim).filter(|l| !l.is_empty()) {
+            return label.to_string();
+        }
+        let software = match self {
+            Self::Ollama => "Ollama",
+            Self::OpenAi => "llama.cpp",
+        };
+        format!("{software} {name}")
     }
 }
 
@@ -97,6 +113,8 @@ pub struct BackendConfig {
     pub model: String,
     pub kind: BackendKind,
     pub api_key: Option<String>,
+    /// Optional display label (tasks 441/447); None = kind-derived.
+    pub label: Option<String>,
 }
 
 /// Attach `Authorization: Bearer <key>` when an api_key is configured
@@ -529,6 +547,7 @@ pub async fn handle_ollama_message(
         backend_name,
         BackendKind::Ollama,
         None,
+        None,
     )
     .await
 }
@@ -544,9 +563,13 @@ pub async fn handle_backend_message(
     backend_name: &str,
     kind: BackendKind,
     api_key: Option<&str>,
+    explicit_label: Option<&str>,
 ) -> Option<String> {
+    // Tasks 441/447: every user-facing/log line names the actual source.
+    let display = kind.display_label(backend_name, explicit_label);
     info!(
-        "Ollama ← from='{}' data='{}'",
+        "{} ← from='{}' data='{}'",
+        display,
         message.from,
         truncate(&message.data, 120)
     );
@@ -560,7 +583,7 @@ pub async fn handle_backend_message(
     log::debug!("[ollama_{}] probing {} ...", backend_name, base_url);
     match probe_backend(base_url, kind, api_key).await {
         OllamaProbe::Healthy(models) => {
-            log::info!("[ollama_{}] Ollama reachable ✅", backend_name);
+            log::info!("[ollama_{}] {} reachable ✅", backend_name, display);
             if !model_in_list(&models, model) {
                 let list = if models.is_empty() {
                     match kind {
@@ -588,18 +611,18 @@ pub async fn handle_backend_message(
                         model, model, list
                     ),
                     BackendKind::OpenAi => format!(
-                        "Model '{}' is NOT served by the OpenAI-compat backend at {}.\n\
+                        "Model '{}' is NOT served by {} at {}.\n\
                          Fix: update the [[ollama]] entry model in config.toml, \
                          or start llama-server with that model.\n\
                          Available models:\n{}",
-                        model, base_url, list
+                        model, display, base_url, list
                     ),
                 };
                 error!("{}", err);
                 publish_error(bus, &err);
                 return None;
             }
-            info!("Model '{}' is available in Ollama ✅", model);
+            info!("Model '{}' is available in {} ✅", model, display);
             log::info!("[ollama_{}] model '{}' exists ✅", backend_name, model);
         }
         OllamaProbe::Unreachable => {
@@ -614,13 +637,13 @@ pub async fn handle_backend_message(
                     base_url
                 ),
                 BackendKind::OpenAi => format!(
-                    "OpenAI-compat backend is not reachable at '{}'.\n\
+                    "{} is not reachable at '{}'.\n\
                      Common causes:\n\
                      • llama-server not running on that machine\n\
                      • Firewall blocking the port (allow it on LAN only)\n\
                      • llama-server bound only to 127.0.0.1. Fix: start it with --host 0.0.0.0\n\
                      • Wrong IP/port in config.toml, or api_key does not match --api-key",
-                    base_url
+                    display, base_url
                 ),
             };
             error!("{}", err);
@@ -630,8 +653,8 @@ pub async fn handle_backend_message(
         OllamaProbe::Unknown(e) => {
             // If we can't even check, log a warning and try anyway.
             warn!(
-                "Could not verify Ollama health/model availability ({}). Proceeding — may get a 404.",
-                e
+                "Could not verify {} health/model availability ({}). Proceeding — may get a 404.",
+                display, e
             );
             log::debug!(
                 "[ollama_{}] probe inconclusive ({}), proceeding anyway",
@@ -701,7 +724,7 @@ pub async fn handle_backend_message(
     {
         // SUCCESS — Ollama returned a valid response
         Ok(response) => {
-            info!("Ollama ✅  replied — {} chars", response.len());
+            info!("{} ✅  replied — {} chars", display, response.len());
 
             // Task 223: record the completed turn for conversation history.
             crate::chat_history::record_turn(&prompt, &response);
@@ -724,23 +747,18 @@ pub async fn handle_backend_message(
             // Publish to CPU (single source of truth for responses).
             // Task 265: server diagnostic → log::, not println!.
             info!(
-                "[ollama_{}] ✅ SUCCESS from Ollama, publishing llm_response to 'cpu' ({} chars)",
+                "[ollama_{}] ✅ SUCCESS from {}, publishing llm_response to 'cpu' ({} chars)",
                 backend_name,
+                display,
                 response.len()
             );
             if let Err(e) = bus.publish(response_msg.clone()) {
-                let error_msg = format!(
-                    "Ollama {} failed to publish LLM response: {}",
-                    backend_name, e
-                );
+                let error_msg = format!("{} failed to publish LLM response: {}", display, e);
                 log_to_file(&error_msg);
                 error!("{}", error_msg);
             } else {
-                debug!("Ollama {} published LLM response to CPU", backend_name);
-                log_to_file(&format!(
-                    "Ollama {} published LLM response to CPU",
-                    backend_name
-                ));
+                debug!("{} published LLM response to CPU", display);
+                log_to_file(&format!("{} published LLM response to CPU", display));
             }
 
             // REMOVED: direct publish to web_interface to avoid duplicate replies.
@@ -751,7 +769,7 @@ pub async fn handle_backend_message(
 
         Err(e) => {
             let last_err = e.to_string();
-            warn!("Ollama turn failed: {}", last_err);
+            warn!("{} turn failed: {}", display, last_err);
             // Task 265: the println! duplicate of the warn! above is
             // gone — one report per failure, through log::.
 
@@ -762,16 +780,21 @@ pub async fn handle_backend_message(
                     && last_err.to_lowercase().contains("not found"))
             {
                 error!(
-                    "Model '{}' not found in Ollama. \
-                     Check config.toml [ollama] model or run `ollama pull {}`.",
-                    model, model
+                    "Model '{}' not found in {}. \
+                     Check config.toml [[ollama]] model{}.",
+                    model,
+                    display,
+                    match kind {
+                        BackendKind::Ollama => format!(" or run `ollama pull {model}`"),
+                        BackendKind::OpenAi => " or start llama-server with that model".to_string(),
+                    }
                 );
             }
 
             // The server may have gone away: drop the cached probe so the
             // next turn re-validates instead of trusting a stale "healthy".
             invalidate_backend_probe(base_url, kind);
-            let err = format!("Ollama failed: {}", last_err);
+            let err = format!("{} failed: {}", display, last_err);
             error!("{}", err);
             // Task 223: keep the failed turn so "try again" still resolves against
             // the original request.
@@ -1484,7 +1507,9 @@ pub mod tools {
             if let Some(tool_calls) = msg["tool_calls"].as_array() {
                 tool_rounds += 1;
                 if tool_rounds > max_tool_rounds {
-                    return Err("Ollama tool-call loop exceeded safety limit".into());
+                    return Err(
+                        format!("{} tool-call loop exceeded safety limit", kind.label()).into(),
+                    );
                 }
 
                 for tool in tool_calls {
@@ -1557,11 +1582,12 @@ pub mod tools {
                     // truncate keeps the log line bounded.)
                     let raw = serde_json::to_string(msg).unwrap_or_default();
                     warn!(
-                        "Ollama empty content: model={} raw_msg={}",
+                        "{} empty content: model={} raw_msg={}",
+                        kind.label(),
                         model,
                         truncate(&raw, 500)
                     );
-                    return Err("Ollama returned an empty content field".into());
+                    return Err(format!("{} returned an empty content field", kind.label()).into());
                 }
                 return Ok(content);
             }
@@ -1742,6 +1768,29 @@ fn truncate(s: &str, max: usize) -> &str {
 mod tests {
     use super::*;
     use crate::bus::Bus;
+
+    #[test]
+    fn display_label_follows_kind_and_explicit_config() {
+        // Tasks 441/447: errors/UI name the actual source, soft-coded.
+        assert_eq!(
+            BackendKind::Ollama.display_label("server", None),
+            "Ollama server"
+        );
+        assert_eq!(
+            BackendKind::OpenAi.display_label("desktop", None),
+            "llama.cpp desktop"
+        );
+        assert_eq!(
+            BackendKind::OpenAi.display_label("desktop", Some(" ASUS llama ")),
+            "ASUS llama"
+        );
+        // Blank explicit label falls back to kind-derived.
+        assert_eq!(
+            BackendKind::OpenAi.display_label("desktop", Some("  ")),
+            "llama.cpp desktop"
+        );
+        assert!(BackendKind::OpenAi.label().contains("llama.cpp"));
+    }
 
     // ── Task 238: NDJSON stream parser ────────────────────────────────────
 

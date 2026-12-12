@@ -11673,7 +11673,7 @@
       "id": 441,
       "title": "Web UI labels desktop backend as Ollama though kind is openai (llama-server); backend label should come from config, not hard-coded",
       "description": "The web UI still labels the desktop backend as Ollama even though its config kind is openai / llama-server (task 437). The backend software label must not be hard-coded.",
-      "status": "pending",
+      "status": "in_progress",
       "dependencies": [],
       "priority": "low",
       "details": "ROOT CAUSE (located Dec 6): src/io/web_server/mod.rs build_backend_list hardcodes label format Ollama {name} and kind ollama for every [[ollama]] entry, and the web-server OllamaConfig schema does not carry the per-backend kind added by task 437. PREFERRED DESIGN (John, Dec 6): when Helix loads each [[ollama]] backend entry alongside name/url/model/kind, also load an optional config label/software display field (choose the field name that fits existing config conventions, e.g. label) and pass that through backends_json for picker/header/Computer tab. If no explicit label is configured, fall back to a kind-derived label (ollama -> Ollama {name}; openai -> OpenAI/llama.cpp {name} or similar) so old configs still work. Parse kind in the web-server config schema (default ollama) and emit the real kind in backends_json. Cover picker/header/Computer tab anywhere backendLabels/kind are consumed. Keep id/name stable for routing; do not send url or api_key to the browser just for labeling. Filed on the task-440 branch at Johns request; do not build there.",
@@ -11681,12 +11681,12 @@
       "subtasks": [
         {
           "id": "441.1",
-          "status": "pending",
+          "status": "done",
           "title": "Survey: web-server OllamaConfig schema, build_backend_list, and every backendLabels/kind consumer in index.html (picker/header/Computer tab)"
         },
         {
           "id": "441.2",
-          "status": "pending",
+          "status": "done",
           "title": "Build: parse kind (default ollama) + optional label field in web-server config schema; emit real kind and label (explicit, else kind-derived fallback) in backends_json; id/name unchanged, no url/api_key sent"
         },
         {
@@ -11696,17 +11696,17 @@
         },
         {
           "id": "441.4",
-          "status": "pending",
+          "status": "done",
           "title": "Error checking"
         },
         {
           "id": "441.5",
-          "status": "pending",
+          "status": "done",
           "title": "Cargo test coverage"
         },
         {
           "id": "441.6",
-          "status": "pending",
+          "status": "done",
           "title": "Documentation"
         }
       ]
@@ -11846,6 +11846,38 @@
           "id": "446.4",
           "status": "pending",
           "title": "Live drill on R630: build emotion-bubble-mcp, config blocks, restart, chat, /emotion shows state"
+        }
+      ]
+    },
+    {
+      "id": 447,
+      "title": "Error messages name actual backend source (llama.cpp desktop, not Ollama failed)",
+      "description": "John Dec 11: desktop stream error read Ollama failed though desktop kind is openai / llama.cpp. Error messages follow backend name plus kind, soft-coded via optional label config, never hard-coded Ollama. Related task 441 UI label, same seam.",
+      "status": "in_progress",
+      "dependencies": [],
+      "priority": "medium",
+      "details": "BackendKind display_label: explicit label wins, else Ollama name / llama.cpp name. Threaded through handle_backend_message errors, tool-loop empty/tool-limit errors, llm_impl empty content, startup probe, web picker backends_json real kind. Routing ids unchanged.",
+      "testStrategy": "Unit tests display_label kind/explicit/blank and build_backend_list server/desktop labels+kinds. Full cargo test, BIN compile, clippy, fmt check whole tree, validator. Live drill John: force desktop error, reads llama.cpp desktop failed; picker label correct.",
+      "subtasks": [
+        {
+          "id": "447.1",
+          "status": "done",
+          "title": "Error checking: blank explicit label falls back kind-derived, invalid kind in web mirror defaults ollama, routing ids unchanged"
+        },
+        {
+          "id": "447.2",
+          "status": "done",
+          "title": "Cargo test coverage: display_label and build_backend_list label/kind tests"
+        },
+        {
+          "id": "447.3",
+          "status": "done",
+          "title": "Documentation: configuration.md label row, example.config.toml, CHANGELOG"
+        },
+        {
+          "id": "447.4",
+          "status": "pending",
+          "title": "Live drill on R630: desktop error and picker read llama.cpp desktop, server still Ollama server"
         }
       ]
     }

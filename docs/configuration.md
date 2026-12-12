@@ -30,6 +30,7 @@ env var overrides `[web] auth_token`.
 | `model` | **Yes** | — | Model tag, e.g. `gemma4:e4b` |
 | `kind` | No | `"ollama"` | Wire protocol (task 437): `"ollama"` = native API; `"openai"` = OpenAI-compatible (`/v1/chat/completions`, e.g. llama.cpp `llama-server`). Invalid values drop the entry with a startup warning |
 | `api_key` | No | — | Bearer key sent with requests; must match llama-server `--api-key`. Never logged |
+| `label` | No | kind-derived | Display label for web picker and error messages (tasks 441/447), e.g. `llama.cpp desktop`. Default: `Ollama <name>` for kind ollama, `llama.cpp <name>` for kind openai. Routing id stays `name` |
 
 With `kind = "openai"` the keepalive/preload heartbeat is skipped
 (llama-server holds its model resident) and health/model probes use
