@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
+### Fixed (tasks 441/447 - backend label follows actual source)
+
+- **Canonical `[[backends]]` config section**: `[[ollama]]` is now a deprecated alias (both merge, canonical first, duplicate names keep first with a warning, rename warning at startup), so a llama.cpp desktop entry no longer lives under an Ollama heading. Existing configs keep working unchanged.
+- **Errors and web picker no longer call llama.cpp Ollama**: optional label field on each [[backends]] entry wins; otherwise kind-derived (Ollama server / llama.cpp desktop). Turn failure, unreachable, model-missing, empty-content and tool-loop errors carry the display label; backends_json emits real kind. Routing ids unchanged, no url/api_key sent to browser.
+
 ### Added (task 446 - emotion-bubble pre-process hook)
 
 - **Helix calls emotion_observe before the LLM runs** (web chat + user_input) on the emotion-bubble-mcp server named in [emotion], prepends the tone hint per guardrail off/middle/on, timeout/failure proceeds without mood. /emotion shows debug state. Analyzer stays in emotion-bubble-mcp pointing at Ollama on .149. Install/config in docs/emotion-bubble.md. R630 live drill 446.4 pending.

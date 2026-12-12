@@ -1,0 +1,29 @@
+{
+  "tools": {},
+  "knowledge": {
+    "concept-1": {
+      "id": "concept-1",
+      "title": "Pushed Concept",
+      "content_type": "text/markdown",
+      "content": "Concept body from the wire.",
+      "url": null,
+      "version": null,
+      "metadata": {
+        "type": "Note"
+      }
+    },
+    "doc1": {
+      "id": "doc1",
+      "title": "Doc One",
+      "content_type": "text/markdown",
+      "content": "# Doc One\nBody text here.",
+      "url": null,
+      "version": null,
+      "metadata": {}
+    }
+  },
+  "schemas": {},
+  "bundle_version": "1.0.0",
+  "bundle_id": "self-fetch-bundle",
+  "last_updated": 1797045606076
+}

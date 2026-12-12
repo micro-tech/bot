@@ -21,7 +21,13 @@ env var overrides `[web] auth_token`.
 |-----|-----------|---------|-------------|
 | `name` | No | `"Helix"` | Agent display name |
 
-## `[[ollama]]` (repeatable — one per Ollama instance)
+## `[[backends]]` (repeatable — one per local backend)
+
+Canonical section name. `[[ollama]]` is a deprecated alias that still
+loads: both sections merge (canonical first) and a duplicate `name`
+keeps the first entry with a startup warning. Rename `[[ollama]]` to
+`[[backends]]` when convenient — a desktop entry speaking llama.cpp
+(`kind = "openai"`) no longer sits under an Ollama heading.
 
 | Key | Required? | Default | Description |
 |-----|-----------|---------|-------------|
@@ -30,6 +36,7 @@ env var overrides `[web] auth_token`.
 | `model` | **Yes** | — | Model tag, e.g. `gemma4:e4b` |
 | `kind` | No | `"ollama"` | Wire protocol (task 437): `"ollama"` = native API; `"openai"` = OpenAI-compatible (`/v1/chat/completions`, e.g. llama.cpp `llama-server`). Invalid values drop the entry with a startup warning |
 | `api_key` | No | — | Bearer key sent with requests; must match llama-server `--api-key`. Never logged |
+| `label` | No | kind-derived | Display label for web picker and error messages (tasks 441/447), e.g. `llama.cpp desktop`. Default: `Ollama <name>` for kind ollama, `llama.cpp <name>` for kind openai. Routing id stays `name` |
 
 With `kind = "openai"` the keepalive/preload heartbeat is skipped
 (llama-server holds its model resident) and health/model probes use
@@ -157,7 +164,7 @@ Local shell tool (`run_shell`). **Disabled by default**; explicit opt-in.
 [helix]
 name = "Helix"
 
-[[ollama]]
+[[backends]]
 name = "server"
 url = "http://192.168.1.149:11434"
 model = "llama3.2:1b"

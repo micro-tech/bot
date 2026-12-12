@@ -1,15 +1,17 @@
 [helix]
 name = "Helix"
 
-# --- MULTIPLE OLLAMA INSTANCES ---
-[[ollama]]
+# --- LOCAL BACKENDS (Ollama and/or llama.cpp) ---
+# Canonical section is [[backends]]; [[ollama]] is a deprecated alias
+# that still loads (both merge, duplicate names keep the first entry).
+[[backends]]
 name = "server"
 url = "http://192.168.1.149:11434"
 #slow not responding
 model = "qwen3.5:0.8b"
 #model = "llama3.2:1b"
 
-[[ollama]]
+[[backends]]
 name = "desktop"
 url = "http://192.168.1.196:11434"
 model = "gemma4:e4b"
@@ -21,6 +23,7 @@ model = "gemma4:e4b"
 #url = "http://192.168.1.196:8080"
 #model = "gemma-4-26b"
 #api_key = "<same key as llama-server --api-key>"
+#label = "llama.cpp desktop"  # optional display label for UI/errors; default is kind-derived
 
 [gemini]
 # Model to use for Gemini API calls.
@@ -76,7 +79,7 @@ interval_seconds = 300
 #
 # OLLAMA_URL / OLLAMA_MODEL
 #   Override the Ollama backend URL and model for the keepalive task.
-#   Falls back to the first [[ollama]] entry in this file when absent.
+#   Falls back to the first [[backends]] entry in this file when absent.
 
 [ollama_keepalive]
 preload       = true
