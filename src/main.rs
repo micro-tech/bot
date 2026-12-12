@@ -15,8 +15,8 @@ mod chat_history;
 mod cobblejr; // task 426: Cobble-jr as a fourth backend via hub dispatch (v1+v2)
 mod config;
 mod cpu;
-mod emotion; // task 446
 mod cron;
+mod emotion; // task 446
 mod hooks;
 mod hy_evo;
 mod io;

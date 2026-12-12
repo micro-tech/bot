@@ -13,8 +13,8 @@ pub mod chat_mcp_install; // task 295: chat-mcp installer hook (binary + config 
 pub mod cobblejr; // task 426: Cobble-jr as a fourth backend via hub dispatch (v1+v2)
 pub mod config;
 pub mod cpu;
-pub mod emotion; // task 446: emotion-bubble pre-process hook
 pub mod cron;
+pub mod emotion; // task 446: emotion-bubble pre-process hook
 pub mod hooks;
 pub mod hy_evo;
 pub mod io;
