@@ -133,7 +133,11 @@ mod tests {
 
     #[test]
     fn on_injects_nudge_off_injects_nothing() {
-        assert!(injection_from_state(STATE, "on").unwrap().contains("check in"));
+        assert!(
+            injection_from_state(STATE, "on")
+                .unwrap()
+                .contains("check in")
+        );
         assert!(injection_from_state(STATE, "off").is_none());
     }
 
