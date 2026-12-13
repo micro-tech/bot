@@ -77,7 +77,7 @@
     <div class="diagram-container">
       <svg viewBox="0 0 840 356" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="bot-voice-flow-title bot-voice-flow-desc">
         <title id="bot-voice-flow-title">Helix — voice flow data pipeline</title>
-        <desc id="bot-voice-flow-desc">Data-flow detail of the Helix voice subsystem: browser mic push-to-talk captured as WAV, proxied through the auth-gated /api/voice/transcribe endpoint to voice-box STT, with the transcript landing in the chat input; and the reverse path where the Speak button sends reply text through /api/voice/speak to voice-box TTS for WAV playback.</desc>
+        <desc id="bot-voice-flow-desc">Data-flow detail of the Helix voice subsystem: browser mic push-to-talk captured as WAV, proxied through the auth-gated /api/voice/transcribe endpoint to voice-box STT, with the transcript landing in the chat input; and the reverse path where the Speak button sends reply text (up to 20,000 chars) through /api/voice/speak, which chunks long text at sentence boundaries into 2,000-char pieces, synthesizes each sequentially on voice-box TTS, merges the WAV payloads, and returns one WAV for playback (task 448, PR #115).</desc>
         <defs>
           <pattern id="dots" width="22" height="22" patternUnits="userSpaceOnUse">
             <circle cx="11" cy="11" r="0.8" fill="rgba(45,49,66,0.10)"/>
@@ -211,7 +211,7 @@
         <text x="607" y="136" fill="#2d3142" font-size="6" font-weight="600" font-family="'Geist Mono', monospace" text-anchor="middle">HLX</text>
         <text x="644" y="147" fill="#2d3142" font-size="9" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Speak API</text>
         <text x="644" y="159" fill="#4f5d75" font-size="6.5" font-family="'Geist Mono', monospace" text-anchor="middle">/api/voice/speak</text>
-        <text x="644" y="171" fill="#5a6580" font-size="6.5" font-family="'Geist Mono', monospace" text-anchor="middle">axum · web token</text>
+        <text x="644" y="171" fill="#5a6580" font-size="6.5" font-family="'Geist Mono', monospace" text-anchor="middle">axum · ≤20k chars</text>
         <rect x="598" y="178" width="16" height="8" rx="3" fill="#6e6479"/>
         <text x="606" y="184" fill="#ffffff" font-size="5" font-weight="700" font-family="'Geist Mono', monospace" text-anchor="middle">WB</text>
         <rect x="674" y="178" width="16" height="8" rx="3" fill="#6e6479"/>
@@ -223,7 +223,7 @@
         <text x="719" y="216" fill="#2d3142" font-size="6" font-weight="600" font-family="'Geist Mono', monospace" text-anchor="middle">VBX</text>
         <text x="756" y="227" fill="#2d3142" font-size="9" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">TTS synthesis</text>
         <text x="756" y="239" fill="#4f5d75" font-size="6.5" font-family="'Geist Mono', monospace" text-anchor="middle">supertonic-tts · M1</text>
-        <text x="756" y="251" fill="#5a6580" font-size="6.5" font-family="'Geist Mono', monospace" text-anchor="middle">voice box</text>
+        <text x="756" y="251" fill="#5a6580" font-size="6.5" font-family="'Geist Mono', monospace" text-anchor="middle">2k chunks · WAV merge</text>
         <rect x="710" y="258" width="16" height="8" rx="3" fill="#6e6479"/>
         <text x="718" y="264" fill="#ffffff" font-size="5" font-weight="700" font-family="'Geist Mono', monospace" text-anchor="middle">WB</text>
         <rect x="786" y="258" width="16" height="8" rx="3" fill="#9c6b50"/>
