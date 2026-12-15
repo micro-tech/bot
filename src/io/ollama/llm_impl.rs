@@ -178,6 +178,9 @@ impl OllamaLlm for OllamaLlmImpl {
         let mut history = messages.to_vec();
         let max_tool_rounds = self.max_tool_rounds;
         let mut tool_rounds = 0usize;
+        let mut force_final = false;
+        let mut last_sig = String::new();
+        let mut repeat_count = 0usize;
 
         loop {
             // H4 (task 373), mirrored from the commander path in `mod.rs` by
@@ -192,14 +195,14 @@ impl OllamaLlm for OllamaLlmImpl {
                 BackendKind::Ollama => json!({
                     "model": self.model,
                     "messages": history,
-                    "tools": tools_json,
+                    "tools": if force_final { json!([]) } else { tools_json.clone() },
                     "stream": false,
                     "keep_alive": super::OLLAMA_KEEP_ALIVE
                 }),
                 BackendKind::OpenAi => json!({
                     "model": self.model,
                     "messages": messages_for_openai(&history),
-                    "tools": tools_json,
+                    "tools": if force_final { json!([]) } else { tools_json.clone() },
                     "stream": false
                 }),
             };
@@ -285,11 +288,17 @@ impl OllamaLlm for OllamaLlmImpl {
             let msg = &parsed["message"];
             history.push(msg.clone());
 
-            if let Some(tool_calls) = msg["tool_calls"].as_array() {
+            if let Some(tool_calls) = msg["tool_calls"].as_array().filter(|a| !a.is_empty()) {
                 tool_rounds += 1;
-                if tool_rounds > max_tool_rounds {
-                    // Task 425.8: the loop-limit error carries the backend
-                    // and the loop state instead of a bare error string.
+                // Repeat detection: same name+args 3x = stuck loop.
+                let sig = serde_json::to_string(tool_calls).unwrap_or_default();
+                if sig == last_sig {
+                    repeat_count += 1;
+                } else {
+                    repeat_count = 1;
+                    last_sig = sig;
+                }
+                if force_final {
                     anyhow::bail!(
                         "{} tool-call loop exceeded safety limit (backend={} model={} rounds_used={} max={})",
                         self.kind.label(),
@@ -298,6 +307,13 @@ impl OllamaLlm for OllamaLlmImpl {
                         tool_rounds,
                         max_tool_rounds
                     );
+                }
+                if tool_rounds > max_tool_rounds || repeat_count >= 3 {
+                    // Grace round: no tools, demand final answer from
+                    // results already gathered instead of hard error.
+                    force_final = true;
+                    history.push(json!({"role":"user","content":"Stop calling tools. You have used your tool budget or are repeating calls. Give your final answer now from the tool results above; state plainly anything you could not finish."}));
+                    continue;
                 }
 
                 for tool in tool_calls {
@@ -482,7 +498,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn chat_with_tools_cap_bail_names_backend_and_rounds() {
+    async fn chat_with_tools_cap_grace_round_returns_final() {
         crate::io::ollama::ensure_crypto_provider();
         let mut server = mockito::Server::new_async().await;
         // Every round returns a tool call for an unknown (side-effect-free)
@@ -495,19 +511,24 @@ mod tests {
             .expect(3)
             .create_async()
             .await;
+        let mfinal = server
+            .mock("POST", "/api/chat")
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(chat_response("partial answer"))
+            .expect(1)
+            .create_async()
+            .await;
         let llm = OllamaLlmImpl::new(server.url(), "test-model")
             .with_max_tool_rounds(2)
             .with_retry_policy(fast_retry_policy());
-        let err = llm
+        let out = llm
             .chat_with_tools(&[json!({"role": "user", "content": "hi"})], json!([]))
             .await
-            .unwrap_err()
-            .to_string();
-        assert!(err.contains("exceeded safety limit"), "got: {err}");
-        assert!(err.contains("rounds_used=3"), "got: {err}");
-        assert!(err.contains("max=2"), "got: {err}");
-        assert!(err.contains(&server.url()), "got: {err}");
+            .unwrap();
+        assert_eq!(out, "partial answer");
         m.assert_async().await;
+        mfinal.assert_async().await;
     }
 
     #[tokio::test]

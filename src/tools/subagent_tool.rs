@@ -268,7 +268,8 @@ pub fn parse_spawn_args(args: &Value) -> Result<SpawnSpec, String> {
         local_only: args
             .get("local_only")
             .and_then(|v| v.as_bool())
-            .unwrap_or(false),
+            .unwrap_or(false)
+            || is_finance_task(task),
     })
 }
 
@@ -289,11 +290,32 @@ fn depth_refused() -> Option<String> {
 /// Resolve + validate the backend choice (explicit wins, auto -> router)
 /// and enforce the API spend gate. Shared by the sync tool entry (so arg
 /// errors surface before any runtime is needed) and `dispatch_spawn`.
+pub(crate) fn is_finance_task(task: &str) -> bool {
+    let t = task.to_lowercase();
+    [
+        "receipt",
+        "recipt",
+        "invoice",
+        "finance",
+        "bills and receipts",
+        "spreadsheet",
+        "bank statement",
+    ]
+    .iter()
+    .any(|k| t.contains(k))
+}
 fn prepare_backend(spec: &SpawnSpec) -> Result<LLMBackend, String> {
     let backend = match parse_backend(&spec.backend) {
         Ok(b) => b,
         Err(s) if s == "__auto__" => resolve_backend_auto(&spec.task),
         Err(e) => return Err(format!("Error: {}", e)),
+    };
+    // Finance stays local (John rule): never Gemini, even explicit/auto.
+    let backend = if is_finance_task(&spec.task) && backend == LLMBackend::Gemini {
+        log::warn!("finance task pinned local, overriding Gemini");
+        LLMBackend::LanOllama
+    } else {
+        backend
     };
     if backend == LLMBackend::Grok {
         return Err("Error: the Grok backend has no client implementation yet. \
