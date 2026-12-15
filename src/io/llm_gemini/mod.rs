@@ -246,16 +246,39 @@ async fn call_gemini(
         crate::router::note_api_call(&crate::router::LLMBackend::Gemini);
     }
 
-    let text = parsed["candidates"][0]["content"]["parts"][0]["text"]
-        .as_str()
-        .unwrap_or("")
-        .to_string();
+    gemini_response_text(&parsed)
+}
 
-    if text.is_empty() {
-        return Err("Gemini returned an empty text field".into());
+/// Extract text from ALL candidate parts (thought parts excluded).
+/// Old code read only parts[0].text: a thought/function part first meant
+/// a spurious "empty text field" even when later parts carried text.
+/// Empty now reports finishReason / promptFeedback blockReason.
+pub(crate) fn gemini_response_text(
+    parsed: &Value,
+) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
+    let parts = &parsed["candidates"][0]["content"]["parts"];
+    let text: String = parts
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter(|p| p.get("thought").and_then(|t| t.as_bool()) != Some(true))
+                .filter_map(|p| p.get("text").and_then(|t| t.as_str()))
+                .collect()
+        })
+        .unwrap_or_default();
+    if !text.trim().is_empty() {
+        return Ok(text);
     }
-
-    Ok(text)
+    let finish = parsed["candidates"][0]["finishReason"]
+        .as_str()
+        .unwrap_or("none");
+    let block = parsed["promptFeedback"]["blockReason"]
+        .as_str()
+        .unwrap_or("none");
+    Err(
+        format!("Gemini returned an empty text field (finishReason={finish} blockReason={block})")
+            .into(),
+    )
 }
 
 // ── Tool-calling loop (task 221) ─────────────────────────────────────────────
@@ -384,6 +407,7 @@ fn gemini_text_parts(parts: &Value) -> String {
         .cloned()
         .unwrap_or_default()
         .into_iter()
+        .filter(|p| p.get("thought").and_then(|t| t.as_bool()) != Some(true))
         .filter_map(|p| p.get("text")?.as_str().map(|s| s.to_string()))
         .collect::<Vec<_>>()
         .join("")
@@ -415,6 +439,7 @@ async fn call_gemini_tools(
     }
     contents.push(json!({"role": "user", "parts": [{"text": prompt}]}));
     let mut rounds = 0usize;
+    let mut empty_nudged = false;
 
     loop {
         let mut body = json!({
@@ -505,7 +530,13 @@ async fn call_gemini_tools(
         if calls.is_empty() {
             let text = gemini_text_parts(parts);
             if text.trim().is_empty() {
-                return Err("Gemini returned no text and no function calls".into());
+                if !empty_nudged {
+                    empty_nudged = true;
+                    warn!("Gemini empty reply, nudging once");
+                    contents.push(json!({"role":"user","parts":[{"text":"Your last reply was empty. Reply with text now: your final answer, or a function call if you still need a tool."}]}));
+                    continue;
+                }
+                return Err(gemini_response_text(&parsed).unwrap_err());
             }
             return Ok(text);
         }
@@ -630,7 +661,16 @@ pub(crate) async fn call_gemini_direct(
     // the hook is cheap and idempotent per call.
     // (Task 236: call_gemini now meters real tokens internally, so no
     // separate note_api_call here — that would double-count.)
-    let out = call_gemini(&client, &url, &api_key, prompt, system).await;
+    let mut out = call_gemini(&client, &url, &api_key, prompt, system).await;
+    if let Err(e) = &out {
+        if e.to_string().contains("empty text field") {
+            warn!("Gemini direct empty reply, retrying once with nudge");
+            let nudged = format!(
+                "{prompt}\n\nReply with text now. If you cannot use tools, say so plainly and give your best answer from what you have."
+            );
+            out = call_gemini(&client, &url, &api_key, &nudged, system).await;
+        }
+    }
     match out {
         Ok(text) => Ok(text),
         Err(e) => Err(e.to_string()),
@@ -1052,5 +1092,20 @@ mod tests {
             std::env::remove_var("HELIX_SUBAGENT_TEST_STUB");
             std::env::remove_var("HELIX_SPEND_FILE");
         }
+    }
+    #[test]
+    fn gemini_text_skips_thought_first_part() {
+        let v = json!({"candidates":[{"finishReason":"STOP","content":{"parts":[{"text":"thinking","thought":true},{"text":"hel"},{"text":"lo"}]}}]});
+        assert_eq!(gemini_response_text(&v).unwrap(), "hello");
+    }
+    #[test]
+    fn gemini_empty_names_finish_reason() {
+        let v = json!({"candidates":[{"finishReason":"MAX_TOKENS","content":{"parts":[]}}]});
+        assert!(
+            gemini_response_text(&v)
+                .unwrap_err()
+                .to_string()
+                .contains("MAX_TOKENS")
+        );
     }
 }
