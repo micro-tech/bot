@@ -70,3 +70,12 @@ config.toml
 
 # Helix artifact outputs (create_artifact / create_network_map)
 artifacts/
+
+# Helix runtime state (written while running; must not block install pull)
+logs/bus_log.md
+logs/chat_log.md
+logs/email_outbox.md
+logs/error_log.md
+okf_index.json
+spend_state.json
+beliefs.json
