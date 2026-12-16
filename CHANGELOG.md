@@ -5,10 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
-### Added (finance register straightening, local-only)
+### Added (Wasm tool sandbox prototype — Wasmi, optional feature)
 
-- **`straighten_register_csv` tool** (`src/tools/register_csv.rs`): deterministic checking/finance register straightening, file-to-file in `uploads/` on the Helix host, counts-only report (no rows/amounts to the model). Header-agnostic input (signed Amount or Debit/Credit, Category/Classification), canonical `Date,Category,Description,Amount` (+ preserved Balance), ISO dates, signed amounts, entity/whitespace cleanup, chronological sort, local review CSV for unparseable rows. Bank originals preserved (`<stem>_straightened.csv`); append-merge mode dedupes receipt rows into `finance_register.csv` so routine re-runs never double-append. Save path confined to runtime `uploads/` — `artifacts/` (publicly served), absolute paths, and traversal rejected; writes tmp+rename 0600; `.gitignore` backstop for uploads/register files.
-- **Finance local pin hardened**: dispatch applies `effective_local_only` (explicit flag OR finance task, now incl. checking-register/balance phrasing) for direct SpawnSpec callers (cron/chat-command/CPU) that bypass spawn-arg parsing, and an explicit pin overrides an explicit Gemini pick. Finance routine payload now saves via the straighten tool instead of model hand-append.
+- **`src/tools/wasm_sandbox.rs`**: first step toward the WASM target in `docs/sandbox-design.md`. Optional Wasmi 2 host behind `--features wasm-sandbox` (default build links no Wasm runtime; `run_wasm_tool` refuses with `FeatureDisabled`). Guest ABI: exports `memory`, `alloc(len) -> ptr`, `run(ptr, len) -> i64` packed output pointer/length; JSON in, JSON out, host bounds-checks both ranges.
+- **Deny-by-default**: any import (WASI included) is rejected before instantiation and the linker is empty; one fuel budget covers instantiation + `alloc` + `run` (default 10M, exhaustion traps as `OutOfFuel`); store limiter caps linear memory (default 16 MiB, initial and `memory.grow`), instances/memories/tables; module/input/output size caps; `start` sections rejected; fresh store per call.
+- **Not wired in**: no tool-dispatch, skill-eval, or self-deployment path uses it yet; guests are precompiled `.wasm` (skill-source-to-wasm32 pipeline remains separate).
+- **Tests**: WAT fixtures (dev-only `wat` crate) cover computation JSON-in/JSON-out, import denial, fuel exhaustion, memory-grow denial under a one-page cap (and success under a roomy cap), oversized initial memory, invalid module/missing exports, and size caps.
 
 ### Fixed (task 448 - TTS long text chunking)
 

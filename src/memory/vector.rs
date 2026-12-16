@@ -84,7 +84,7 @@ impl OllamaEmbedder {
         // process must install a CryptoProvider. The binary does it in main(),
         // but the embedder must also work in tests and any other context, so
         // install idempotently here too (Err = already installed, ignored).
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = crate::utils::install_ring_crypto_provider();
         // NOTE: no reqwest client is stored here on purpose. reqwest::blocking
         // owns a tokio Runtime internally, and dropping it on a thread that is
         // running an async runtime panics. MemoryManager lives inside Cpu

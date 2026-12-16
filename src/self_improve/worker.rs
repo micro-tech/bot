@@ -347,7 +347,11 @@ pub fn intake_proposal(
     let cfg = crate::self_improve::live_config_at(rt_dir);
     let latest = crate::self_improve::metrics::latest_entry(rt_dir, &cfg);
     let prior = read_proposals(rt_dir)?;
-    let index = trace_index_from_ledger(latest.as_ref(), &prior);
+    let mut index = trace_index_from_ledger(latest.as_ref(), &prior);
+    // Exec-log evidence is citable too (tool failures/dangling calls,
+    // unfinished runs/sub-agents) — same exact-key rule as ledger
+    // metric keys, only nonzero signals emit a key.
+    crate::self_improve::trace_reader::extend_trace_index(&mut index, rt_dir);
     validate_trace(&proposal.trace, &index)?;
     let signature = proposal.trace.trim().to_string();
     let week_ago = now_ms.saturating_sub(7 * 24 * 60 * 60 * 1000);
