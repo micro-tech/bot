@@ -15,6 +15,7 @@ pub mod config;
 pub mod cpu;
 pub mod cron;
 pub mod emotion; // task 446: emotion-bubble pre-process hook
+pub mod exec_log; // durable execution log: append-only JSONL runs/steps/tools/sub-agents + crash-resume scan
 pub mod hooks;
 pub mod hy_evo;
 pub mod io;

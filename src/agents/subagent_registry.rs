@@ -271,6 +271,15 @@ pub fn register(record: SubagentRecord) {
     // deadlock the moment the web server is listening.
     publish_event("spawned", &payload);
     notify_status_changed();
+    // Durable execution log: spawn half of the lifecycle pair. The
+    // registry snapshot prunes finished entries; the append-only log
+    // keeps the full history for crash-resume and self-improve.
+    crate::exec_log::log_subagent_spawned(
+        &record.id,
+        &record.backend,
+        &record.role_hint,
+        &record.task_summary,
+    );
     // Persist (best-effort, after the lock is released): a restart
     // must not lose the spawn.
     save_registry();
@@ -295,6 +304,9 @@ pub fn finish(id: &str, status: SubagentStatus) {
     if let Some(p) = payload {
         publish_event("finished", &p);
         notify_status_changed();
+        // Durable execution log: finish half of the lifecycle pair.
+        // Only for known ids — an unknown finish records nothing.
+        crate::exec_log::log_subagent_finished(id, status.as_str());
     }
     // Persist (best-effort): a restart must not lose the finish.
     save_registry();

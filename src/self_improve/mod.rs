@@ -39,6 +39,7 @@ pub mod git;
 pub mod metrics;
 pub mod pr;
 pub mod review;
+pub mod trace_reader; // exec-log trace reader: folded summary + R3 trace keys
 pub mod worker;
 
 // Later tasks add their modules here in dependency order:
@@ -215,6 +216,9 @@ pub fn status_snapshot() -> serde_json::Value {
             "proposals_open": count_open_proposals(&rt),
         },
         "latest_ledger": latest,
+        // Exec-log trace summary (metadata-only counts/durations):
+        // the loop's execution evidence beside the metrics ledger.
+        "exec_log": trace_reader::summarize_at(&rt),
     })
 }
 

@@ -30,7 +30,34 @@ use std::sync::RwLock;
 /// tool-calling, CPU skill requests, and direct slash-commands from the UI.
 ///
 /// OKF tools (loaded from remote bundles) are tried after the built-in set.
+///
+/// Every call is recorded in the durable execution log (started +
+/// finished, arg keys and result length only — never values), so a
+/// crash mid-tool leaves a dangling-call record the startup
+/// crash-resume scan can point at. Logging is best-effort and never
+/// changes the result.
 pub fn execute(name: &str, args: &Value) -> String {
+    let call_id = crate::exec_log::log_tool_started(name, args);
+    let started = std::time::Instant::now();
+    let result = execute_inner(name, args);
+    let outcome = if result.starts_with("Blocked by injection guard") {
+        "blocked"
+    } else if result.starts_with("Unknown tool") {
+        "unknown_tool"
+    } else {
+        "ok"
+    };
+    crate::exec_log::log_tool_finished(
+        &call_id,
+        name,
+        outcome,
+        started.elapsed().as_millis() as u64,
+        result.len(),
+    );
+    result
+}
+
+fn execute_inner(name: &str, args: &Value) -> String {
     // Task 235: validate arguments against the untrusted-content corpus
     // BEFORE dispatch. A Block verdict means the args look lifted verbatim
     // from external content (likely prompt injection) — never execute.

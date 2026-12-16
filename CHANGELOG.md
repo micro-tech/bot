@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
+### Added (durable execution log + crash-resume scan + self-improve trace reader)
+
+- **Append-only JSONL execution log** (`src/exec_log.rs`, `<runtime_dir>/exec_log.jsonl`): run lifecycle + per-step decision kinds from the agent runtime loop, tool call started/finished from the single `tools::execute` dispatch entry, and sub-agent spawned/finished from the registry. Each record is flushed with `sync_data`; metadata only (names, ids, arg keys, lengths, durations, outcomes — never arg values, results, or prompts; sub-agent task summary is the same 120-char truncation the registry persists). Tool attribution is task-local, so concurrent runs cannot misattribute calls. Rotation at 64 MiB keeps one generation; readers scan an 8 MiB tail.
+- **Crash-resume scan at startup**: starts without matching finishes (unfinished runs with last step, unfinished sub-agents, dangling tool calls) are logged as warnings; a torn final line counts as corrupt, never fatal. Report only — no auto-resume/replay, since a half-finished tool call could double-send or double-write.
+- **Self-improve trace reader** (`src/self_improve/trace_reader.rs`): folds the log into a metadata-only summary embedded in `GET /self_improve/status` as `exec_log`, and derives R3 trace keys (e.g. `exec_log:tool:run_shell:failures`, `exec_log:dangling_tool_calls`) that worker intake accepts like ledger metric keys — only for nonzero signals. Docs in `docs/exec-log.md`.
+- **Tests**: 13 new (append-only round-trip, unfinished scan, torn line, rotation, tail window, arg-keys-never-values, global no-op/write, trace fold/keys/intake).
+
 ### Fixed (task 448 - TTS long text chunking)
 
 - **Speak no longer fails over 2000 chars**: voice client chunks at sentence boundaries (max 2000 per request), synthesizes sequentially, merges WAV data payloads, no truncation. Endpoint total cap 20000 chars.
