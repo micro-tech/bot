@@ -347,7 +347,7 @@ impl ReceiptRow {
 }
 
 /// Minimal CSV quoting: quote fields containing a comma, quote, or newline.
-fn csv_escape(field: &str) -> String {
+pub(crate) fn csv_escape(field: &str) -> String {
     if field.contains(',') || field.contains('"') || field.contains('\n') {
         format!("\"{}\"", field.replace('"', "\"\""))
     } else {

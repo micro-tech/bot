@@ -13,6 +13,7 @@ pub mod file_tools;
 pub mod network_discovery;
 pub mod project_scanner;
 pub mod receipt_parse;
+pub mod register_csv;
 pub mod shell_security;
 pub mod shell_tool;
 pub mod subagent_tool;
@@ -83,6 +84,10 @@ pub fn execute(name: &str, args: &Value) -> String {
         // agent parses Gmail receipts with the ported receipt_ingest.py
         // rules instead of hand-parsing with the model.
         "parse_receipts" => receipt_parse::parse_receipts(args),
+        // Register straightening (finance, local-only): file-to-file in
+        // uploads/ on this Helix host, counts-only report. The model
+        // never hand-appends the finance register or sees its rows.
+        "straighten_register_csv" => register_csv::straighten_register_csv(args),
         "scan_directory" => file_tools::scan_directory(args),
         "generate_mermaid_project_map" => file_tools::generate_mermaid_project_map(args),
         "generate_okf_project_map_knowledge" => {
@@ -253,6 +258,22 @@ fn static_tool_definitions() -> &'static Vec<Value> {
                         "properties": {
                             "messages": { "type": "array", "description": "Gmail message objects as returned by gmail_read (id, subject, from, body_text, message_sent_at, attachments). At most 10 per call — one routine batch." },
                             "messages_json": { "type": "string", "description": "Alternative to 'messages': a JSON string holding the same array." }
+                        },
+                        "required": []
+                    }
+                }
+            }),
+            serde_json::json!({
+                "type": "function",
+                "function": {
+                    "name": "straighten_register_csv",
+                    "description": "Straighten a checking/finance register CSV deterministically, file-to-file in uploads/ on this Helix host (local-only; returns COUNTS ONLY, never rows). Use this instead of hand-editing or hand-appending any register CSV. Straighten mode: pass 'path' naming a CSV already in uploads/ (e.g. AccountHistory3.csv; default finance_register.csv) — columns are normalised to Date,Category,Description,Amount (plus Balance when the source has one), dates become ISO, amounts signed two-decimal (debit negative), descriptions/categories cleaned (HTML entities decoded, whitespace collapsed), rows sorted chronologically, unparseable rows saved to a local review CSV with reasons. Bank originals are preserved: output is uploads/<stem>_straightened.csv; only finance_register.csv rewrites in place. Append-merge mode: pass 'append_csv' with register rows (the parse_receipts REGISTER block) to merge into uploads/finance_register.csv with exact-duplicate dropping, so re-runs never double-append. Never save a finance register anywhere else: artifacts/ is publicly served and is rejected, as are absolute paths. Set 'dedupe' true to drop exact duplicates from a bank register (default keeps them — identical same-day charges can both be real — and counts them).",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "path": { "type": "string", "description": "Register CSV in uploads/: bare filename or uploads/<name>. Default finance_register.csv." },
+                            "append_csv": { "type": "string", "description": "Optional register CSV text (Date,Category,Description,Amount) to merge into the target register with dedup, instead of straightening a source file." },
+                            "dedupe": { "type": "boolean", "description": "Drop exact duplicate rows. Default: true for finance_register.csv and append-merge, false for bank registers." }
                         },
                         "required": []
                     }

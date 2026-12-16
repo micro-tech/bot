@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
+### Added (finance register straightening, local-only)
+
+- **`straighten_register_csv` tool** (`src/tools/register_csv.rs`): deterministic checking/finance register straightening, file-to-file in `uploads/` on the Helix host, counts-only report (no rows/amounts to the model). Header-agnostic input (signed Amount or Debit/Credit, Category/Classification), canonical `Date,Category,Description,Amount` (+ preserved Balance), ISO dates, signed amounts, entity/whitespace cleanup, chronological sort, local review CSV for unparseable rows. Bank originals preserved (`<stem>_straightened.csv`); append-merge mode dedupes receipt rows into `finance_register.csv` so routine re-runs never double-append. Save path confined to runtime `uploads/` — `artifacts/` (publicly served), absolute paths, and traversal rejected; writes tmp+rename 0600; `.gitignore` backstop for uploads/register files.
+- **Finance local pin hardened**: dispatch applies `effective_local_only` (explicit flag OR finance task, now incl. checking-register/balance phrasing) for direct SpawnSpec callers (cron/chat-command/CPU) that bypass spawn-arg parsing, and an explicit pin overrides an explicit Gemini pick. Finance routine payload now saves via the straighten tool instead of model hand-append.
+
 ### Fixed (task 448 - TTS long text chunking)
 
 - **Speak no longer fails over 2000 chars**: voice client chunks at sentence boundaries (max 2000 per request), synthesizes sequentially, merges WAV data payloads, no truncation. Endpoint total cap 20000 chars.

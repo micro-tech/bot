@@ -195,7 +195,7 @@ fn parse_csv_line(line: &str) -> Vec<String> {
 
 /// Parse a whole CSV document into rows, honouring quoted fields that span
 /// newlines. A trailing empty line does not produce a phantom row.
-fn parse_csv(text: &str) -> Vec<Vec<String>> {
+pub(crate) fn parse_csv(text: &str) -> Vec<Vec<String>> {
     let mut rows: Vec<Vec<String>> = Vec::new();
     let mut fields: Vec<String> = Vec::new();
     let mut cur = String::new();

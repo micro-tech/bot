@@ -73,6 +73,7 @@ pub fn list_tools() -> String {
        • list_notes()                     List all saved notes\n\
        • display_file(path, [page])       Show an uploaded/artifact file's contents (table for CSV/spreadsheet, text for the rest)\n\
        • parse_receipts(messages)          Deterministically parse Gmail receipt messages into register rows + review queue (task 425)\n\
+       • straighten_register_csv(path)     Straighten a checking/finance register CSV in uploads/ (local-only, counts only)\n\
      \n\
      Communication:\n\
        • send_email(to, subject, body)    Send email via SMTP (falls back to outbox)\n\

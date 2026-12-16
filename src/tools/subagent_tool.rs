@@ -300,9 +300,35 @@ pub(crate) fn is_finance_task(task: &str) -> bool {
         "bills and receipts",
         "spreadsheet",
         "bank statement",
+        // Checking-register work (straighten/append/balance) is finance
+        // too — "straighten the checking register CSV" matched none of
+        // the original keywords and could route to Gemini. Phrases, not
+        // bare "register"/"checking"/"balance", so code tasks about
+        // registers or checking a build do not false-positive.
+        "checking register",
+        "checking account",
+        "bank register",
+        "register csv",
+        "finance_register",
+        "receipts_register",
+        "account history",
+        "accounthistory",
+        "running balance",
+        "bank balance",
+        "account balance",
     ]
     .iter()
     .any(|k| t.contains(k))
+}
+
+/// The local-only pin as dispatch must apply it: the explicit flag OR a
+/// finance task. Centralised here because SpawnSpec is built directly
+/// by several callers (cron payloads in main.rs, chat-command, CPU
+/// job-pump) that bypass `parse_spawn_args` — a finance routine whose
+/// stored JSON lacks `local_only` must still never fall back to Gemini
+/// when the LAN backend is down.
+pub(crate) fn effective_local_only(spec: &SpawnSpec) -> bool {
+    spec.local_only || is_finance_task(&spec.task)
 }
 fn prepare_backend(spec: &SpawnSpec) -> Result<LLMBackend, String> {
     let backend = match parse_backend(&spec.backend) {
@@ -311,7 +337,8 @@ fn prepare_backend(spec: &SpawnSpec) -> Result<LLMBackend, String> {
         Err(e) => return Err(format!("Error: {}", e)),
     };
     // Finance stays local (John rule): never Gemini, even explicit/auto.
-    let backend = if is_finance_task(&spec.task) && backend == LLMBackend::Gemini {
+    // An explicit local_only pin overrides Gemini the same way.
+    let backend = if effective_local_only(spec) && backend == LLMBackend::Gemini {
         log::warn!("finance task pinned local, overriding Gemini");
         LLMBackend::LanOllama
     } else {
@@ -461,10 +488,14 @@ pub async fn dispatch_spawn(spec: &SpawnSpec) -> String {
     };
 
     // Task 217.3: health-aware fallback down the ladder.
-    let (backend, fallback_note) = match pick_healthy_backend(requested, spec.local_only).await {
-        Ok(ok) => ok,
-        Err(e) => return format!("Error: {}", e),
-    };
+    // Effective pin, not just the stored flag: finance tasks built
+    // directly as SpawnSpec (cron/chat-command/CPU) must not walk the
+    // ladder into Gemini when local backends are down.
+    let (backend, fallback_note) =
+        match pick_healthy_backend(requested, effective_local_only(spec)).await {
+            Ok(ok) => ok,
+            Err(e) => return format!("Error: {}", e),
+        };
 
     let task_id = format!("subagent-{}", uuid::Uuid::new_v4().simple());
     let backend_name = format!("{:?}", backend).to_lowercase();
@@ -1075,6 +1106,72 @@ mod tests {
             .await
             .unwrap_err();
         assert!(err.contains("local-only"), "got: {err}");
+    }
+
+    #[test]
+    fn finance_pin_covers_checking_register_work() {
+        // Register straightening/balance phrasing is finance and pins
+        // local; plain code phrasing with the same words does not.
+        for task in [
+            "straighten the checking register CSV",
+            "append rows to finance_register.csv",
+            "look at AccountHistory3.csv and the running balance",
+            "clean up the bank register",
+        ] {
+            assert!(is_finance_task(task), "must pin local: {task}");
+            let spec = parse_spawn_args(&serde_json::json!({
+                "task": task,
+                "backend": "auto",
+            }))
+            .unwrap();
+            assert!(spec.local_only, "spawn args must pin local: {task}");
+        }
+        for task in [
+            "check the register allocation in the codegen",
+            "checking whether the build passes",
+            "balance the load across workers",
+        ] {
+            assert!(!is_finance_task(task), "must not false-positive: {task}");
+        }
+    }
+
+    #[test]
+    fn finance_pin_applies_to_direct_spawn_specs() {
+        // Cron/chat-command/CPU build SpawnSpec directly, bypassing
+        // parse_spawn_args: a finance task with local_only=false in the
+        // stored payload must still be pinned at dispatch, and an
+        // explicit local_only pin must override an explicit Gemini pick
+        // instead of failing at the ladder.
+        let finance = SpawnSpec {
+            task: "straighten the checking register CSV".to_string(),
+            backend: "gemini".to_string(),
+            role_hint: String::new(),
+            timeout_secs: 30,
+            max_tool_rounds: None,
+            local_only: false,
+        };
+        assert!(effective_local_only(&finance));
+        assert_eq!(prepare_backend(&finance).unwrap(), LLMBackend::LanOllama);
+
+        let pinned = SpawnSpec {
+            task: "summarise the private notes".to_string(),
+            backend: "gemini".to_string(),
+            role_hint: String::new(),
+            timeout_secs: 30,
+            max_tool_rounds: None,
+            local_only: true,
+        };
+        assert_eq!(prepare_backend(&pinned).unwrap(), LLMBackend::LanOllama);
+
+        let plain = SpawnSpec {
+            task: "refactor the parser".to_string(),
+            backend: "lan_ollama".to_string(),
+            role_hint: String::new(),
+            timeout_secs: 30,
+            max_tool_rounds: None,
+            local_only: false,
+        };
+        assert!(!effective_local_only(&plain));
     }
 
     #[test]

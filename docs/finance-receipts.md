@@ -86,6 +86,51 @@ src/cron/registry.rs spawn_scheduler -> bus routine_run
   of silently falling back to a cloud model.
 - Never use `backend: "auto"` for finance — `auto` routed a finance task
   to Gemini on Dec 2, 2026 (the 503s), violating the local-only rule.
+- The pin is also enforced in code at dispatch (`effective_local_only` in
+  `src/tools/subagent_tool.rs`): a finance task — receipts, invoices,
+  checking-register/balance work — is local-only even when the stored
+  routine payload lacks `local_only` or a caller builds the spawn spec
+  directly (cron, chat-command, CPU job-pump), and an explicit
+  `local_only` pin overrides an explicit Gemini pick. If no local
+  backend is healthy the job fails loudly; it never walks into Gemini.
+
+## Register straightening + save path (R630 only)
+
+`straighten_register_csv` (`src/tools/register_csv.rs`) is the only
+supported way to write a finance register. It is file-to-file on the
+Helix host and returns **counts only** — rows, amounts, and descriptions
+never enter the model context or the report.
+
+- **Save path is confined to `<runtime_dir>/uploads/`** on the R630
+  (e.g. `/home/cobble/helix/uploads/finance_register.csv`). Absolute
+  paths, `..`, subdirectories, and `artifacts/` are rejected —
+  artifacts are served publicly at `/artifacts/<name>`, so a finance
+  register must never land there (or in notes, or the repo tree;
+  `.gitignore` covers `uploads/` and register filenames as a backstop).
+  Writes are tmp-file + rename, mode 0600.
+- **Straighten mode** (`path`, default `finance_register.csv`):
+  header-agnostic input (signed Amount or split Debit/Credit,
+  Category or Classification), canonical output
+  `Date,Category,Description,Amount` (+ `Balance` preserved per-row
+  when the source carries one, never recomputed), ISO dates, signed
+  two-decimal amounts (debit negative), HTML entities decoded and
+  whitespace collapsed in description/category, chronological sort.
+  Unparseable rows go to `uploads/<stem>_straightened_review.csv`
+  with a reason — never guessed, never silently dropped. A bank
+  original (e.g. `AccountHistory3.csv`) is preserved; output is
+  `uploads/<stem>_straightened.csv`. Only the Helix-owned
+  `finance_register.csv` rewrites in place.
+- **Append-merge mode** (`append_csv` = the `parse_receipts` REGISTER
+  block): merges into `uploads/finance_register.csv` with
+  exact-duplicate dropping across the seam, so the daily 2-day-window
+  routine re-running never double-appends. The model must never
+  hand-append the register with generic file/shell tools.
+- **Duplicates:** exact duplicates are counted always; dropped by
+  default only for `finance_register.csv` / append-merge. A bank
+  register keeps them unless `dedupe: true` — identical same-day
+  charges can both be real.
+- Nothing here appends into `Financial_Tracker.xlsx` or the bank
+  `AccountHistory3.csv`; that stays a dry run until John blesses it.
 
 ## Install (425.6, R630 — John's step)
 
