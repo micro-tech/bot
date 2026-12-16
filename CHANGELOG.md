@@ -5,12 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
-### Added (durable execution log + crash-resume scan + self-improve trace reader)
+### Added (Wasm tool sandbox prototype — Wasmi, optional feature)
 
-- **Append-only JSONL execution log** (`src/exec_log.rs`, `<runtime_dir>/exec_log.jsonl`): run lifecycle + per-step decision kinds from the agent runtime loop, tool call started/finished from the single `tools::execute` dispatch entry, and sub-agent spawned/finished from the registry. Each record is flushed with `sync_data`; metadata only (names, ids, arg keys, lengths, durations, outcomes — never arg values, results, or prompts; sub-agent task summary is the same 120-char truncation the registry persists). Tool attribution is task-local, so concurrent runs cannot misattribute calls. Rotation at 64 MiB keeps one generation; readers scan an 8 MiB tail.
-- **Crash-resume scan at startup**: starts without matching finishes (unfinished runs with last step, unfinished sub-agents, dangling tool calls) are logged as warnings; a torn final line counts as corrupt, never fatal. Report only — no auto-resume/replay, since a half-finished tool call could double-send or double-write.
-- **Self-improve trace reader** (`src/self_improve/trace_reader.rs`): folds the log into a metadata-only summary embedded in `GET /self_improve/status` as `exec_log`, and derives R3 trace keys (e.g. `exec_log:tool:run_shell:failures`, `exec_log:dangling_tool_calls`) that worker intake accepts like ledger metric keys — only for nonzero signals. Docs in `docs/exec-log.md`.
-- **Tests**: 13 new (append-only round-trip, unfinished scan, torn line, rotation, tail window, arg-keys-never-values, global no-op/write, trace fold/keys/intake).
+- **`src/tools/wasm_sandbox.rs`**: first step toward the WASM target in `docs/sandbox-design.md`. Optional Wasmi 2 host behind `--features wasm-sandbox` (default build links no Wasm runtime; `run_wasm_tool` refuses with `FeatureDisabled`). Guest ABI: exports `memory`, `alloc(len) -> ptr`, `run(ptr, len) -> i64` packed output pointer/length; JSON in, JSON out, host bounds-checks both ranges.
+- **Deny-by-default**: any import (WASI included) is rejected before instantiation and the linker is empty; one fuel budget covers instantiation + `alloc` + `run` (default 10M, exhaustion traps as `OutOfFuel`); store limiter caps linear memory (default 16 MiB, initial and `memory.grow`), instances/memories/tables; module/input/output size caps; `start` sections rejected; fresh store per call.
+- **Not wired in**: no tool-dispatch, skill-eval, or self-deployment path uses it yet; guests are precompiled `.wasm` (skill-source-to-wasm32 pipeline remains separate).
+- **Tests**: WAT fixtures (dev-only `wat` crate) cover computation JSON-in/JSON-out, import denial, fuel exhaustion, memory-grow denial under a one-page cap (and success under a roomy cap), oversized initial memory, invalid module/missing exports, and size caps.
 
 ### Fixed (task 448 - TTS long text chunking)
 
