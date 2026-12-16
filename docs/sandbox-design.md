@@ -116,3 +116,38 @@ through `run_skill_json`, checking the returned JSON. The review gate
 as a substitute for John's merge tap: building the sandbox does not by
 itself enable self-deployment. Enabling self-deployment is a separate
 decision for John, after the sandbox has proven itself in evaluation.
+
+## Wasm prototype (Wasmi, optional feature)
+
+`src/tools/wasm_sandbox.rs` is the first step toward the WASM target
+above. Build it with `cargo build --features wasm-sandbox`; the
+default build links no Wasm runtime and `run_wasm_tool` refuses with
+`FeatureDisabled`. It is not wired into tool dispatch, skill
+evaluation, or self-deployment.
+
+- **Runtime:** Wasmi 2 (pure-Rust interpreter, no JIT), default
+  features off — no WAT text parser, no memory64, no SIMD.
+- **Guest ABI:** exports `memory`, `alloc(len) -> ptr`, and
+  `run(ptr, len) -> i64` packed `(out_ptr << 32) | out_len`. JSON
+  bytes in, JSON bytes out; the host bounds-checks both ranges and
+  parses the output as JSON.
+- **No imports:** any import (WASI included) is rejected before
+  instantiation (`ImportDenied`) and the linker is empty. An
+  allowlist, if ever wanted, is added deliberately per import.
+- **Limits:** one fuel budget covers instantiation + `alloc` + `run`
+  (default 10M); a store limiter caps linear memory (default
+  16 MiB, initial and `memory.grow`), instances, memories, and
+  tables; module/input/output byte caps are checked host-side;
+  `start` sections are rejected; fresh store per call.
+- **Tests** (`cargo test --features wasm-sandbox wasm_sandbox`, WAT
+  fixtures compiled by the dev-only `wat` crate): computation
+  JSON-in/JSON-out, import denial, fuel exhaustion trapping instead
+  of hanging, `memory.grow` past the cap denied (and succeeding
+  under a roomy cap), oversized initial memory failing
+  instantiation, invalid module / missing exports, size caps.
+
+Honest limits: fuel bounds instructions, not wall-clock (module
+validation time is bounded only by the module size cap); it runs
+in-process, so the process sandbox stays the outer layer for
+anything needing OS access; guests are precompiled `.wasm`, and
+compiling skill source to `wasm32` remains the separate pipeline.
