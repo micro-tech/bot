@@ -9,6 +9,28 @@ use std::path::PathBuf;
 use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+/// Install the rustls ring `CryptoProvider` as the process default
+/// (task 449).
+///
+/// This is the ONE place in the tree that calls the deprecated
+/// `rustls::crypto::ring::default_provider()` (deprecated in rustls
+/// 0.23.48: ring has no post-quantum algorithms). Ring stays the
+/// deliberate provider for now — reqwest/axum-server are built
+/// no-provider and lettre/imap pull in aws-lc-rs, so an explicit ring
+/// install is what keeps provider selection deterministic; switching
+/// providers is a separate decision, not a CI fix. The scoped
+/// `#[allow(deprecated)]` here keeps `clippy -- -D warnings` green
+/// without silencing deprecations anywhere else: every caller
+/// (main, embedder, test harnesses) goes through this helper.
+///
+/// Returns `Err` (ignored by idempotent callers) when a provider was
+/// already installed.
+#[allow(deprecated)]
+pub fn install_ring_crypto_provider() -> Result<(), std::sync::Arc<rustls::crypto::CryptoProvider>>
+{
+    rustls::crypto::ring::default_provider().install_default()
+}
+
 /// Task 316: the error-log path is computed once per process. The old
 /// code rebuilt it and ran `create_dir_all` on EVERY log line (the
 /// per-token hot path) — now the directory is created on first use only.
@@ -419,5 +441,22 @@ mod log_batching_tests {
     fn error_log_path_is_stable_across_calls() {
         // Task 316: the path is computed once (no create_dir_all per call).
         assert_eq!(error_log_path(), error_log_path());
+    }
+}
+
+#[cfg(test)]
+mod crypto_provider_tests {
+    use super::*;
+
+    #[test]
+    fn install_ring_crypto_provider_is_idempotent_and_installs() {
+        // Task 449: the single deprecated-call helper. First call in the
+        // process installs (Ok); if another test installed first, Err —
+        // either way a default provider must exist afterwards and a
+        // second call must not panic.
+        let _ = install_ring_crypto_provider();
+        assert!(rustls::crypto::CryptoProvider::get_default().is_some());
+        let _ = install_ring_crypto_provider();
+        assert!(rustls::crypto::CryptoProvider::get_default().is_some());
     }
 }

@@ -662,14 +662,14 @@ pub(crate) async fn call_gemini_direct(
     // (Task 236: call_gemini now meters real tokens internally, so no
     // separate note_api_call here — that would double-count.)
     let mut out = call_gemini(&client, &url, &api_key, prompt, system).await;
-    if let Err(e) = &out {
-        if e.to_string().contains("empty text field") {
-            warn!("Gemini direct empty reply, retrying once with nudge");
-            let nudged = format!(
-                "{prompt}\n\nReply with text now. If you cannot use tools, say so plainly and give your best answer from what you have."
-            );
-            out = call_gemini(&client, &url, &api_key, &nudged, system).await;
-        }
+    if let Err(e) = &out
+        && e.to_string().contains("empty text field")
+    {
+        warn!("Gemini direct empty reply, retrying once with nudge");
+        let nudged = format!(
+            "{prompt}\n\nReply with text now. If you cannot use tools, say so plainly and give your best answer from what you have."
+        );
+        out = call_gemini(&client, &url, &api_key, &nudged, system).await;
     }
     match out {
         Ok(text) => Ok(text),

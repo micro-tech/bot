@@ -328,7 +328,7 @@ fn probe_client() -> Client {
 /// that builds a `reqwest::Client` must call this first.
 #[cfg(test)]
 pub(crate) fn ensure_crypto_provider() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = crate::utils::install_ring_crypto_provider();
 }
 
 // ── health/model probe cache (task 178) ───────────────────────────────────────
