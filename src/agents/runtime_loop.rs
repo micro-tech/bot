@@ -34,7 +34,25 @@ impl<P: Planner> RuntimeLoop<P> {
     }
 
     /// Run one full agent execution cycle.
-    pub async fn run(&mut self, mut state: AgentState) -> AgentState {
+    pub async fn run(&mut self, state: AgentState) -> AgentState {
+        // Durable execution log: run lifecycle + per-step records.
+        // If the process dies mid-run, the startup crash-resume scan
+        // finds this run unfinished with its last step and any
+        // dangling tool call. scoped_run attributes tool calls made
+        // through tools::execute to this run (task-local, so
+        // concurrent runs cannot misattribute each other's calls).
+        let run_id = crate::exec_log::new_run_id();
+        crate::exec_log::log_run_started(&run_id, "runtime_loop", self.max_steps);
+        let state = crate::exec_log::scoped_run(run_id.clone(), self.run_inner(state)).await;
+        crate::exec_log::log_run_finished(
+            &run_id,
+            if state.halted { "halted" } else { "completed" },
+            state.step_count,
+        );
+        state
+    }
+
+    async fn run_inner(&mut self, mut state: AgentState) -> AgentState {
         info!(
             "[Runtime] Starting agent run (max_steps={})",
             self.max_steps
@@ -100,6 +118,21 @@ impl<P: Planner> RuntimeLoop<P> {
                         );
                     }
                 }
+            }
+
+            // Exec log step record: decision kind only, never text.
+            if let Some(run_id) = crate::exec_log::current_run() {
+                crate::exec_log::log_step(
+                    &run_id,
+                    state.step_count,
+                    match &decision {
+                        PlannerOutput::ToolCall { .. } => "tool_call",
+                        PlannerOutput::LLMCall { .. } => "llm_call",
+                        PlannerOutput::FinalAnswer { .. } => "final_answer",
+                        PlannerOutput::Error { .. } => "error",
+                        PlannerOutput::Replan { .. } => "replan",
+                    },
+                );
             }
 
             // Convert PlannerOutput into runtime action

@@ -328,7 +328,7 @@ fn probe_client() -> Client {
 /// that builds a `reqwest::Client` must call this first.
 #[cfg(test)]
 pub(crate) fn ensure_crypto_provider() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = crate::utils::install_ring_crypto_provider();
 }
 
 // ── health/model probe cache (task 178) ───────────────────────────────────────
@@ -1455,8 +1455,11 @@ pub mod tools {
         messages.push(json!({"role": "user", "content": prompt}));
 
         // Guard against infinite tool-call loops (e.g. a badly behaved model)
-        let max_tool_rounds = 10usize;
+        let max_tool_rounds = crate::io::ollama::llm_impl::DEFAULT_MAX_TOOL_ROUNDS;
         let mut tool_rounds = 0usize;
+        let mut force_final = false;
+        let mut last_sig = String::new();
+        let mut repeat_count = 0usize;
 
         // Task 238: streaming enabled once, outside the loop (avoids
         // borrow-across-iterations issues with the callback).
@@ -1474,7 +1477,14 @@ pub mod tools {
             // backoff (H3, task 372). 429/503/5xx retry (honouring
             // Retry-After); other 4xx fail fast. The body is only read for
             // a fatal status, so a retryable response is dropped unparsed.
-            let request_body = chat_request_json_for(kind, model, &messages, &tools, stream);
+            let empty_tools = json!([]);
+            let request_body = chat_request_json_for(
+                kind,
+                model,
+                &messages,
+                if force_final { &empty_tools } else { &tools },
+                stream,
+            );
             let policy = crate::io::retry::RetryPolicy::default();
             let client_owned: reqwest::Client = (*client).clone();
             let api_key_owned = api_key.clone();
@@ -1575,12 +1585,28 @@ pub mod tools {
             let msg = &parsed["message"];
             messages.push(msg.clone());
 
-            if let Some(tool_calls) = msg["tool_calls"].as_array() {
+            if let Some(tool_calls) = msg["tool_calls"].as_array().filter(|a| !a.is_empty()) {
                 tool_rounds += 1;
-                if tool_rounds > max_tool_rounds {
-                    return Err(
-                        format!("{} tool-call loop exceeded safety limit", kind.label()).into(),
-                    );
+                let sig = serde_json::to_string(tool_calls).unwrap_or_default();
+                if sig == last_sig {
+                    repeat_count += 1;
+                } else {
+                    repeat_count = 1;
+                    last_sig = sig;
+                }
+                if force_final {
+                    return Err(format!(
+                        "{} tool-call loop exceeded safety limit (rounds_used={} max={})",
+                        kind.label(),
+                        tool_rounds,
+                        max_tool_rounds
+                    )
+                    .into());
+                }
+                if tool_rounds > max_tool_rounds || repeat_count >= 3 {
+                    force_final = true;
+                    messages.push(json!({"role":"user","content":"Stop calling tools. You have used your tool budget or are repeating calls. Give your final answer now from the tool results above; state plainly anything you could not finish."}));
+                    continue;
                 }
 
                 for tool in tool_calls {

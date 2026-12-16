@@ -17,6 +17,7 @@ mod config;
 mod cpu;
 mod cron;
 mod emotion; // task 446
+mod exec_log; // durable execution log (append-only JSONL + crash-resume scan)
 mod hooks;
 mod hy_evo;
 mod io;
@@ -82,8 +83,8 @@ async fn main() {
 
     // Permanently fix rustls CryptoProvider (ring) at the absolute earliest point.
     // This resolves conflicts caused by lettre + imap pulling in aws-lc-rs.
-    rustls::crypto::ring::default_provider()
-        .install_default()
+    // Task 449: the deprecated ring call lives in one helper (utils).
+    crate::utils::install_ring_crypto_provider()
         .expect("Failed to install global rustls crypto provider (ring)");
 
     run_helix().await;
@@ -1032,6 +1033,44 @@ async fn run_helix() {
             log::error!("subagent_registry: persisted registry corrupt, starting empty");
         }
         _ => {}
+    }
+    // Durable execution log: append-only JSONL under the runtime dir
+    // (runs/steps/tool calls/sub-agent lifecycle). Scan before any
+    // new work starts: starts without finishes are what a crash left
+    // behind. Report only — never auto-resume/replay (a half-done
+    // tool call could double-send or double-write); John decides.
+    crate::exec_log::set_runtime_dir(rt_dir.clone());
+    let scan = crate::exec_log::scan_unfinished_at(&crate::exec_log::log_path(&rt_dir));
+    if scan.is_clean() && scan.corrupt_lines == 0 {
+        log::info!("{}", scan.summary_line());
+    } else {
+        log::warn!("{}", scan.summary_line());
+        for run in &scan.runs {
+            log::warn!(
+                "exec_log: unfinished run {} source={:?} last_step={:?} tools {}/{}",
+                run.run_id,
+                run.source,
+                run.last_step,
+                run.tool_calls_finished,
+                run.tool_calls_started
+            );
+        }
+        for sub in &scan.subagents {
+            log::warn!(
+                "exec_log: unfinished sub-agent {} backend={:?} task={:?}",
+                sub.subagent_id,
+                sub.backend,
+                sub.task_summary
+            );
+        }
+        for call in &scan.dangling_tool_calls {
+            log::warn!(
+                "exec_log: dangling tool call {} tool={:?} run={:?}",
+                call.call_id,
+                call.tool,
+                call.run_id
+            );
+        }
     }
     // Task 233: initial self-authoring — if agent.md is missing and the
     // operator opted in, Helix drafts its own persona in the background.

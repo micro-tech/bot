@@ -91,6 +91,31 @@ const MONTHS_ABBR: [&str; 12] = [
 /// Port of `receipt_ingest.parse_date` (which defers to
 /// `nightly_balance.parse_date` first, then its own format list).
 pub fn parse_date(raw: &str) -> Option<NaiveDate> {
+    let raw_owned;
+    let raw = if raw.len() > 3 && raw.as_bytes().get(3) == Some(&b' ') {
+        let full = match &raw[..3] {
+            "Jan" => "January",
+            "Feb" => "February",
+            "Mar" => "March",
+            "Apr" => "April",
+            "Jun" => "June",
+            "Jul" => "July",
+            "Aug" => "August",
+            "Sep" => "September",
+            "Oct" => "October",
+            "Nov" => "November",
+            "Dec" => "December",
+            _ => "",
+        };
+        if full.is_empty() {
+            raw
+        } else {
+            raw_owned = format!("{}{}", full, &raw[3..]);
+            &raw_owned
+        }
+    } else {
+        raw
+    };
     let mut s = raw.trim().to_string();
     if s.is_empty() {
         return None;
@@ -263,9 +288,9 @@ fn res() -> &'static Res {
         decline: Regex::new(r"\$([0-9,]+\.[0-9]{2}) charge at (.+?) was declined on your")
             .unwrap(),
         refund: Regex::new(r"\$([0-9,]+\.[0-9]{2}) was refunded by (.+?) on your").unwrap(),
-        stripe_receipt: Regex::new(r"Receipt from (.+?) \[#([^\]]+)\]").unwrap(),
-        stripe_paid: Regex::new(r"Amount paid\s*\$([0-9,]+\.[0-9]{2})").unwrap(),
-        stripe_date: Regex::new(r"Date paid\s+([A-Z][a-z]+ \d{1,2}, \d{4})").unwrap(),
+        stripe_receipt: Regex::new(r"(?i)receipt from (.+?)(?:\s*\[#([^\]]+)\]|\s*$|\s*\n)").unwrap(),
+        stripe_paid: Regex::new(r"(?i)(?:amount paid|total paid|paid)\s*:?\s*(?:USD\s*)?\$([0-9,]+\.[0-9]{2})").unwrap(),
+        stripe_date: Regex::new(r"(?i)date paid\s*:?\s+([A-Z][a-z]{2,8}\.? \d{1,2}, \d{4}|\d{4}-\d{2}-\d{2})").unwrap(),
         consumers_posted: Regex::new(
             r"in the amount of \$([0-9,]+\.[0-9]{2}) has been applied on ([A-Z][a-z]+ \d{1,2}, \d{4})",
         )
@@ -322,7 +347,7 @@ impl ReceiptRow {
 }
 
 /// Minimal CSV quoting: quote fields containing a comma, quote, or newline.
-fn csv_escape(field: &str) -> String {
+pub(crate) fn csv_escape(field: &str) -> String {
     if field.contains(',') || field.contains('"') || field.contains('\n') {
         format!("\"{}\"", field.replace('"', "\"\""))
     } else {
@@ -544,7 +569,10 @@ fn parse_privacy(
             )),
         );
     }
-    if subj.starts_with("We just processed a payment") {
+    if subj.starts_with("We just processed a payment")
+        || subj.to_lowercase().contains("summary")
+        || body.contains("Amount paid to Privacy.com")
+    {
         return parse_privacy_settled(msg, body, msg_date);
     }
     if subj.starts_with("Woo! You've got a refund") {
@@ -641,6 +669,28 @@ fn parse_privacy_settled(
         }
     }
     if rows.is_empty() {
+        // Summary variant: "Nov 25  GROK XAI  $23.46" inline rows.
+        let inline =
+            Regex::new(r"(?m)^([A-Z][a-z]{2,8} \d{1,2})\s{2,}(.+?)\s{2,}\$([0-9,]+\.[0-9]{2})$")
+                .unwrap();
+        for c in inline.captures_iter(body) {
+            if let (Some(d), Some(a)) = (
+                month_day_to_date(&c[1], msg_date)
+                    .or_else(|| parse_date(&format!("{} {}", &c[1], msg_date.format("%Y")))),
+                parse_money(&c[3]),
+            ) {
+                rows.push(row(
+                    msg,
+                    d,
+                    c[2].trim(),
+                    format!("{} (Privacy settled)", c[2].trim()),
+                    -a,
+                    "privacy_settled",
+                ));
+            }
+        }
+    }
+    if rows.is_empty() {
         return (
             vec![],
             Some(review(
@@ -694,7 +744,10 @@ fn parse_stripe(
     let m = res().stripe_receipt.captures(body);
     let paid = res().stripe_paid.captures(body);
     let when = res().stripe_date.captures(body);
-    let (Some(m), Some(paid), Some(when)) = (m, paid, when) else {
+    let subj = msg.get("subject").and_then(|s| s.as_str()).unwrap_or("");
+    let subj_vendor = res().stripe_receipt.captures(subj);
+    let m = m.or(subj_vendor);
+    let (Some(m), Some(paid)) = (m, paid) else {
         return (
             vec![],
             Some(review(
@@ -704,14 +757,17 @@ fn parse_stripe(
             )),
         );
     };
-    let txn_date = parse_date(&when[1]).unwrap_or(msg_date);
+    let txn_date = when.and_then(|w| parse_date(&w[1])).unwrap_or(msg_date);
     let amt = parse_money(&paid[1]).unwrap_or(0.0);
     let raw = m[1].trim();
     let r = row(
         msg,
         txn_date,
         raw,
-        format!("{} receipt #{}", categorize(raw).0, &m[2]),
+        match m.get(2) {
+            Some(n) => format!("{} receipt #{}", categorize(raw).0, n.as_str()),
+            None => format!("{} receipt", categorize(raw).0),
+        },
         -amt.abs(),
         "stripe_receipt",
     );
@@ -896,10 +952,12 @@ pub fn parse_message(msg: &Value) -> (Vec<ReceiptRow>, Option<ReviewItem>) {
     let sender = sender(msg);
     let subj = msg.get("subject").and_then(|s| s.as_str()).unwrap_or("");
     let msg_date = msg_date(msg);
-    if sender == "support@privacy.com" {
+    if sender.contains("privacy.com") {
         return parse_privacy(msg, &body, msg_date);
     }
-    if sender.contains("stripe.com") && subj.to_lowercase().contains("receipt") {
+    if (sender.contains("stripe.com") || body.to_lowercase().contains("receipt from"))
+        && subj.to_lowercase().contains("receipt")
+    {
         return parse_stripe(msg, &body, msg_date);
     }
     if sender == "noreply@alerts.consumersenergy.com" {
@@ -1462,5 +1520,22 @@ mod tests {
         assert_eq!(out.rows[0].date, date);
         let reasons: Vec<&str> = out.reviews.iter().map(|r| r.reason.as_str()).collect();
         assert_eq!(reasons, vec!["authorization_settled"]);
+    }
+    #[test]
+    fn privacy_summary_inline_rows_parse() {
+        let msg = json!({"id":"p1","from":"notifications@privacy.com","subject":"Your Privacy.com summary","date":"2026-12-01","body_text":"November 25  GROK XAI  $23.46\nAmount paid to Privacy.com:\n$23.46\n"});
+        let (rows, review) = parse_message(&msg);
+        assert!(review.is_none(), "{review:?}");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].amount, -23.46);
+    }
+    #[test]
+    fn stripe_xai_variant_parses() {
+        let msg = json!({"id":"s1","from":"invoice+statements@stripe.com","subject":"Your receipt from xAI","date":"2026-12-02","body_text":"Receipt from xAI\nAmount paid: $30.00\nDate paid Dec 1, 2026\n"});
+        let (rows, review) = parse_message(&msg);
+        assert!(review.is_none(), "{review:?}");
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].amount, -30.0);
+        assert_eq!(rows[0].date.format("%Y-%m-%d").to_string(), "2026-12-01");
     }
 }
