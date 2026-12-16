@@ -5,6 +5,10 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
+### Fixed (task 449 - CI clippy red on deprecated rustls ring provider)
+
+- **One helper owns the deprecated call**: rustls 0.23.48 deprecated `ring::default_provider()` (no post-quantum support), which failed `clippy -- -D warnings` on both CI OSes at 5 call sites. All five (main, Ollama embedder, ollama + okf test harnesses, okf self-fetch integration test) now go through `utils::install_ring_crypto_provider()`, the single site carrying a scoped `#[allow(deprecated)]`. Ring stays the deliberate provider (reqwest/axum-server are no-provider, lettre/imap pull aws-lc-rs); switching providers is a separate decision. No behavior change. Also collapses the nested `if let` in the Gemini empty-reply nudge (task 118) that clippy 1.100 flags as `collapsible_if` — the second error keeping CI red.
+
 ### Fixed (task 448 - TTS long text chunking)
 
 - **Speak no longer fails over 2000 chars**: voice client chunks at sentence boundaries (max 2000 per request), synthesizes sequentially, merges WAV data payloads, no truncation. Endpoint total cap 20000 chars.

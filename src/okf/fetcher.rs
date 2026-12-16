@@ -264,7 +264,7 @@ mod tests {
     fn ensure_crypto_provider() {
         static ONCE: std::sync::Once = std::sync::Once::new();
         ONCE.call_once(|| {
-            let _ = rustls::crypto::ring::default_provider().install_default();
+            let _ = crate::utils::install_ring_crypto_provider();
         });
     }
 

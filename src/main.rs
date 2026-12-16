@@ -82,8 +82,8 @@ async fn main() {
 
     // Permanently fix rustls CryptoProvider (ring) at the absolute earliest point.
     // This resolves conflicts caused by lettre + imap pulling in aws-lc-rs.
-    rustls::crypto::ring::default_provider()
-        .install_default()
+    // Task 449: the deprecated ring call lives in one helper (utils).
+    crate::utils::install_ring_crypto_provider()
         .expect("Failed to install global rustls crypto provider (ring)");
 
     run_helix().await;
