@@ -11890,7 +11890,7 @@
       "id": 449,
       "title": "Fix rustls deprecated default_provider warnings breaking CI clippy -D warnings (both OSes)",
       "description": "Quartermaster 2026-12-12: PreRelese tip e647593 CI failed ALL jobs (ubuntu 1m43s, windows 3m24s, Gmail 2026-12-11 22:54 EST); prior tip 2804579 ubuntu succeeded, windows failed (known task 423). Cause reproduced locally: commit 463a62c bumped rustls 0.23.46 to 0.23.49, which deprecates rustls::crypto::ring::default_provider (no post-quantum support). cargo check/build exit 0 with the new warning; cargo clippy --all-targets -- -D warnings exit 101; cargo fmt --check clean; cargo test 2118/0/15 green. Ruled out: fmt, test failures, task 423 windows-only pattern (ubuntu now fails too).",
-      "status": "pending",
+      "status": "done",
       "dependencies": [],
       "priority": "high",
       "details": "Surveyor 1 plan 2026-12-12: ~/workspace/goals/nightly-quartermaster-run/hidden_files/surveyor-task449-plan.md. Verified in vendored rustls-0.23.49 source: ring::default_provider deprecated since 0.23.48 (no post-quantum KEX) and is the ONLY ring CryptoProvider constructor; manual assembly impossible externally (private Ring SecureRandom/KeyProvider impls + private SUPPORTED_SIG_ALGS); rustls itself uses scoped allow(deprecated) for this call in CryptoProvider::from_crate_features. Fix: ONE shared helper install_ring_crypto_provider() in src/utils.rs (declared in both lib.rs and main.rs module trees, unlike a lib.rs helper) carrying the single scoped allow(deprecated) + justification, returning Result<(), Arc<CryptoProvider>> so callers keep failure policy. Rewire four sites semantics-unchanged: src/main.rs:85 (expect stays fatal), src/memory/vector.rs:87 (let _ =), src/okf/fetcher.rs:267 (cfg(test) Once helper delegates), src/io/ollama/mod.rs:331 (cfg(test) ensure_crypto_provider body delegates, ~20 callers untouched). Acceptance: grep ring::default_provider in src/ = exactly one hit (utils.rs); clippy -D warnings 101 -> 0; fmt clean; cargo test 2118/0/15 baseline; validator green; CI ubuntu green, windows red only task 423. Provider switch to aws-lc-rs (PQ) is John's separate decision, NOT this task; pinning rustls 0.23.47 and hand-assembled provider rejected in plan.",
@@ -11898,17 +11898,17 @@
       "subtasks": [
         {
           "id": "449.1",
-          "status": "pending",
+          "status": "done",
           "title": "Error checking: helper in src/utils.rs returns install Result; main.rs expect stays fatal, other three sites keep let _ = double-install tolerance; grep ring::default_provider = one hit"
         },
         {
           "id": "449.2",
-          "status": "pending",
+          "status": "done",
           "title": "Cargo test coverage: full suite plus clippy -D warnings as the red-to-green loop"
         },
         {
           "id": "449.3",
-          "status": "pending",
+          "status": "done",
           "title": "Documentation: CHANGELOG entry, task entry, note provider choice in Cargo.toml comment if it changes"
         }
       ]
@@ -11927,6 +11927,21 @@
         {"id": "448.2", "status": "done", "title": "Cargo test coverage: chunk boundaries, unicode hard split, WAV merge, endpoint cap"},
         {"id": "448.3", "status": "done", "title": "Documentation: CHANGELOG and task entry"},
         {"id": "448.4", "status": "pending", "title": "Live drill on R630: long desktop reply speak plays without 2000 char failure"}
+      ]
+    },
+    {
+      "id": 450,
+      "title": "Resolve merge-conflict markers in example.config.toml; remove uncommented [support] auto_send = true",
+      "description": "Quartermaster 2026-12-16: example.config.toml lines 137-152 at PreRelese 3b3ebbf (merged locally 561d690) contain unresolved conflict markers (<<<<<<< HEAD:example.config.toml / ======= / >>>>>>> 724249c:config.toml), so the shipped example is invalid TOML. Below the markers, lines 151-152 carry a live uncommented [support] auto_send = true, contradicting the commented default auto_send = false at line 147 and the standing auto-send-off decision: anyone copying the example gets support auto-send ON. Build/tests/clippy all green (2199/0/15, clippy -D warnings exit 0) because nothing parses example.config.toml in the suite; CI ubuntu green, windows red only known task 423.",
+      "status": "pending",
+      "dependencies": [],
+      "priority": "high",
+      "details": "Fix: keep the commented [support] documentation block (lines 139-147), delete the conflict markers and the live [support] auto_send = true stanza (lines 151-152), so the example stays all-commented defaults. Ruled out: not a code/test failure, not task 423/449. Add a guard so it cannot recur silently: a test (or CI step) that parses example.config.toml as TOML and/or greps tracked config/docs for conflict markers. Verify the R630 live config.toml separately with John - this task only fixes the repo example, never the live config.",
+      "testStrategy": "example.config.toml parses as valid TOML; grep for conflict markers in tracked files = 0 hits; no uncommented auto_send in the example; cargo test + clippy -D warnings stay green; new guard test fails on a deliberately conflicted fixture.",
+      "subtasks": [
+        {"id": "450.1", "status": "pending", "title": "Remove conflict markers + live [support] auto_send = true from example.config.toml, keep commented docs"},
+        {"id": "450.2", "status": "pending", "title": "Guard: test/CI check that example.config.toml parses and tracked files carry no conflict markers"},
+        {"id": "450.3", "status": "pending", "title": "Documentation: CHANGELOG entry; confirm with John that R630 live config auto_send state is as intended"}
       ]
     }
 
