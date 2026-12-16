@@ -118,10 +118,25 @@ russh = { version = "0.66.1", default-features = false, features = ["aws-lc-rs"]
 rand_core = "0.10.1"
 getrandom = "0.4.4"
 
+# Wasm tool sandbox prototype (src/tools/wasm_sandbox.rs). Optional so the
+# default build carries no Wasm runtime: enable with --features wasm-sandbox.
+# Wasmi is a pure-Rust interpreter (no JIT, no native codegen), which keeps
+# the Windows/R630 builds simple; fuel metering bounds guest CPU.
+# No default features: drops the WAT text parser (guests arrive as .wasm
+# binaries), memory64 (the ABI is i32 pointers) and SIMD.
+wasmi = { version = "2", optional = true, default-features = false, features = [
+    "std",
+    "validate",
+    "stable",
+    "auto-dispatch",
+] }
+
 [features]
 default = []
 # Enable real SSH remote scanning (pulls ssh2 + libssh2-sys + openssl-sys)
 ssh = ["dep:ssh2"]
+# Enable the Wasmi-based Wasm tool sandbox prototype.
+wasm-sandbox = ["dep:wasmi"]
 
 [[bin]]
 name = "installer"
@@ -138,3 +153,6 @@ mockito = "1.7.2"
 # /ws endpoint over a live socket instead of asserting on internals.
 # 0.29 is the version already in Cargo.lock (via axum), so no new crates.
 tokio-tungstenite = "0.30.0"
+# Compiles the WAT guest fixtures in the wasm_sandbox tests to Wasm bytes.
+# Dev-only: production modules arrive as precompiled .wasm, never WAT text.
+wat = "1"

@@ -17,6 +17,10 @@ pub mod shell_security;
 pub mod shell_tool;
 pub mod subagent_tool;
 pub mod system_tools;
+// Wasm tool sandbox prototype: optional Wasmi host, no imports, fuel +
+// memory limits, JSON-in/out ABI. Not wired into dispatch below yet;
+// without --features wasm-sandbox it is a refusing stub.
+pub mod wasm_sandbox;
 
 use serde_json::Value;
 use std::sync::OnceLock;

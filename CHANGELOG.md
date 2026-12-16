@@ -5,9 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
-### Fixed (task 449 - CI clippy red on deprecated rustls ring provider)
+### Added (Wasm tool sandbox prototype — Wasmi, optional feature)
 
-- **One helper owns the deprecated call**: rustls 0.23.48 deprecated `ring::default_provider()` (no post-quantum support), which failed `clippy -- -D warnings` on both CI OSes at 5 call sites. All five (main, Ollama embedder, ollama + okf test harnesses, okf self-fetch integration test) now go through `utils::install_ring_crypto_provider()`, the single site carrying a scoped `#[allow(deprecated)]`. Ring stays the deliberate provider (reqwest/axum-server are no-provider, lettre/imap pull aws-lc-rs); switching providers is a separate decision. No behavior change. Also collapses the nested `if let` in the Gemini empty-reply nudge (task 118) that clippy 1.100 flags as `collapsible_if` — the second error keeping CI red.
+- **`src/tools/wasm_sandbox.rs`**: first step toward the WASM target in `docs/sandbox-design.md`. Optional Wasmi 2 host behind `--features wasm-sandbox` (default build links no Wasm runtime; `run_wasm_tool` refuses with `FeatureDisabled`). Guest ABI: exports `memory`, `alloc(len) -> ptr`, `run(ptr, len) -> i64` packed output pointer/length; JSON in, JSON out, host bounds-checks both ranges.
+- **Deny-by-default**: any import (WASI included) is rejected before instantiation and the linker is empty; one fuel budget covers instantiation + `alloc` + `run` (default 10M, exhaustion traps as `OutOfFuel`); store limiter caps linear memory (default 16 MiB, initial and `memory.grow`), instances/memories/tables; module/input/output size caps; `start` sections rejected; fresh store per call.
+- **Not wired in**: no tool-dispatch, skill-eval, or self-deployment path uses it yet; guests are precompiled `.wasm` (skill-source-to-wasm32 pipeline remains separate).
+- **Tests**: WAT fixtures (dev-only `wat` crate) cover computation JSON-in/JSON-out, import denial, fuel exhaustion, memory-grow denial under a one-page cap (and success under a roomy cap), oversized initial memory, invalid module/missing exports, and size caps.
 
 ### Fixed (task 448 - TTS long text chunking)
 
