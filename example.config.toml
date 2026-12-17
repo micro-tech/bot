@@ -228,3 +228,14 @@ auto_send = true
 # screenshot_max_bytes = 512000  # warn-only cap on returned screenshots
 # allowed_hosts = ["google.com", "localhost", "127.0.0.1"]  # navigation allowlist (exact or subdomain); other hosts need your confirmation
 # gmail_token_path = ""      # e.g. "~/.config/google-mcp/token.json" (empty = default)
+
+# ── Canary tripwire watcher ──────────────────────────────────────────
+# Helix hosts the canary ping server; opening a canary file posts a
+# CANARY HIT alert to the hub room. Generate files with the standalone
+# canary tool (micro-tech/canary), copy canaries.jsonl to
+# <runtime>/canary/canaries.jsonl. See docs/canary.md.
+# [canary]
+# enabled = true
+# bind = "0.0.0.0:8788"
+# hub_room = "general"
+# cooldown_secs = 60
