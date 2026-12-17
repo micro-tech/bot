@@ -11941,7 +11941,25 @@
       "subtasks": [
         {"id": "450.1", "status": "pending", "title": "Remove conflict markers + live [support] auto_send = true from example.config.toml, keep commented docs"},
         {"id": "450.2", "status": "pending", "title": "Guard: test/CI check that example.config.toml parses and tracked files carry no conflict markers"},
-        {"id": "450.3", "status": "pending", "title": "Documentation: CHANGELOG entry; confirm with John that R630 live config auto_send state is as intended"}
+        {"id": "450.3", "status": "pending", "title": "Documentation: CHANGELOG entry; confirm with John that R630 live config auto_send state is as intended"},
+        {"id": "450.4", "status": "pending", "title": "Error checking: guard fails loudly on conflict markers / invalid TOML / live auto_send=true in the example"},
+        {"id": "450.5", "status": "pending", "title": "Cargo test coverage: guard test parses example.config.toml and pins auto_send=false; full suite + clippy green"}
+      ]
+    },
+    {
+      "id": 451,
+      "title": "Fix clippy collapsible_if in canary_watch.rs breaking CI on both OSes (PR #124)",
+      "description": "Quartermaster 2026-12-17: Helix PreRelese 398ea75 (PR #124 canary merge, e41e3de) fails CI all jobs (Gmail Run failed 2026-12-16 20:16 EST; PR run same). Local repro at merged c403354: cargo check + build warning-free, cargo test 2208 passed / 1 failed (task_list_is_clean, task 450 mandatory subtasks - fixed same night) / 14 ignored, but cargo clippy --all-targets -- -D warnings exit 101: clippy::collapsible_if at src/canary_watch.rs:243-247 (nested if let split_once + if eq_ignore_ascii_case user-agent). Ubuntu was green at 3b3ebbf before canary, so this is the new root cause, not known Windows task 423. Ruled out: not quota (probe OK), not test regression (canary tests pass), not 449 (rustls, done) / 450 (example config).",
+      "status": "pending",
+      "dependencies": [],
+      "priority": "high",
+      "details": "Fix: collapse the nested if per clippy suggestion (if let Some((k, v)) = line.split_once(':') && k.eq_ignore_ascii_case(\"user-agent\")), matching let-chain style elsewhere. One-site change in src/canary_watch.rs only. Verify clippy --all-targets -D warnings exit 0 (it stopped at lib target, so confirm no further lints hide behind it in bin/test targets), cargo test green incl. canary_watch tests, then CI ubuntu green again (windows may stay red on known task 423 only). Ship as feature branch + PR against PreRelese; push/PR await John's approval. Note the public-bounce branch ranger-canary-public-bounce (local, unpushed) touches canary code too - rebase/conflict-check it against this fix before it ships.",
+      "testStrategy": "cargo clippy --all-targets -- -D warnings exit 0; cargo test full suite green (baseline 2208+ passed, task_list_is_clean included); CI final PreRelese run ubuntu succeeds.",
+      "subtasks": [
+        {"id": "451.1", "status": "pending", "title": "Collapse nested if at src/canary_watch.rs:243 per clippy::collapsible_if"},
+        {"id": "451.2", "status": "pending", "title": "Error checking: clippy --all-targets -D warnings clean past the lib target (no hidden lints in bin/test targets)"},
+        {"id": "451.3", "status": "pending", "title": "Cargo test coverage: full cargo test green incl. canary_watch + validate_task_list; CI ubuntu green"},
+        {"id": "451.4", "status": "pending", "title": "Documentation: CHANGELOG entry; rebase-check ranger-canary-public-bounce against the fix"}
       ]
     }
 
