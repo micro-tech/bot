@@ -7,6 +7,7 @@ pub mod agents;
 pub mod bayesian;
 pub mod browser_install;
 pub mod bus;
+pub mod canary_watch; // canary tripwire watcher + hub alerts
 pub mod chat_command; // task 295: chat-hub command loop (read-only diagnostics)
 pub mod chat_history;
 pub mod chat_mcp_install; // task 295: chat-mcp installer hook (binary + config + [[mcp.servers]] block)

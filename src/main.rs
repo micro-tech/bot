@@ -10,6 +10,7 @@ mod acp;
 mod agents;
 mod bayesian;
 mod bus;
+mod canary_watch; // canary tripwire watcher + hub alerts
 mod chat_command; // task 295: chat-hub command loop (read-only diagnostics)
 mod chat_history;
 mod cobblejr; // task 426: Cobble-jr as a fourth backend via hub dispatch (v1+v2)
@@ -1014,6 +1015,11 @@ async fn run_helix() {
     // Task 256: support-watch state, drafts, and playbook resolve under the
     // runtime dir too.
     crate::support_watch::set_runtime_dir(rt_dir.clone());
+    // Canary tripwire watcher: ping server on the R630 + hub alerts.
+    crate::canary_watch::spawn(
+        crate::config::canary::CanaryConfig::load_from_toml(&config_str),
+        rt_dir.clone(),
+    );
     // Task 279/281: the self-improve ledger, proposals, worktrees, and
     // queue resolve under the runtime dir too (the status endpoint and
     // the kill-switch stop file read this global; the CPU handler uses
