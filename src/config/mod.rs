@@ -1,6 +1,7 @@
 pub mod acp;
 pub mod artifacts; // task 340: [artifacts] retention config
 pub mod browser;
+pub mod canary; // [canary] tripwire watcher config
 pub mod emotion; // task 446: [emotion] bubble hook config
 pub mod manifest;
 pub mod mcp;

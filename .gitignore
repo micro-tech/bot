@@ -86,3 +86,6 @@ finance_register.csv
 *_straightened.csv
 *_straightened_review.csv
 AccountHistory*.csv
+
+# Canary registry + alerts (runtime, tokens are secrets)
+canary/
