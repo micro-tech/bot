@@ -281,8 +281,89 @@ pub fn list_defined_agents_in(dir: &Path) -> Vec<DefinedAgent> {
     out
 }
 
+/// John's military roster names for built-in roles: (old default, new).
+pub fn canonical_agent_name(role: &str) -> Option<(&'static str, &'static str)> {
+    match role {
+        "loop-drafter" => Some(("Loop Drafter", "Private Lance")),
+        "chat-task-read" => Some(("Chat Task Read", "Corporal Vera")),
+        "loop-worker" => Some(("Loop Worker", "Sergeant Trace")),
+        _ => None,
+    }
+}
+
+/// Rename only the old default name line / heading; any user-chosen name
+/// or other edit is preserved untouched. None = nothing to rename.
+pub fn rename_default_agent_name(role: &str, text: &str) -> Option<String> {
+    let (old, new) = canonical_agent_name(role)?;
+    let mut changed = false;
+    let out: Vec<String> = text
+        .lines()
+        .map(|line| {
+            let t = line.trim();
+            if t == format!("name: \"{old}\"") || t == format!("name: {old}") {
+                changed = true;
+                format!("name: \"{new}\"")
+            } else if t == format!("# {old}") {
+                changed = true;
+                format!("# {new}")
+            } else {
+                line.to_string()
+            }
+        })
+        .collect();
+    if changed {
+        Some(out.join("\n") + if text.ends_with('\n') { "\n" } else { "" })
+    } else {
+        None
+    }
+}
+
+const SHIPPED_PERSONAS: &[(&str, &str)] = &[
+    ("colonel-rook", include_str!("../agents/colonel-rook.md")),
+    (
+        "corporal-radar",
+        include_str!("../agents/corporal-radar.md"),
+    ),
+];
+
+/// Seed shipped personas (Rook, Radar) into the runtime agents dir,
+/// never overwriting, and migrate old default names on seeded copies
+/// (rename only exact old name/heading lines; user edits preserved).
+pub fn ensure_shipped_personas_in(dir: &Path) {
+    let agents = dir.join("agents");
+    for (role, content) in SHIPPED_PERSONAS {
+        let path = agents.join(format!("{role}.md"));
+        if !path.exists()
+            && !pending_path(&path).exists()
+            && std::fs::create_dir_all(&agents).is_ok()
+        {
+            use std::io::Write;
+            if let Ok(mut f) = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)
+            {
+                let _ = f.write_all(content.as_bytes());
+            }
+        }
+    }
+    for role in ["loop-drafter", "loop-worker"] {
+        let path = agents.join(format!("{role}.md"));
+        if pending_path(&path).exists() {
+            continue;
+        }
+        if let Ok(text) = std::fs::read_to_string(&path)
+            && let Some(renamed) = rename_default_agent_name(role, &text)
+            && rotate_backups(&path).is_ok()
+        {
+            let _ = std::fs::write(&path, renamed);
+        }
+    }
+}
+
 /// Defined agents in the live persona dir (see `list_defined_agents_in`).
 pub fn list_defined_agents() -> Vec<DefinedAgent> {
+    ensure_shipped_personas_in(&persona_dir());
     list_defined_agents_in(&persona_dir())
 }
 
@@ -671,7 +752,11 @@ pub fn upgrade_persona_text(role: &str, text: &str) -> Option<String> {
     }
     let stem = sanitize_role(role)?;
     let (body, tools) = split_frontmatter(text);
-    let name = defined_agent_name(&stem, text);
+    let found = defined_agent_name(&stem, text);
+    let name = match canonical_agent_name(&stem) {
+        Some((old, new)) if found == old => new.to_string(),
+        _ => found,
+    };
     let p = upgrade_profile(&stem);
     let tools_line = match &tools {
         Some(list) => list.join(", "),
@@ -774,8 +859,12 @@ pub fn upgrade_defined_agent_in(dir: &Path, role: &str) -> Result<PersonaUpgrade
     }
     let text = std::fs::read_to_string(&path)
         .map_err(|_| format!("no defined agent persona at {}", path.display()))?;
-    let Some(upgraded) = upgrade_persona_text(&stem, &text) else {
-        return Ok(PersonaUpgrade::AlreadyCurrent(path));
+    let upgraded = match upgrade_persona_text(&stem, &text) {
+        Some(u) => rename_default_agent_name(&stem, &u).unwrap_or(u),
+        None => match rename_default_agent_name(&stem, &text) {
+            Some(r) => r,
+            None => return Ok(PersonaUpgrade::AlreadyCurrent(path)),
+        },
     };
     if upgraded.len() > 16_384 {
         return Err("upgraded persona over 16384-byte cap; refusing".to_string());
@@ -1387,6 +1476,50 @@ mod tests {
         assert!(dir.join("agents/colonel-rook.md.bak.1").is_file());
         assert!(save_defined_agent_text_in(&dir, "nobody", "# X\n").is_err());
         assert!(read_defined_agent_text_in(&dir, "../../etc").is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn military_names_rename_only_old_defaults_and_seed_rook_radar() {
+        // Rename exact old defaults, preserve user edits/names:
+        let old = "---\nname: \"Loop Worker\"\nrole: loop-worker\ncustom: mine\n---\n# Loop Worker\nMy orders.\n";
+        let r = rename_default_agent_name("loop-worker", old).unwrap();
+        assert!(r.contains("name: \"Sergeant Trace\"") && r.contains("# Sergeant Trace"));
+        assert!(r.contains("custom: mine") && r.contains("My orders."));
+        assert!(rename_default_agent_name("loop-worker", "name: \"Bob\"\n").is_none());
+        // Chat generator emits Corporal Vera:
+        let vera = upgrade_persona_text("chat-task-read", "---\ntools: [read_log]\n---\nOrders.\n")
+            .unwrap();
+        assert!(vera.contains("Corporal Vera"), "{vera}");
+        // Shipped seed: Rook+Radar created, never overwritten, loop rename:
+        let dir = std::env::temp_dir().join(format!("helix-persona-seed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let agents = dir.join("agents");
+        std::fs::create_dir_all(&agents).unwrap();
+        std::fs::write(
+            agents.join("loop-drafter.md"),
+            "---\nname: \"Loop Drafter\"\n---\n# Loop Drafter\nKeep me.\n",
+        )
+        .unwrap();
+        std::fs::write(agents.join("colonel-rook.md"), "# My Rook\n").unwrap();
+        ensure_shipped_personas_in(&dir);
+        let names: Vec<String> = list_defined_agents_in(&dir)
+            .iter()
+            .map(|a| a.name.clone())
+            .collect();
+        assert!(names.contains(&"Private Lance".to_string()), "{names:?}");
+        assert!(names.contains(&"Corporal Radar".to_string()), "{names:?}");
+        assert!(
+            names.contains(&"My Rook".to_string()),
+            "seed overwrote user file: {names:?}"
+        );
+        assert!(
+            std::fs::read_to_string(agents.join("loop-drafter.md"))
+                .unwrap()
+                .contains("Keep me.")
+        );
+        let radar = std::fs::read_to_string(agents.join("corporal-radar.md")).unwrap();
+        assert!(radar.contains("tts_voice: M4") && radar.contains("report synthesis"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
