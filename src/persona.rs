@@ -181,6 +181,97 @@ fn parse_tools_key(fm_lines: &[&str]) -> Option<Vec<String>> {
     None
 }
 
+/// One defined agent: a persona file under `<runtime>/agents/<role>.md`.
+/// Defined is not running — the file only takes effect when a sub-agent
+/// is spawned with that role. The web UI lists these as idle beside the
+/// running sub-agents so the two states stop being guesswork.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DefinedAgent {
+    pub role: String,
+    pub name: String,
+}
+
+/// Display name for a persona file: frontmatter `name:`, else the first
+/// `# heading`, else the role stem prettified (colonel-rook -> Colonel Rook).
+fn defined_agent_name(role: &str, text: &str) -> String {
+    let mut in_frontmatter = false;
+    for (i, line) in text.lines().take(40).enumerate() {
+        let t = line.trim();
+        if i == 0 && t == "---" {
+            in_frontmatter = true;
+            continue;
+        }
+        if in_frontmatter {
+            if t == "---" {
+                in_frontmatter = false;
+            } else if let Some(rest) = t.strip_prefix("name:") {
+                let name = rest.trim().trim_matches('"').trim_matches('\'').trim();
+                if !name.is_empty() {
+                    return name.to_string();
+                }
+            }
+            continue;
+        }
+        if let Some(heading) = t.strip_prefix("# ") {
+            let heading = heading.trim();
+            if !heading.is_empty() {
+                return heading.to_string();
+            }
+        }
+    }
+    role.split(['-', '_'])
+        .filter(|w| !w.is_empty())
+        .map(|w| {
+            let mut c = w.chars();
+            match c.next() {
+                Some(first) => first.to_uppercase().collect::<String>() + c.as_str(),
+                None => String::new(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// List defined agents under `<dir>/agents/*.md`, sorted by display name.
+/// Pending drafts (`.md.pending`), backups, hidden files, and README are
+/// not personas and are skipped. Missing dir -> empty list, never an error.
+pub fn list_defined_agents_in(dir: &Path) -> Vec<DefinedAgent> {
+    let agents_dir = dir.join("agents");
+    let Ok(entries) = std::fs::read_dir(&agents_dir) else {
+        return Vec::new();
+    };
+    let mut out: Vec<DefinedAgent> = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_file() || path.extension().and_then(|x| x.to_str()) != Some("md") {
+            continue;
+        }
+        let Some(role) = path.file_stem().and_then(|s| s.to_str()) else {
+            continue;
+        };
+        if role.starts_with('.') || role.eq_ignore_ascii_case("readme") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        out.push(DefinedAgent {
+            name: defined_agent_name(role, &text),
+            role: role.to_string(),
+        });
+    }
+    out.sort_by(|a, b| {
+        a.name
+            .to_lowercase()
+            .cmp(&b.name.to_lowercase())
+            .then_with(|| a.role.cmp(&b.role))
+    });
+    out
+}
+
+/// Defined agents in the live persona dir (see `list_defined_agents_in`).
+pub fn list_defined_agents() -> Vec<DefinedAgent> {
+    list_defined_agents_in(&persona_dir())
+}
+
 /// Load a persona file. Returns None when the role fails sanitization or
 /// the file is missing/unreadable (caller falls back to default behavior).
 pub fn load_persona(role: Option<&str>) -> Option<Persona> {
@@ -641,6 +732,49 @@ mod tests {
         // dir never collides.
         std::fs::write(&path, content).unwrap();
         path
+    }
+
+    #[test]
+    fn list_defined_agents_reads_persona_files_only() {
+        // GIVEN a runtime dir with persona files plus non-persona noise:
+        let dir =
+            std::env::temp_dir().join(format!("helix-defined-agents-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let agents = dir.join("agents");
+        std::fs::create_dir_all(&agents).unwrap();
+        std::fs::write(agents.join("colonel-rook.md"), "# Colonel Rook\nOrders.\n").unwrap();
+        std::fs::write(
+            agents.join("sentinel.md"),
+            "---\nname: Sentinel\ntools: [web_search]\n---\nWatch.\n",
+        )
+        .unwrap();
+        std::fs::write(agents.join("corporal_radar.md"), "No heading here.\n").unwrap();
+        std::fs::write(agents.join("draft.md.pending"), "# Draft\n").unwrap();
+        std::fs::write(agents.join("colonel-rook.md.bak1"), "# Old\n").unwrap();
+        std::fs::write(agents.join("README.md"), "# Readme\n").unwrap();
+        std::fs::write(agents.join("notes.txt"), "# Notes\n").unwrap();
+        // WHEN listed, THEN only the three personas come back, named and sorted:
+        let got = list_defined_agents_in(&dir);
+        assert_eq!(
+            got,
+            vec![
+                DefinedAgent {
+                    role: "colonel-rook".into(),
+                    name: "Colonel Rook".into()
+                },
+                DefinedAgent {
+                    role: "corporal_radar".into(),
+                    name: "Corporal Radar".into()
+                },
+                DefinedAgent {
+                    role: "sentinel".into(),
+                    name: "Sentinel".into()
+                },
+            ]
+        );
+        // AND a missing agents dir is an empty list, not an error:
+        assert!(list_defined_agents_in(&dir.join("nope")).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
