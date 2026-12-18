@@ -89,3 +89,6 @@ AccountHistory*.csv
 
 # Canary registry + alerts (runtime, tokens are secrets)
 canary/
+
+# Runtime defined-agent personas (seeded from assets/personas/, edited live; never commit)
+/agents/

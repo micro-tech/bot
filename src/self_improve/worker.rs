@@ -6,7 +6,7 @@
 //! absolute — an allowlist can never re-add `spawn_subagent`).
 //!
 //! Two layers enforce this, and they fail differently on purpose:
-//! 1. The persona file `agents/loop-worker.md` (shipped in the repo,
+//! 1. The persona template `assets/personas/loop-worker.md` (shipped in the repo,
 //!    seeded into the runtime persona dir by the handler before any
 //!    dispatch, never overwritten once present) lists the 8 tools in
 //!    frontmatter, so the general persona mechanism filters to them.
@@ -50,9 +50,9 @@ pub const LOOP_WORKER_TOOLS: [&str; 8] = [
 ];
 
 /// Persona file content, baked in from the repo source of truth
-/// (`agents/loop-worker.md`). The handler seeds this into the runtime
+/// (`assets/personas/loop-worker.md`). The handler seeds this into the runtime
 /// persona dir when missing; John's edits to the seeded copy always win.
-pub const LOOP_WORKER_PERSONA: &str = include_str!("../../agents/loop-worker.md");
+pub const LOOP_WORKER_PERSONA: &str = include_str!("../../assets/personas/loop-worker.md");
 
 /// Intersect persona-filtered tool definitions with the loop allowlist.
 /// Returns Err on a zero match — fail-closed, never the full toolset.
