@@ -240,10 +240,10 @@ fn handle(mut stream: TcpStream, state: &State) {
     };
     let mut user_agent = String::new();
     for line in lines {
-        if let Some((k, v)) = line.split_once(':') {
-            if k.eq_ignore_ascii_case("user-agent") {
-                user_agent = v.trim().to_string();
-            }
+        if let Some((k, v)) = line.split_once(':')
+            && k.eq_ignore_ascii_case("user-agent")
+        {
+            user_agent = v.trim().to_string();
         }
     }
     if path == "/health" {
