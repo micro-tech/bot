@@ -631,6 +631,7 @@ pub async fn start_web_server(
             "/api/agents/{role}",
             get(agent_detail).post(agent_persona_save),
         )
+        .route("/api/agents/{role}/upgrade", post(agent_persona_upgrade))
         .route_layer(middleware::from_fn_with_state(
             token_state.clone(),
             require_web_token,
@@ -2438,6 +2439,7 @@ fn agent_detail_value(role: &str) -> Result<Value, String> {
         "persona_file": path.display().to_string(),
         "persona_text": persona_text,
         "pending_draft": pending_draft,
+        "needs_upgrade": crate::persona::persona_needs_upgrade(&persona_text),
         "current": current,
         "history": history,
     }))
@@ -2456,6 +2458,27 @@ async fn agent_persona_save(
 ) -> impl IntoResponse {
     match crate::persona::save_defined_agent_text(&role, &body.persona_text) {
         Ok(path) => Json(json!({"ok": true, "saved": path.display().to_string()})).into_response(),
+        Err(e) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"ok": false, "error": e})),
+        )
+            .into_response(),
+    }
+}
+
+/// POST /api/agents/{role}/upgrade — migrate an old-format persona to
+/// the full template, preserving tools/orders. Token-gated; backups
+/// rotate and a pending draft blocks it (persona module).
+async fn agent_persona_upgrade(AxumPath(role): AxumPath<String>) -> impl IntoResponse {
+    match crate::persona::upgrade_defined_agent(&role) {
+        Ok(crate::persona::PersonaUpgrade::Upgraded(path)) => {
+            Json(json!({"ok": true, "upgraded": true, "saved": path.display().to_string()}))
+                .into_response()
+        }
+        Ok(crate::persona::PersonaUpgrade::AlreadyCurrent(path)) => {
+            Json(json!({"ok": true, "upgraded": false, "saved": path.display().to_string()}))
+                .into_response()
+        }
         Err(e) => (
             StatusCode::BAD_REQUEST,
             Json(json!({"ok": false, "error": e})),
