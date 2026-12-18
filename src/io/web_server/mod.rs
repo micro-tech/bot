@@ -2543,6 +2543,9 @@ async fn voice_config() -> impl IntoResponse {
 struct VoiceSpeakRequest {
     text: String,
     voice: Option<String>,
+    /// Reply sender/agent label (task 430): persona voice, then
+    /// [voice.agents] map, then default_voice.
+    agent: Option<String>,
 }
 
 async fn voice_speak(Json(req): Json<VoiceSpeakRequest>) -> impl IntoResponse {
@@ -2562,8 +2565,20 @@ async fn voice_speak(Json(req): Json<VoiceSpeakRequest>) -> impl IntoResponse {
         return bad("text too long (max 20000 chars)");
     }
     let cfg = crate::voice::live_config();
-    match crate::voice::speak(&cfg, text, req.voice.as_deref()).await {
-        Ok(wav) => ([(header::CONTENT_TYPE, "audio/wav")], wav).into_response(),
+    let profile = crate::voice::resolve_voice(&cfg, req.agent.as_deref(), req.voice.as_deref());
+    let voice_used = profile
+        .voice
+        .clone()
+        .unwrap_or_else(|| cfg.default_voice.clone());
+    match crate::voice::speak_with_profile(&cfg, text, &profile).await {
+        Ok(wav) => (
+            [
+                (header::CONTENT_TYPE, "audio/wav".to_string()),
+                (header::HeaderName::from_static("x-helix-voice"), voice_used),
+            ],
+            wav,
+        )
+            .into_response(),
         Err(e) => {
             // Metadata only: VoiceError::Display never contains audio/text.
             warn!("voice speak failed: {e}");

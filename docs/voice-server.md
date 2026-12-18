@@ -217,3 +217,19 @@ works. Record the decision in task 436's details when made.
    `systemctl daemon-reload`, `systemctl enable --now audiocpp.service`.
 6. Verify: `curl http://192.168.1.142:8081/v1/models` lists both
    models; probe one TTS voice and one ASR round-trip.
+
+
+## Per-agent voices (task 430, Dec 18 2026)
+
+Different agents speak in different voices. Resolution order, highest
+first: explicit `voice` in the speak request, persona-file frontmatter
+(`agents/<role>.md`: `voice: {tts_voice: M2, rate: 0.98,
+pitch_semitones: -1, style: "short alert lines"}` — the format Sapper's
+auto-built personas write), `[voice.agents.<agent>]` config map, then
+`default_voice`. The browser sends the reply sender as `agent` with
+`/api/voice/speak`; Helix resolves and forwards preset + `speed`
+(rate) + `pitch_semitones` + `style` to `/v1/audio/speech`, and returns
+the preset used in the `x-helix-voice` response header. Unknown agents
+fall back to the default voice, never an error. Rate clamps 0.5-2.0,
+pitch -12..+12 semitones. Whether audiocpp_server honours pitch/style
+extra fields is a live-drill check (430.5); preset + speed are standard.

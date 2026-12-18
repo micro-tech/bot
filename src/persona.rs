@@ -42,7 +42,7 @@ pub fn set_persona_dir(dir: PathBuf) {
     let _ = PERSONA_DIR.set(dir);
 }
 
-fn persona_dir() -> PathBuf {
+pub(crate) fn persona_dir() -> PathBuf {
     PERSONA_DIR
         .get()
         .cloned()

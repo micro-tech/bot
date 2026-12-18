@@ -2520,7 +2520,7 @@
                     const r = await opsFetch("/api/voice/speak", {
                         method: "POST",
                         headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({ text }),
+                        body: JSON.stringify({ text, agent: (opts && opts.agent) || undefined }),
                         prompt: !silent,
                     });
                     if (!r.ok) {
@@ -3371,7 +3371,7 @@
                     speakBtn.className = "speak-btn";
                     speakBtn.textContent = "🔊";
                     speakBtn.title = "Read aloud";
-                    speakBtn.onclick = () => speakText(text);
+                    speakBtn.onclick = () => speakText(text, { agent: sender });
                     p.appendChild(speakBtn);
                     // Task 275: autoplay agent replies through the same
                     // speak flow. Never warnings/errors, never while the
@@ -3387,7 +3387,7 @@
                     ) {
                         // Autoplay must never prompt for the token or warn
                         // in chat — if speaking fails, skip silently.
-                        speakText(text, { silent: true });
+                        speakText(text, { silent: true, agent: sender });
                     }
                 }
                 if (isError) {

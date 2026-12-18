@@ -14,7 +14,7 @@ use log::warn;
 use std::fmt;
 use std::time::Duration;
 
-use super::config::VoiceConfig;
+use super::config::{AgentVoice, VoiceConfig};
 
 /// Typed voice-box errors. Display strings are metadata-only by construction.
 #[derive(Debug)]
@@ -153,9 +153,23 @@ pub async fn speak(
     text: &str,
     voice: Option<&str>,
 ) -> Result<Vec<u8>, VoiceError> {
+    let profile = AgentVoice {
+        voice: voice.map(str::to_string),
+        ..Default::default()
+    };
+    speak_with_profile(cfg, text, &profile).await
+}
+
+/// Task 430: synthesize with a resolved per-agent profile. Voice preset,
+/// rate (OpenAI `speed`), pitch and style all reach the voice box.
+pub async fn speak_with_profile(
+    cfg: &VoiceConfig,
+    text: &str,
+    profile: &AgentVoice,
+) -> Result<Vec<u8>, VoiceError> {
     let mut wavs = Vec::new();
     for chunk in chunk_text(text, MAX_TTS_CHUNK_CHARS) {
-        wavs.push(speak_one(cfg, &chunk, voice).await?);
+        wavs.push(speak_one(cfg, &chunk, profile).await?);
     }
     if wavs.is_empty() {
         return Err(VoiceError::InvalidAudio("empty text"));
@@ -163,20 +177,35 @@ pub async fn speak(
     merge_wavs(wavs)
 }
 
+/// Build the /v1/audio/speech body for a profile (task 430).
+pub fn speech_body(cfg: &VoiceConfig, text: &str, profile: &AgentVoice) -> serde_json::Value {
+    let profile = profile.clone().sanitized();
+    let mut body = serde_json::json!({
+        "model": cfg.tts_model,
+        "input": text,
+        "voice": profile.voice.as_deref().unwrap_or(&cfg.default_voice),
+        "response_format": "wav",
+    });
+    if let Some(rate) = profile.rate {
+        body["speed"] = serde_json::json!(rate);
+    }
+    if let Some(pitch) = profile.pitch_semitones {
+        body["pitch_semitones"] = serde_json::json!(pitch);
+    }
+    if let Some(style) = profile.style {
+        body["style"] = serde_json::json!(style);
+    }
+    body
+}
+
 async fn speak_one(
     cfg: &VoiceConfig,
     text: &str,
-    voice: Option<&str>,
+    profile: &AgentVoice,
 ) -> Result<Vec<u8>, VoiceError> {
     let client = client_for(cfg)?;
     let url = format!("{}/v1/audio/speech", cfg.base_url());
-    let voice = voice.unwrap_or(&cfg.default_voice);
-    let body = serde_json::json!({
-        "model": cfg.tts_model,
-        "input": text,
-        "voice": voice,
-        "response_format": "wav",
-    });
+    let body = speech_body(cfg, text, profile);
 
     let resp = client.post(&url).json(&body).send().await.map_err(|e| {
         warn!("voice speak: request to {url} failed: {e}");
@@ -472,5 +501,23 @@ mod tests {
         assert!(verify_wav(b"not audio at all!!!!!!!!").is_err());
         assert!(verify_wav(b"short").is_err());
         assert!(verify_wav(b"RIFF\x00\x00\x00\x00XXXX....").is_err());
+    }
+    #[test]
+    fn speech_body_carries_agent_profile() {
+        let cfg = VoiceConfig::default();
+        let profile = AgentVoice {
+            voice: Some("M2".into()),
+            rate: Some(0.98),
+            pitch_semitones: Some(-1.0),
+            style: Some("short alert lines".into()),
+        };
+        let b = speech_body(&cfg, "hi", &profile);
+        assert_eq!(b["voice"], "M2");
+        assert_eq!(b["speed"], 0.98);
+        assert_eq!(b["pitch_semitones"], -1.0);
+        assert_eq!(b["style"], "short alert lines");
+        let d = speech_body(&cfg, "hi", &AgentVoice::default());
+        assert_eq!(d["voice"], "M1");
+        assert!(d.get("speed").is_none());
     }
 }
