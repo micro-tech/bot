@@ -623,6 +623,10 @@ pub async fn start_web_server(
         .route("/browser/input", post(browser_input))
         // Task 279: self-improving loop status — token-gated, read-only.
         .route("/self_improve/status", get(self_improve_status))
+        // Running-agent status: same live snapshot the WS pushes, over
+        // HTTP for scripts/polling. Token-gated (task summaries are
+        // operator data, unlike the ungated chat surface).
+        .route("/api/agents/status", get(agents_status))
         .route_layer(middleware::from_fn_with_state(
             token_state.clone(),
             require_web_token,
@@ -2358,6 +2362,25 @@ async fn support_status() -> impl IntoResponse {
 /// no mutating endpoints exist in this phase.
 async fn self_improve_status() -> impl IntoResponse {
     Json(crate::self_improve::status_snapshot()).into_response()
+}
+
+/// GET /api/agents/status — live running-agent view from actual state:
+/// per-backend activity (in-flight map) + sub-agent registry rows, plus
+/// running/finished counts so a caller need not recount. Ground truth
+/// behind the UI badges; model-written rosters are not.
+async fn agents_status(State(state): State<AppState>) -> impl IntoResponse {
+    Json(agents_status_value(&state)).into_response()
+}
+
+fn agents_status_value(state: &AppState) -> Value {
+    let mut v: Value = serde_json::from_str(&agent_status_snapshot(state))
+        .unwrap_or_else(|_| json!({"type": "agent_status", "backends": [], "subagents": []}));
+    let subs = v["subagents"].as_array().cloned().unwrap_or_default();
+    let running = subs.iter().filter(|s| s["status"] == "working").count();
+    v["running"] = json!(running);
+    v["finished"] = json!(subs.len() - running);
+    v["generated_at_ms"] = json!(get_timestamp());
+    v
 }
 
 /// GET /support/drafts — all drafts with full text (John must see the full
@@ -4583,6 +4606,29 @@ mod tests {
         assert_eq!(me["status"], "working");
         assert_eq!(me["role_hint"], "builder");
         assert_eq!(me["task_summary"], "build the widget");
+        reg::reset_for_tests();
+    }
+
+    #[test]
+    fn agents_status_counts_running_from_registry() {
+        use crate::agents::subagent_registry as reg;
+        reg::reset_for_tests();
+        reg::register(reg::SubagentRecord::new(
+            "test-api-1".to_string(),
+            "local",
+            "builder",
+            "run it",
+        ));
+        let v = agents_status_value(&status_test_state());
+        assert!(v["running"].as_u64().unwrap() >= 1);
+        assert!(
+            v["subagents"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|s| s["id"] == "test-api-1" && s["status"] == "working")
+        );
+        assert!(v["generated_at_ms"].as_u64().unwrap() > 0);
         reg::reset_for_tests();
     }
 
