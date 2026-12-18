@@ -11901,6 +11901,21 @@
         {"id": "448.3", "status": "done", "title": "Documentation: CHANGELOG and task entry"},
         {"id": "448.4", "status": "pending", "title": "Live drill on R630: long desktop reply speak plays without 2000 char failure"}
       ]
+    },
+    {
+      "id": 452,
+      "title": "Per-agent durable history/orders store beyond registry prune",
+      "description": "John Dec 18: each defined agent needs own history/orders/config in detail view. PR 127 ships list plus detail from persona file and registry, but registry keeps only last 10 finished globally and task summaries truncate at 120 chars. Add durable per-agent history (full orders, result summary, backend, times) keyed by sanitized role, read by agent detail endpoint.",
+      "status": "pending",
+      "dependencies": [],
+      "priority": "medium",
+      "details": "Append-only per-role store under runtime agents history, bounded retention, no secrets, detail endpoint merges current registry with durable history.",
+      "testStrategy": "Unit append/read/prune per role, detail endpoint history isolation between agents, full cargo test, BIN, clippy, fmt check, validator.",
+      "subtasks": [
+        {"id": "452.1", "status": "pending", "title": "Error checking: corrupt history file, traversal role, oversize orders"},
+        {"id": "452.2", "status": "pending", "title": "Cargo test coverage: per-agent append/read/prune and detail isolation"},
+        {"id": "452.3", "status": "pending", "title": "Documentation: CHANGELOG and task entry"}
+      ]
     }
 
   ]

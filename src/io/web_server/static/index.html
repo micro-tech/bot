@@ -218,6 +218,28 @@
                 overflow: hidden;
                 text-overflow: ellipsis;
             }
+            .defined-row { cursor: pointer; }
+            .defined-row:hover { border-color: var(--accent); }
+            #agent-detail {
+                position: fixed; top: 0; right: 0; bottom: 0; width: min(560px, 94vw);
+                background: var(--panel); border-left: 1px solid var(--border);
+                z-index: 60; overflow-y: auto; padding: 16px;
+                box-shadow: -8px 0 24px rgba(0,0,0,.35);
+            }
+            #agent-detail h2 { margin: 0 0 4px 0; font-size: 1.1em; }
+            #agent-detail h3 { margin: 16px 0 6px 0; font-size: .85em; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+            #agent-detail pre, #agent-detail textarea {
+                width: 100%; box-sizing: border-box; background: var(--bg);
+                border: 1px solid var(--border); border-radius: 6px; padding: 8px;
+                color: var(--text); font-size: .82em; white-space: pre-wrap;
+            }
+            #agent-detail textarea { min-height: 320px; font-family: monospace; }
+            .agent-detail-actions { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0; }
+            .agent-detail-actions button {
+                background: var(--panel); color: var(--text); border: 1px solid var(--border);
+                border-radius: 6px; padding: 6px 12px; cursor: pointer;
+            }
+            .agent-detail-actions button:hover { border-color: var(--accent); }
             .backend-icon {
                 width: 22px;
                 height: 22px;
@@ -1046,6 +1068,23 @@
                 <div id="defined-section" hidden>
                     <div id="defined-header">Defined agents <span id="defined-idle-count"></span></div>
                     <div id="defined-list"></div>
+                </div>
+                <div id="agent-detail" hidden>
+                    <h2 id="agent-detail-name">Agent</h2>
+                    <div id="agent-detail-meta" style="color: var(--muted); font-size: .85em"></div>
+                    <div class="agent-detail-actions">
+                        <button onclick="saveAgentPersona()">Save persona</button>
+                        <button onclick="reloadAgentDetail()">Reload</button>
+                        <button onclick="askAgentInChat()">Give orders in chat</button>
+                        <button onclick="closeAgentDetail()">Close</button>
+                    </div>
+                    <div id="agent-detail-status" style="font-size: .85em"></div>
+                    <h3>Working on now</h3>
+                    <pre id="agent-detail-current">Idle.</pre>
+                    <h3>History / past orders</h3>
+                    <pre id="agent-detail-history">No recorded runs for this agent yet.</pre>
+                    <h3>Config / persona (editable)</h3>
+                    <textarea id="agent-detail-persona" spellcheck="false"></textarea>
                 </div>
             </aside>
 
@@ -2293,7 +2332,7 @@
                 const norm = (r) =>
                     String(r || "")
                         .toLowerCase()
-                        .replace(/[^a-z0-9_-]/g, "");
+                        .replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "");
                 const workingRoles = new Set(
                     subagentRecords
                         .filter((x) => x.status === "working")
@@ -2310,7 +2349,9 @@
                 definedAgents.forEach((a) => {
                     const running = workingRoles.has(norm(a.role));
                     const row = document.createElement("div");
-                    row.className = "subagent-row" + (running ? "" : " done");
+                    row.className = "subagent-row defined-row" + (running ? "" : " done");
+                    row.title = "Open agent detail";
+                    row.onclick = () => openAgentDetail(a.role);
                     const icon = document.createElement("img");
                     icon.className = "backend-icon";
                     icon.src = BACKEND_ICONS.subagent;
@@ -2341,6 +2382,64 @@
                     row.appendChild(badge);
                     list.appendChild(row);
                 });
+            }
+
+            // Defined-agent detail drawer: click a left-pane agent for
+            // current work, own history/orders, editable persona/config.
+            let agentDetailRole = "";
+            let agentDetailName = "";
+            function fmtAgentRun(r) {
+                const when = r.started_at_ms ? new Date(r.started_at_ms).toLocaleString() : "";
+                return "[" + (r.status || "?") + "] " + when + " (" + (r.backend || "?") + ")\n" + (r.task_summary || "");
+            }
+            async function openAgentDetail(role) {
+                agentDetailRole = role;
+                const panel = document.getElementById("agent-detail");
+                panel.hidden = false;
+                document.getElementById("agent-detail-status").textContent = "Loading…";
+                try {
+                    const r = await opsFetch("/api/agents/" + encodeURIComponent(role));
+                    const d = await r.json();
+                    if (!r.ok || !d.ok) throw new Error(d.error || ("HTTP " + r.status));
+                    agentDetailName = d.name || d.role;
+                    document.getElementById("agent-detail-name").textContent = agentDetailName;
+                    document.getElementById("agent-detail-meta").textContent =
+                        d.persona_path + " • " + d.status + (d.pending_draft ? " • pending draft awaiting approval" : "");
+                    document.getElementById("agent-detail-current").textContent =
+                        d.current && d.current.length ? d.current.map(fmtAgentRun).join("\n\n") : "Idle — not working on anything right now.";
+                    const hist = (d.history || []).slice().reverse();
+                    document.getElementById("agent-detail-history").textContent =
+                        hist.length ? hist.map(fmtAgentRun).join("\n\n") : "No recorded runs for this agent yet.";
+                    document.getElementById("agent-detail-persona").value = d.persona_text || "";
+                    document.getElementById("agent-detail-status").textContent = "";
+                } catch (e) {
+                    document.getElementById("agent-detail-status").textContent = "Detail failed: " + e.message;
+                }
+            }
+            function reloadAgentDetail() { if (agentDetailRole) openAgentDetail(agentDetailRole); }
+            function closeAgentDetail() { document.getElementById("agent-detail").hidden = true; }
+            async function saveAgentPersona() {
+                if (!agentDetailRole) return;
+                const status = document.getElementById("agent-detail-status");
+                status.textContent = "Saving…";
+                try {
+                    const r = await opsFetch("/api/agents/" + encodeURIComponent(agentDetailRole), {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ persona_text: document.getElementById("agent-detail-persona").value }),
+                    });
+                    const d = await r.json();
+                    if (!r.ok || !d.ok) throw new Error(d.error || ("HTTP " + r.status));
+                    status.textContent = "Saved (backup rotated).";
+                } catch (e) { status.textContent = "Save failed: " + e.message; }
+            }
+            function askAgentInChat() {
+                const input = document.getElementById("chat-input");
+                if (input) {
+                    input.value = "Spawn " + (agentDetailName || agentDetailRole) + " to: ";
+                    input.focus();
+                }
+                closeAgentDetail();
             }
 
             // Task 231: wholesale snapshot — backend activity plus

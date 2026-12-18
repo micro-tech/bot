@@ -627,6 +627,10 @@ pub async fn start_web_server(
         // HTTP for scripts/polling. Token-gated (task summaries are
         // operator data, unlike the ungated chat surface).
         .route("/api/agents/status", get(agents_status))
+        .route(
+            "/api/agents/{role}",
+            get(agent_detail).post(agent_persona_save),
+        )
         .route_layer(middleware::from_fn_with_state(
             token_state.clone(),
             require_web_token,
@@ -2391,6 +2395,73 @@ async fn self_improve_status() -> impl IntoResponse {
 /// behind the UI badges; model-written rosters are not.
 async fn agents_status(State(state): State<AppState>) -> impl IntoResponse {
     Json(agents_status_value(&state)).into_response()
+}
+
+/// GET /api/agents/{role} — one defined agent detail: persona/config text,
+/// current work, and that agent own registry history/orders. Token-gated.
+async fn agent_detail(AxumPath(role): AxumPath<String>) -> impl IntoResponse {
+    match agent_detail_value(&role) {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => (
+            StatusCode::NOT_FOUND,
+            Json(json!({"ok": false, "error": e})),
+        )
+            .into_response(),
+    }
+}
+
+fn agent_detail_value(role: &str) -> Result<Value, String> {
+    let stem =
+        crate::persona::sanitize_role(role).ok_or_else(|| "invalid role name".to_string())?;
+    let (persona_text, path, pending_draft) = crate::persona::read_defined_agent_text(&stem)?;
+    let name = crate::persona::list_defined_agents()
+        .into_iter()
+        .find(|a| crate::persona::sanitize_role(&a.role).as_deref() == Some(stem.as_str()))
+        .map(|a| a.name)
+        .unwrap_or_else(|| stem.clone());
+    let history: Vec<Value> = crate::agents::subagent_registry::snapshot()
+        .iter()
+        .filter(|r| crate::persona::sanitize_role(&r.role_hint).as_deref() == Some(stem.as_str()))
+        .map(crate::agents::subagent_registry::record_to_json)
+        .collect();
+    let current: Vec<Value> = history
+        .iter()
+        .filter(|r| r["status"] == "working")
+        .cloned()
+        .collect();
+    Ok(json!({
+        "ok": true,
+        "role": stem,
+        "name": name,
+        "status": if current.is_empty() { "idle" } else { "working" },
+        "persona_path": format!("agents/{}.md", stem),
+        "persona_file": path.display().to_string(),
+        "persona_text": persona_text,
+        "pending_draft": pending_draft,
+        "current": current,
+        "history": history,
+    }))
+}
+
+#[derive(serde::Deserialize)]
+struct AgentPersonaSave {
+    persona_text: String,
+}
+
+/// POST /api/agents/{role} — save edited persona/config. Token-gated,
+/// existing defined agents only, backups rotate in persona module.
+async fn agent_persona_save(
+    AxumPath(role): AxumPath<String>,
+    Json(body): Json<AgentPersonaSave>,
+) -> impl IntoResponse {
+    match crate::persona::save_defined_agent_text(&role, &body.persona_text) {
+        Ok(path) => Json(json!({"ok": true, "saved": path.display().to_string()})).into_response(),
+        Err(e) => (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"ok": false, "error": e})),
+        )
+            .into_response(),
+    }
 }
 
 fn agents_status_value(state: &AppState) -> Value {

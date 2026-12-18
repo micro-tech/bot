@@ -37,8 +37,10 @@ tokio::task_local! {
 pub const COMMANDER_SYSTEM_PROMPT: &str = "You are the commander. When the user asks for work, \
 break it into pieces and delegate each piece with the spawn_subagent tool, picking the backend \
 per piece (local_ollama: fast and free; lan_ollama: overflow; gemini: heavy reasoning, costs \
-API budget). Do the orchestration yourself; do not do the pieces inline. Do not ask clarifying \
-questions when the request is actionable -- act, then report a concise summary when sub-agents finish.";
+API budget). When the user names a sub-agent (for example Colonel Rook), pass that exact name \
+as role_hint; Helix builds its persona file before spawning. Do the orchestration yourself; do \
+not do the pieces inline. Do not ask clarifying questions when the request is actionable -- act, \
+then report a concise summary when sub-agents finish.";
 
 /// Sub-agent job block (task 233): the standing orders every worker gets.
 /// Extracted from run_subagent()'s old inline format string so the persona
@@ -462,6 +464,27 @@ pub async fn dispatch_spawn(spec: &SpawnSpec) -> String {
     // reach block_in_place (which would panic).
     if let Some(refused) = depth_refused() {
         return refused;
+    }
+    // John: a new NAMED sub-agent gets its persona file built before the
+    // spawn, so Defined agents shows it idle/running instead of chat
+    // inventing a roster. Best-effort: a persona write failure must not
+    // block the spawn, and existing/pending files are never overwritten.
+    match crate::persona::ensure_defined_agent_persona(&spec.role_hint, &spec.task) {
+        Ok(crate::persona::DefinedPersona::Created(path)) => {
+            log::info!("spawn_subagent: built persona {}", path.display());
+        }
+        Ok(crate::persona::DefinedPersona::PendingDraft(path)) => {
+            log::warn!(
+                "spawn_subagent: persona draft {} awaits approval; spawning without it",
+                path.display()
+            );
+        }
+        Ok(_) => {}
+        Err(e) => log::warn!(
+            "spawn_subagent: persona auto-build skipped for role '{}': {}",
+            spec.role_hint,
+            e
+        ),
     }
     if let Some(stub) = test_stub_report(spec) {
         // The stub path still runs the registry lifecycle: integration tests
