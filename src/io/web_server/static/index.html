@@ -144,13 +144,15 @@
                 }
             }
             /* ── Sub-agents section (task 231) ────────────── */
-            #subagent-section {
+            #subagent-section,
+            #defined-section {
                 border-top: 1px solid var(--border);
                 padding: 8px;
                 max-height: 40%;
                 overflow-y: auto;
             }
-            #subagent-header {
+            #subagent-header,
+            #defined-header {
                 font-size: 0.75em;
                 text-transform: uppercase;
                 letter-spacing: 0.08em;
@@ -191,6 +193,13 @@
             #subagent-running-count {
                 color: #4ade80;
                 font-weight: 700;
+            }
+            #defined-idle-count {
+                color: var(--muted);
+                font-weight: 700;
+            }
+            .subagent-badge.idle {
+                color: var(--muted);
             }
             .subagent-row .subagent-text {
                 flex: 1;
@@ -1034,6 +1043,10 @@
                     <div id="subagent-header">Sub-agents <span id="subagent-running-count"></span></div>
                     <div id="subagent-list"></div>
                 </div>
+                <div id="defined-section" hidden>
+                    <div id="defined-header">Defined agents <span id="defined-idle-count"></span></div>
+                    <div id="defined-list"></div>
+                </div>
             </aside>
 
             <!-- CENTER CHAT -->
@@ -1358,6 +1371,7 @@
             // `agent_status`, and the live sub-agent record list.
             let agentActivity = {};
             let subagentRecords = [];
+            let definedAgents = [];
             // Backend icons (v1 winners, 64px) inlined as data URIs —
             // keeps the single-file UI setup intact (task-209 pattern).
             // id comes from the real `backends` WS message ("desktop",
@@ -2197,6 +2211,7 @@
                     section.hidden = false;
                     const count = document.getElementById("subagent-running-count");
                     if (count) count.textContent = "• none running";
+                    renderDefinedAgents();
                     return;
                 }
                 section.hidden = false;
@@ -2263,6 +2278,69 @@
                     row.appendChild(badge);
                     list.appendChild(row);
                 });
+                renderDefinedAgents();
+            }
+
+            // Defined agents: persona files (agents/<role>.md), idle until
+            // spawned. Recomputed against live records so a spawn flips the
+            // badge to Running without waiting for the next snapshot.
+            function renderDefinedAgents() {
+                const section = document.getElementById("defined-section");
+                const list = document.getElementById("defined-list");
+                if (!section || !list) return;
+                section.hidden = false;
+                list.innerHTML = "";
+                const norm = (r) =>
+                    String(r || "")
+                        .toLowerCase()
+                        .replace(/[^a-z0-9_-]/g, "");
+                const workingRoles = new Set(
+                    subagentRecords
+                        .filter((x) => x.status === "working")
+                        .map((x) => norm(x.role_hint)),
+                );
+                const idle = definedAgents.filter(
+                    (a) => !workingRoles.has(norm(a.role)),
+                ).length;
+                const count = document.getElementById("defined-idle-count");
+                if (count)
+                    count.textContent = definedAgents.length
+                        ? "• " + idle + " idle"
+                        : "• none defined";
+                definedAgents.forEach((a) => {
+                    const running = workingRoles.has(norm(a.role));
+                    const row = document.createElement("div");
+                    row.className = "subagent-row" + (running ? "" : " done");
+                    const icon = document.createElement("img");
+                    icon.className = "backend-icon";
+                    icon.src = BACKEND_ICONS.subagent;
+                    icon.alt = "";
+                    icon.draggable = false;
+                    const dot = document.createElement("span");
+                    dot.className =
+                        "status-dot" + (running ? " dot-working" : "");
+                    dot.title = running ? "running" : "defined, not spawned";
+                    const text = document.createElement("span");
+                    text.className = "subagent-text";
+                    const role = document.createElement("span");
+                    role.className = "role";
+                    role.textContent = a.name || a.role || "agent";
+                    const desc = document.createElement("span");
+                    desc.className = "desc";
+                    desc.textContent = "agents/" + (a.role || "") + ".md";
+                    desc.title = desc.textContent;
+                    text.appendChild(role);
+                    text.appendChild(desc);
+                    const badge = document.createElement("span");
+                    badge.className =
+                        "subagent-badge " + (running ? "working" : "idle");
+                    badge.textContent = running ? "Running" : "Idle";
+                    row.appendChild(icon);
+                    row.appendChild(dot);
+                    row.appendChild(text);
+                    row.appendChild(badge);
+                    list.appendChild(row);
+                });
             }
 
             // Task 231: wholesale snapshot — backend activity plus
@@ -2275,8 +2353,12 @@
                 subagentRecords = Array.isArray(msg.subagents)
                     ? msg.subagents
                     : [];
+                definedAgents = Array.isArray(msg.defined_agents)
+                    ? msg.defined_agents
+                    : [];
                 refreshBackendDots();
                 renderSubagents();
+                renderDefinedAgents();
             }
 
             // Task 231: live delta — upsert the record, re-render.
