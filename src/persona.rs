@@ -318,26 +318,184 @@ const NON_NAMED_ROLES: &[&str] = &[
 const STARTER_TOOLS: &str = "repo_read, repo_glob, repo_grep, read_log, read_note, \
     list_notes, system_status, scan_directory";
 
+struct StarterProfile {
+    personality: &'static str,
+    valence: &'static str,
+    arousal: &'static str,
+    voice: &'static str,
+    rate: &'static str,
+    pitch: &'static str,
+    speech_style: &'static str,
+    autonomy: &'static str,
+    schedule: &'static str,
+}
+
+/// Per-agent defaults: keyword archetypes for the roles John names in
+/// practice, else a stable hash of the role so different agents get
+/// different personality/voice/emotion defaults (same agent, same file).
+fn starter_profile(role: &str) -> StarterProfile {
+    let has = |words: &[&str]| words.iter().any(|w| role.contains(w));
+    if has(&["sentinel", "watch", "guard", "sentry"]) {
+        return StarterProfile {
+            personality: "vigilant, terse, alert-first; speaks up only on change",
+            valence: "1.0",
+            arousal: "2.0",
+            voice: "M2",
+            rate: "0.98",
+            pitch: "-1",
+            speech_style: "short alert lines, facts first",
+            autonomy: "watch-and-report",
+            schedule: "continuous watch when a routine enables it, else on-demand",
+        };
+    }
+    if has(&["rook", "colonel", "audit", "inspector", "review"]) {
+        return StarterProfile {
+            personality: "stern, dry, exacting; audits before praise",
+            valence: "0.0",
+            arousal: "-1.0",
+            voice: "M1",
+            rate: "0.94",
+            pitch: "-2",
+            speech_style: "measured, formal, no filler",
+            autonomy: "supervised",
+            schedule: "on-demand audit",
+        };
+    }
+    if has(&["radar", "scout", "report", "recon", "survey"]) {
+        return StarterProfile {
+            personality: "brisk, curious, synthesis-minded; connects signals fast",
+            valence: "3.0",
+            arousal: "3.0",
+            voice: "M4",
+            rate: "1.05",
+            pitch: "1",
+            speech_style: "quick briefings, headline then detail",
+            autonomy: "supervised",
+            schedule: "on-demand recon/report",
+        };
+    }
+    const FALLBACK: &[StarterProfile] = &[
+        StarterProfile {
+            personality: "warm, steady, practical",
+            valence: "3.0",
+            arousal: "-2.0",
+            voice: "F1",
+            rate: "1.00",
+            pitch: "0",
+            speech_style: "plain and friendly",
+            autonomy: "supervised",
+            schedule: "on-demand",
+        },
+        StarterProfile {
+            personality: "methodical, precise, quietly dry-humored",
+            valence: "2.0",
+            arousal: "-1.0",
+            voice: "M3",
+            rate: "0.96",
+            pitch: "-1",
+            speech_style: "step-by-step, exact numbers",
+            autonomy: "supervised",
+            schedule: "on-demand",
+        },
+        StarterProfile {
+            personality: "playful, inventive, momentum-first",
+            valence: "5.0",
+            arousal: "3.0",
+            voice: "F2",
+            rate: "1.06",
+            pitch: "1",
+            speech_style: "light humor, then the work",
+            autonomy: "supervised",
+            schedule: "on-demand",
+        },
+        StarterProfile {
+            personality: "calm, patient, careful with uncertainty",
+            valence: "2.0",
+            arousal: "-3.0",
+            voice: "F3",
+            rate: "0.92",
+            pitch: "0",
+            speech_style: "unhurried, flags unknowns",
+            autonomy: "supervised",
+            schedule: "on-demand",
+        },
+        StarterProfile {
+            personality: "direct, no-nonsense, evidence-led",
+            valence: "1.0",
+            arousal: "1.0",
+            voice: "M5",
+            rate: "1.02",
+            pitch: "-1",
+            speech_style: "short sentences, verdict first",
+            autonomy: "supervised",
+            schedule: "on-demand",
+        },
+    ];
+    let hash = role
+        .bytes()
+        .fold(0usize, |a, b| a.wrapping_mul(31).wrapping_add(b as usize));
+    // Clone the chosen row field-by-field (all &'static str).
+    let p = &FALLBACK[hash % FALLBACK.len()];
+    StarterProfile {
+        personality: p.personality,
+        valence: p.valence,
+        arousal: p.arousal,
+        voice: p.voice,
+        rate: p.rate,
+        pitch: p.pitch,
+        speech_style: p.speech_style,
+        autonomy: p.autonomy,
+        schedule: p.schedule,
+    }
+}
+
 fn starter_persona_text(display_name: &str, role: &str, orders: &str) -> String {
     let name_yaml = display_name.replace('\\', "\\\\").replace('"', "\\\"");
+    let p = starter_profile(role);
     // First orders are recorded as history, capped, with fence/control
     // characters stripped so task text cannot break the file structure.
     let first_orders: String = orders
         .chars()
         .filter(|c| !c.is_control() || *c == '\n')
-        .take(500)
+        .take(300)
         .collect();
     let first_orders = first_orders.trim().replace("---", "- - -");
     format!(
-        "---\nname: \"{name_yaml}\"\nrole: {role}\ntools: [{STARTER_TOOLS}]\n---\n\
+        "---\nname: \"{name_yaml}\"\nrole: {role}\nbackend: local_ollama\n\
+         personality: \"{}\"\n\
+         emotion: {{baseline_valence: {}, baseline_arousal: {}, guardrail: middle}}\n\
+         voice: {{tts_voice: {}, rate: {}, pitch_semitones: {}, style: \"{}\"}}\n\
+         autonomy: {}\nschedule: \"{}\"\nquiet_hours: \"22:00-07:00 America/New_York\"\n\
+         tools: [{STARTER_TOOLS}]\n\
+         tools_denied: [run_shell, send_email, spawn_subagent]\n---\n\
          # {display_name}\n\n\
-         You are {display_name}, a Helix sub-agent. Work the commander's \
-         marching orders, verify before reporting, and finish with a concise \
-         summary of what you did and what you found.\n\n\
-         ## Orders\n\n\
-         Follow the orders given for each spawn. Report blockers plainly; do \
-         not invent state, schedules, or results.\n\n\
-         First assignment when this persona was created:\n\n{first_orders}\n"
+         ## Personality\nYou are {display_name}, a Helix sub-agent: {}. Mood colors tone only, never task logic.\n\n\
+         ## Emotion\nBaseline valence {} / arousal {} (bubble -10..+10), guardrail middle (tone only). Independent mood; do not mirror John's.\n\n\
+         ## Speech / voice\nTTS voice {}, rate {}, pitch {} semitones. Style: {}. Keep spoken reports short.\n\n\
+         ## Role, orders, schedule\nSchedule: {}. Follow each spawn's marching orders. First assignment when created:\n{first_orders}\n\n\
+         ## Independence / autonomy\nLevel: {}. Act inside your orders without asking. Ask John/commander first before: deleting or overwriting files, sending mail/messages, spending money/API budget, pushing/merging/deploying, changing config or persona files, contacting anyone external.\n\n\
+         ## Tools and backend\nAllowed: {STARTER_TOOLS}. Denied: run_shell, send_email, spawn_subagent (never delegate further). Backend preference: local_ollama; finance/private work stays local, never cloud.\n\n\
+         ## Memory notes\nStart each run by checking notes/logs your tools can read. Put durable facts, decisions, and open threads in your report for the commander to save; never invent remembered state.\n\n\
+         ## Reporting / quiet hours\nReport: verdict first, evidence, blockers, next step. Quiet hours 22:00-07:00 America/New_York: urgent failures only, routine reports wait.\n\n\
+         ## Limits / escalation\nVerify before reporting; say what is uncertain. Escalate to commander/John when blocked, when orders conflict, when a tool is denied, or when the task needs anything on the ask-first list. Never invent state, schedules, or results.\n",
+        p.personality,
+        p.valence,
+        p.arousal,
+        p.voice,
+        p.rate,
+        p.pitch,
+        p.speech_style,
+        p.autonomy,
+        p.schedule,
+        p.personality,
+        p.valence,
+        p.arousal,
+        p.voice,
+        p.rate,
+        p.pitch,
+        p.speech_style,
+        p.schedule,
+        p.autonomy
     )
 }
 
@@ -930,9 +1088,41 @@ mod tests {
         assert!(text.contains("name: \"Colonel Rook\""), "{text}");
         assert!(text.contains("role: colonel-rook"), "{text}");
         assert!(text.contains("tools: [repo_read"), "{text}");
-        assert!(!text.contains("run_shell"), "{text}");
-        assert!(text.contains("## Orders"), "{text}");
+        assert!(
+            !text.contains("tools: [repo_read, repo_glob, repo_grep, read_log, read_note, list_notes, system_status, scan_directory, run_shell"),
+            "{text}"
+        );
+        for section in [
+            "personality:",
+            "emotion: {baseline_valence:",
+            "guardrail: middle",
+            "voice: {tts_voice: M1",
+            "pitch_semitones:",
+            "autonomy:",
+            "schedule:",
+            "quiet_hours:",
+            "tools_denied: [run_shell, send_email, spawn_subagent]",
+            "backend: local_ollama",
+            "## Personality",
+            "## Emotion",
+            "## Speech / voice",
+            "## Role, orders, schedule",
+            "## Independence / autonomy",
+            "Ask John/commander first before:",
+            "## Tools and backend",
+            "## Memory notes",
+            "## Reporting / quiet hours",
+            "## Limits / escalation",
+        ] {
+            assert!(text.contains(section), "missing {section}:\n{text}");
+        }
+        assert!(text.len() as u64 <= MAX_PERSONA_BYTES, "{}", text.len());
         assert!(text.contains("Audit the reports."), "{text}");
+        // Different agents get different voice/personality defaults:
+        let sentinel = starter_persona_text("Sentinel", "sentinel", "Watch.");
+        assert!(sentinel.contains("tts_voice: M2"), "{sentinel}");
+        assert!(sentinel.contains("vigilant"), "{sentinel}");
+        assert_ne!(sentinel, text);
         assert_eq!(
             list_defined_agents_in(&dir),
             vec![DefinedAgent {
