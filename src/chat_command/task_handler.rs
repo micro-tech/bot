@@ -171,10 +171,15 @@ pub fn role_for(scope: &Scope) -> String {
 /// it states the role, it does not grant anything — the allowlist
 /// does that).
 pub fn role_file_content(role: &str, tools: &[String]) -> String {
-    format!(
+    // Full persona template (personality/emotion/voice/independence/…)
+    // with the scope allowlist preserved exactly; this file is rewritten
+    // on task submit, so the generator itself is the upgrade path for
+    // chat-task-read / chat-task-write-*.
+    let old = format!(
         "---\ntools: [{}]\n---\nTask worker role `{role}` (managed by the chat-command handler; rewritten on task submit).\nComplete the assigned task and report concisely.\n",
         tools.join(", ")
-    )
+    );
+    crate::persona::upgrade_persona_text(role, &old).unwrap_or(old)
 }
 
 /// Write the role file at `path` (creating parent dirs). Skips the
@@ -981,7 +986,12 @@ mod tests {
             "chat-task-read",
             &["read_note".to_string(), "read_email".to_string()],
         );
-        assert!(content.starts_with("---\ntools: [read_note, read_email]\n---\n"));
+        assert!(
+            content.contains("tools: [read_note, read_email]"),
+            "{content}"
+        );
+        assert!(content.contains("personality:"), "{content}");
+        assert!(content.contains("tts_voice: F4"), "{content}");
         assert!(content.contains("chat-task-read"));
     }
 

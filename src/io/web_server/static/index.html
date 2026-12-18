@@ -1074,6 +1074,7 @@
                     <div id="agent-detail-meta" style="color: var(--muted); font-size: .85em"></div>
                     <div class="agent-detail-actions">
                         <button onclick="saveAgentPersona()">Save persona</button>
+                        <button id="agent-upgrade-btn" onclick="upgradeAgentPersona()">Upgrade persona</button>
                         <button onclick="reloadAgentDetail()">Reload</button>
                         <button onclick="askAgentInChat()">Give orders in chat</button>
                         <button onclick="closeAgentDetail()">Close</button>
@@ -2404,7 +2405,8 @@
                     agentDetailName = d.name || d.role;
                     document.getElementById("agent-detail-name").textContent = agentDetailName;
                     document.getElementById("agent-detail-meta").textContent =
-                        d.persona_path + " • " + d.status + (d.pending_draft ? " • pending draft awaiting approval" : "");
+                        d.persona_path + " • " + d.status + (d.needs_upgrade ? " • old format — upgrade available" : " • full template") + (d.pending_draft ? " • pending draft awaiting approval" : "");
+                    document.getElementById("agent-upgrade-btn").disabled = !d.needs_upgrade;
                     document.getElementById("agent-detail-current").textContent =
                         d.current && d.current.length ? d.current.map(fmtAgentRun).join("\n\n") : "Idle — not working on anything right now.";
                     const hist = (d.history || []).slice().reverse();
@@ -2432,6 +2434,18 @@
                     if (!r.ok || !d.ok) throw new Error(d.error || ("HTTP " + r.status));
                     status.textContent = "Saved (backup rotated).";
                 } catch (e) { status.textContent = "Save failed: " + e.message; }
+            }
+            async function upgradeAgentPersona() {
+                if (!agentDetailRole) return;
+                const status = document.getElementById("agent-detail-status");
+                status.textContent = "Upgrading…";
+                try {
+                    const r = await opsFetch("/api/agents/" + encodeURIComponent(agentDetailRole) + "/upgrade", { method: "POST" });
+                    const d = await r.json();
+                    if (!r.ok || !d.ok) throw new Error(d.error || ("HTTP " + r.status));
+                    status.textContent = d.upgraded ? "Upgraded to full template (backup rotated)." : "Already full template.";
+                    openAgentDetail(agentDetailRole);
+                } catch (e) { status.textContent = "Upgrade failed: " + e.message; }
             }
             function askAgentInChat() {
                 const input = document.getElementById("chat-input");
