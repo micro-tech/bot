@@ -724,6 +724,78 @@ fn agent_status_snapshot(state: &AppState) -> String {
 // ── agent_status builder (task 230) ───────────────────────────────────────────
 // Split from agent_status_snapshot so the bridge thread (which only holds the
 // pieces, not AppState) can re-broadcast without cloning the whole state.
+/// Merge persona-defined agents with registry-only roles into one roster.
+/// Each entry carries status, has_persona, history_count and last_task so
+/// the left pane needs no separate running/history window.
+fn merge_agent_roster(persona_agents: &[(String, String)], subagents: &[Value]) -> Vec<Value> {
+    use std::collections::BTreeMap;
+    #[derive(Default)]
+    struct Entry {
+        name: String,
+        has_persona: bool,
+        working: bool,
+        history_count: usize,
+        last_task: String,
+        last_started: u64,
+    }
+    let mut map: BTreeMap<String, Entry> = BTreeMap::new();
+    for (role, name) in persona_agents {
+        if let Some(stem) = crate::persona::sanitize_role(role) {
+            let e = map.entry(stem).or_default();
+            e.name = name.clone();
+            e.has_persona = true;
+        }
+    }
+    for s in subagents {
+        let Some(stem) = s["role_hint"]
+            .as_str()
+            .and_then(crate::persona::sanitize_role)
+        else {
+            continue;
+        };
+        let e = map.entry(stem.clone()).or_default();
+        if e.name.is_empty() {
+            e.name = stem
+                .split(['-', '_'])
+                .map(|w| {
+                    let mut c = w.chars();
+                    c.next()
+                        .map(|f| f.to_uppercase().collect::<String>() + c.as_str())
+                        .unwrap_or_default()
+                })
+                .collect::<Vec<_>>()
+                .join(" ");
+        }
+        e.history_count += 1;
+        if s["status"] == "working" {
+            e.working = true;
+        }
+        let started = s["started_at_ms"].as_u64().unwrap_or(0);
+        if started >= e.last_started {
+            e.last_started = started;
+            e.last_task = s["task_summary"].as_str().unwrap_or("").to_string();
+        }
+    }
+    let mut out: Vec<Value> = map
+        .into_iter()
+        .map(|(role, e)| {
+            json!({
+                "role": role, "name": e.name,
+                "status": if e.working { "working" } else { "idle" },
+                "has_persona": e.has_persona,
+                "history_count": e.history_count,
+                "last_task": e.last_task,
+            })
+        })
+        .collect();
+    out.sort_by(|a, b| {
+        (b["status"] == "working")
+            .cmp(&(a["status"] == "working"))
+            .then(a["name"].as_str().cmp(&b["name"].as_str()))
+    });
+    out
+}
+
 fn build_agent_status(
     backends_json: &str,
     inflight: &Arc<Mutex<HashMap<u64, (String, u64)>>>,
@@ -747,26 +819,14 @@ fn build_agent_status(
         .iter()
         .map(crate::agents::subagent_registry::record_to_json)
         .collect();
-    // Defined agents (persona files) beside the running registry: idle
-    // unless a working sub-agent carries that role. Defined != running.
-    let working_roles: Vec<String> = subagents
-        .iter()
-        .filter(|s| s["status"] == "working")
-        .filter_map(|s| s["role_hint"].as_str())
-        .filter_map(crate::persona::sanitize_role)
+    // One agent roster: persona files UNION roles seen in the registry
+    // (quartermaster, builder, ...). History lives in each agent detail,
+    // so there is no separate running-list window in the UI.
+    let persona_agents: Vec<(String, String)> = crate::persona::list_defined_agents()
+        .into_iter()
+        .map(|a| (a.role, a.name))
         .collect();
-    let defined_agents: Vec<Value> = crate::persona::list_defined_agents()
-        .iter()
-        .map(|a| {
-            let running =
-                crate::persona::sanitize_role(&a.role).is_some_and(|r| working_roles.contains(&r));
-            json!({
-                "role": a.role,
-                "name": a.name,
-                "status": if running { "working" } else { "idle" },
-            })
-        })
-        .collect();
+    let defined_agents = merge_agent_roster(&persona_agents, &subagents);
     json!({
         "type": "agent_status",
         "backends": backends_out,
@@ -2414,17 +2474,32 @@ async fn agent_detail(AxumPath(role): AxumPath<String>) -> impl IntoResponse {
 fn agent_detail_value(role: &str) -> Result<Value, String> {
     let stem =
         crate::persona::sanitize_role(role).ok_or_else(|| "invalid role name".to_string())?;
-    let (persona_text, path, pending_draft) = crate::persona::read_defined_agent_text(&stem)?;
+    let persona = crate::persona::read_defined_agent_text(&stem);
+    let has_persona = persona.is_ok();
+    let (persona_text, path, pending_draft) = persona.unwrap_or_default();
     let name = crate::persona::list_defined_agents()
         .into_iter()
         .find(|a| crate::persona::sanitize_role(&a.role).as_deref() == Some(stem.as_str()))
         .map(|a| a.name)
-        .unwrap_or_else(|| stem.clone());
+        .unwrap_or_else(|| {
+            stem.split(['-', '_'])
+                .map(|w| {
+                    let mut c = w.chars();
+                    c.next()
+                        .map(|f| f.to_uppercase().collect::<String>() + c.as_str())
+                        .unwrap_or_default()
+                })
+                .collect::<Vec<_>>()
+                .join(" ")
+        });
     let history: Vec<Value> = crate::agents::subagent_registry::snapshot()
         .iter()
         .filter(|r| crate::persona::sanitize_role(&r.role_hint).as_deref() == Some(stem.as_str()))
         .map(crate::agents::subagent_registry::record_to_json)
         .collect();
+    if !has_persona && history.is_empty() {
+        return Err(format!("no defined agent or recorded runs for {}", stem));
+    }
     let current: Vec<Value> = history
         .iter()
         .filter(|r| r["status"] == "working")
@@ -2439,7 +2514,8 @@ fn agent_detail_value(role: &str) -> Result<Value, String> {
         "persona_file": path.display().to_string(),
         "persona_text": persona_text,
         "pending_draft": pending_draft,
-        "needs_upgrade": crate::persona::persona_needs_upgrade(&persona_text),
+        "has_persona": has_persona,
+        "needs_upgrade": has_persona && crate::persona::persona_needs_upgrade(&persona_text),
         "current": current,
         "history": history,
     }))
@@ -4776,6 +4852,32 @@ mod tests {
             defined.iter().filter(|a| a["status"] == "idle").count() as u64
         );
         reg::reset_for_tests();
+    }
+
+    #[test]
+    fn roster_merges_persona_and_registry_only_agents() {
+        let persona = vec![("loop-worker".to_string(), "Sergeant Trace".to_string())];
+        let subs = vec![
+            json!({"role_hint":"quartermaster","status":"done","task_summary":"Check the Gmail inbox","started_at_ms":10}),
+            json!({"role_hint":"quartermaster","status":"working","task_summary":"Check the Gmail inbox again","started_at_ms":20}),
+            json!({"role_hint":"builder","status":"done","task_summary":"build it","started_at_ms":5}),
+            json!({"role_hint":"loop-worker","status":"done","task_summary":"trace","started_at_ms":7}),
+        ];
+        let roster = merge_agent_roster(&persona, &subs);
+        assert_eq!(roster.len(), 3);
+        let q = roster
+            .iter()
+            .find(|a| a["role"] == "quartermaster")
+            .unwrap();
+        assert_eq!(q["name"], "Quartermaster");
+        assert_eq!(q["status"], "working");
+        assert_eq!(q["has_persona"], false);
+        assert_eq!(q["history_count"], 2);
+        assert_eq!(q["last_task"], "Check the Gmail inbox again");
+        let t = roster.iter().find(|a| a["role"] == "loop-worker").unwrap();
+        assert_eq!(t["name"], "Sergeant Trace");
+        assert_eq!(t["has_persona"], true);
+        assert_eq!(roster[0]["role"], "quartermaster"); // working first
     }
 
     #[test]
