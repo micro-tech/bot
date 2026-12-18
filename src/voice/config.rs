@@ -5,6 +5,7 @@
 //! (verified against the live box on 2026-10-18) apply.
 
 use serde::Deserialize;
+use std::collections::HashMap;
 
 /// Parsed `[voice]` section.
 #[derive(Debug, Clone, Deserialize)]
@@ -49,6 +50,65 @@ pub struct VoiceConfig {
     /// The web UI toggle overrides this per-session (localStorage).
     #[serde(default)]
     pub autoplay: bool,
+
+    /// Per-agent voice overrides (task 430):
+    /// `[voice.agents.sentinel] voice = "M2" rate = 0.98 ...`.
+    /// Persona-file voice wins over this map; this wins over default.
+    #[serde(default)]
+    pub agents: HashMap<String, AgentVoice>,
+}
+
+/// One agent's TTS profile: preset id plus rate/pitch/style hints.
+/// `rate` maps to the OpenAI speech `speed` field; pitch/style ride
+/// along as extra fields for voice servers that honour them.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+pub struct AgentVoice {
+    #[serde(default, alias = "tts_voice")]
+    pub voice: Option<String>,
+    #[serde(default)]
+    pub rate: Option<f64>,
+    #[serde(default)]
+    pub pitch_semitones: Option<f64>,
+    #[serde(default)]
+    pub style: Option<String>,
+}
+
+impl AgentVoice {
+    /// Clamp to sane ranges; drop empty strings. Never errors.
+    pub fn sanitized(mut self) -> Self {
+        self.voice = self.voice.filter(|v| !v.trim().is_empty());
+        self.style = self.style.filter(|v| !v.trim().is_empty());
+        self.rate = self
+            .rate
+            .filter(|r| r.is_finite())
+            .map(|r| r.clamp(0.5, 2.0));
+        self.pitch_semitones = self
+            .pitch_semitones
+            .filter(|r| r.is_finite())
+            .map(|r| r.clamp(-12.0, 12.0));
+        self
+    }
+    pub fn is_empty(&self) -> bool {
+        self.voice.is_none()
+            && self.rate.is_none()
+            && self.pitch_semitones.is_none()
+            && self.style.is_none()
+    }
+}
+
+/// Normalise an agent/sender label for voice lookup:
+/// "Colonel Rook" / "colonel_rook" -> "colonel-rook".
+pub fn normalize_agent_key(agent: &str) -> String {
+    agent
+        .trim()
+        .to_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect::<String>()
+        .split('-')
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join("-")
 }
 
 fn default_host() -> String {
@@ -81,6 +141,7 @@ impl Default for VoiceConfig {
             stt_model: String::new(),
             ptt_hotkey: default_ptt_hotkey(),
             autoplay: false,
+            agents: HashMap::new(),
         }
     }
 }
@@ -91,6 +152,16 @@ impl VoiceConfig {
     /// Fallbacks are logged (task 265) via `config::load_section`.
     pub fn load_from_toml(toml_str: &str) -> Self {
         crate::config::load_section(toml_str, "[voice]", |v| v.get("voice").cloned())
+    }
+
+    /// Config-map voice for an agent label, if any (task 430).
+    pub fn agent_voice(&self, agent: &str) -> Option<AgentVoice> {
+        let key = normalize_agent_key(agent);
+        self.agents
+            .iter()
+            .find(|(k, _)| normalize_agent_key(k) == key)
+            .map(|(_, v)| v.clone().sanitized())
+            .filter(|v| !v.is_empty())
     }
 
     /// Base URL for the voice box, e.g. "http://192.168.1.142:8081".
@@ -169,5 +240,20 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(cfg.base_url(), "https://voice.example.com:443");
+    }
+
+    #[test]
+    fn per_agent_voice_map_parses_and_normalizes() {
+        let cfg = VoiceConfig::load_from_toml(
+            "[voice]\ndefault_voice = \"M1\"\n[voice.agents.sentinel]\nvoice = \"M2\"\nrate = 0.98\npitch_semitones = -1\nstyle = \"short alert lines\"\n[voice.agents.colonel-rook]\ntts_voice = \"M3\"\nrate = 9.0\n",
+        );
+        let s = cfg.agent_voice("Sentinel").unwrap();
+        assert_eq!(s.voice.as_deref(), Some("M2"));
+        assert_eq!(s.rate, Some(0.98));
+        assert_eq!(s.pitch_semitones, Some(-1.0));
+        let r = cfg.agent_voice("Colonel Rook").unwrap();
+        assert_eq!(r.voice.as_deref(), Some("M3"));
+        assert_eq!(r.rate, Some(2.0)); // clamped
+        assert!(cfg.agent_voice("nobody").is_none());
     }
 }

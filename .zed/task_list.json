@@ -11055,7 +11055,7 @@
             "430.1"
           ],
           "id": "430.2",
-          "status": "pending",
+          "status": "done",
           "title": "Design the per-agent voice mapping: config shape for agent-to-voice presets (four picker backends plus crew sub-agents), unknown-agent fallback to default_voice, where the map lives ([voice] section)"
         },
         {
@@ -11063,7 +11063,7 @@
             "430.2"
           ],
           "id": "430.3",
-          "status": "pending",
+          "status": "done",
           "title": "Build (Helix side, no voice-box change): browser passes the reply sender/agent with the speak request, proxy resolves agent to voice preset via the map, existing voice field carries it to the server"
         },
         {
@@ -11088,7 +11088,7 @@
             "430.3"
           ],
           "id": "430.6",
-          "status": "pending",
+          "status": "done",
           "title": "Error checking: unknown agent falls back to default_voice (never errors the speak), unknown preset surfaces a structured error (no silent wrong voice), request validation unchanged (empty/too-long text still rejected)"
         },
         {
@@ -11096,7 +11096,7 @@
             "430.3"
           ],
           "id": "430.7",
-          "status": "pending",
+          "status": "done",
           "title": "Cargo test coverage: unit tests for agent-to-voice mapping (known agent, unknown agent fallback, empty map), proxy voice resolution, mock voice-box asserting the voice value reaches the server"
         },
         {
@@ -11104,7 +11104,7 @@
             "430.3"
           ],
           "id": "430.8",
-          "status": "pending",
+          "status": "done",
           "title": "Documentation: per-agent voice mapping and request flow recorded in code comments (voice config, speak proxy, browser speakText)"
         },
         {

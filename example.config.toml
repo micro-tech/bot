@@ -159,6 +159,15 @@ auto_send = true
 # port = 8081               # audiocpp_server port
 # tts_model = "supertonic-tts"  # model id for /v1/audio/speech
 # default_voice = "M1"      # TTS voice preset
+# Per-agent voices (task 430). Persona file voice wins over this map.
+# [voice.agents.sentinel]
+# voice = "M2"
+# rate = 0.98
+# pitch_semitones = -1
+# style = "short alert lines, facts first"
+# [voice.agents.radar]
+# voice = "M4"
+# rate = 1.05
 # timeout_ms = 30000        # HTTP timeout for voice-box calls
 # stt_model = "citrinet-asr" # model id for /v1/audio/transcriptions ("" = server default)
 # ptt_hotkey = "ControlRight" # web UI push-to-talk hotkey (KeyboardEvent.code); "" disables it
