@@ -563,6 +563,51 @@ pub fn ensure_defined_agent_persona(
     ensure_defined_agent_persona_in(&persona_dir(), role_hint, orders)
 }
 
+/// Read one defined agent persona file for the detail view. Only an
+/// existing agents/<role>.md is readable; role is sanitized first.
+pub fn read_defined_agent_text_in(
+    dir: &Path,
+    role: &str,
+) -> Result<(String, PathBuf, bool), String> {
+    let stem = sanitize_role(role).ok_or_else(|| "invalid role name".to_string())?;
+    let path = dir.join("agents").join(format!("{stem}.md"));
+    let text = std::fs::read_to_string(&path)
+        .map_err(|_| format!("no defined agent persona at {}", path.display()))?;
+    let pending = pending_path(&path).is_file();
+    Ok((text, path, pending))
+}
+
+pub fn read_defined_agent_text(role: &str) -> Result<(String, PathBuf, bool), String> {
+    read_defined_agent_text_in(&persona_dir(), role)
+}
+
+/// Save an edited persona from the detail view. Existing files only
+/// (creation stays with spawn auto-build), backups rotate first, size
+/// capped, and a pending draft is left untouched.
+pub fn save_defined_agent_text_in(dir: &Path, role: &str, text: &str) -> Result<PathBuf, String> {
+    let stem = sanitize_role(role).ok_or_else(|| "invalid role name".to_string())?;
+    if text.trim().is_empty() {
+        return Err("persona text is empty; refusing to save".to_string());
+    }
+    if text.len() > 16_384 {
+        return Err("persona text over 16384-byte cap; refusing to save".to_string());
+    }
+    let path = dir.join("agents").join(format!("{stem}.md"));
+    if !path.is_file() {
+        return Err(format!(
+            "no defined agent persona at {}; spawn the named agent first",
+            path.display()
+        ));
+    }
+    rotate_backups(&path).map_err(|e| e.to_string())?;
+    std::fs::write(&path, text).map_err(|e| e.to_string())?;
+    Ok(path)
+}
+
+pub fn save_defined_agent_text(role: &str, text: &str) -> Result<PathBuf, String> {
+    save_defined_agent_text_in(&persona_dir(), role, text)
+}
+
 /// Load a persona file. Returns None when the role fails sanitization or
 /// the file is missing/unreadable (caller falls back to default behavior).
 pub fn load_persona(role: Option<&str>) -> Option<Persona> {
@@ -1152,6 +1197,15 @@ mod tests {
                 "role {role}"
             );
         }
+        // Detail read/save: existing only, backup rotated, pending untouched.
+        let (read_back, _, pending) = read_defined_agent_text_in(&dir, "Colonel Rook").unwrap();
+        assert_eq!(read_back, text);
+        assert!(!pending);
+        save_defined_agent_text_in(&dir, "colonel-rook", "# Colonel Rook\nEdited.\n").unwrap();
+        assert!(std::fs::read_to_string(&path).unwrap().contains("Edited."));
+        assert!(dir.join("agents/colonel-rook.md.bak.1").is_file());
+        assert!(save_defined_agent_text_in(&dir, "nobody", "# X\n").is_err());
+        assert!(read_defined_agent_text_in(&dir, "../../etc").is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
