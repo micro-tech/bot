@@ -742,10 +742,31 @@ fn build_agent_status(
         .iter()
         .map(crate::agents::subagent_registry::record_to_json)
         .collect();
+    // Defined agents (persona files) beside the running registry: idle
+    // unless a working sub-agent carries that role. Defined != running.
+    let working_roles: Vec<String> = subagents
+        .iter()
+        .filter(|s| s["status"] == "working")
+        .filter_map(|s| s["role_hint"].as_str())
+        .filter_map(crate::persona::sanitize_role)
+        .collect();
+    let defined_agents: Vec<Value> = crate::persona::list_defined_agents()
+        .iter()
+        .map(|a| {
+            let running =
+                crate::persona::sanitize_role(&a.role).is_some_and(|r| working_roles.contains(&r));
+            json!({
+                "role": a.role,
+                "name": a.name,
+                "status": if running { "working" } else { "idle" },
+            })
+        })
+        .collect();
     json!({
         "type": "agent_status",
         "backends": backends_out,
         "subagents": subagents,
+        "defined_agents": defined_agents,
     })
     .to_string()
 }
@@ -2379,6 +2400,9 @@ fn agents_status_value(state: &AppState) -> Value {
     let running = subs.iter().filter(|s| s["status"] == "working").count();
     v["running"] = json!(running);
     v["finished"] = json!(subs.len() - running);
+    let defined = v["defined_agents"].as_array().cloned().unwrap_or_default();
+    v["defined"] = json!(defined.len());
+    v["idle_defined"] = json!(defined.iter().filter(|a| a["status"] == "idle").count());
     v["generated_at_ms"] = json!(get_timestamp());
     v
 }
@@ -4629,6 +4653,19 @@ mod tests {
                 .any(|s| s["id"] == "test-api-1" && s["status"] == "working")
         );
         assert!(v["generated_at_ms"].as_u64().unwrap() > 0);
+        // Defined agents ride along with an idle/working status each,
+        // and the counts agree with the list:
+        let defined = v["defined_agents"].as_array().unwrap();
+        assert_eq!(v["defined"].as_u64().unwrap(), defined.len() as u64);
+        assert!(
+            defined
+                .iter()
+                .all(|a| a["status"] == "idle" || a["status"] == "working")
+        );
+        assert_eq!(
+            v["idle_defined"].as_u64().unwrap(),
+            defined.iter().filter(|a| a["status"] == "idle").count() as u64
+        );
         reg::reset_for_tests();
     }
 
