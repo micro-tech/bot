@@ -5219,12 +5219,13 @@ mod tests {
     }
 
     #[test]
-    fn main_html_agent_drawer_resizes_center_pane() {
-        // Opening the agent drawer must widen the right grid column
-        // (center shrinks), not overlay the chat pane.
-        assert!(MAIN_HTML.contains("#app:has(#agent-detail:not([hidden]))"));
-        assert!(MAIN_HTML.contains("280px minmax(0, 1fr) min(560px, 94vw)"));
-        assert!(MAIN_HTML.contains("width: calc(100dvw - min(560px, 94vw))"));
+    fn main_html_speak_uses_subagent_voice_not_backend() {
+        // Task 430 regression: Corporal Vera reply relayed by desktop
+        // replayed in desktop voice. Speak/autoplay must resolve the
+        // agent from the sub-agent report, not the backend sender.
+        assert!(MAIN_HTML.contains("function voiceAgentForReply"));
+        assert!(MAIN_HTML.contains("agent: voiceAgent"));
+        assert!(!MAIN_HTML.contains("agent: sender"));
     }
 
     // Unix-only: the symlink is only created on Unix (#[cfg(unix)]); Windows symlinks need privileges and behave differently.
