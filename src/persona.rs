@@ -17,6 +17,10 @@
 //!   and NEVER writes live files: drafts land as `.pending`, John approves
 //!   via `/persona approve`. Revision guards: 4KB cap, 3 rotating backups,
 //!   max 1 revision/file/hour, runaway tripwire.
+//! - Exception John asked for explicitly: when the commander spawns a NEW
+//!   named role, Helix first builds a deterministic starter persona at
+//!   `agents/<role>.md` (read-only default tools) so the Defined agents
+//!   panel shows it. Existing live or `.pending` files are never overwritten.
 //!
 //! Why a hand-rolled frontmatter parser instead of serde_yaml: the only
 //! machine-read key is `tools: [...]`; one more dependency for that would
@@ -38,7 +42,7 @@ pub fn set_persona_dir(dir: PathBuf) {
     let _ = PERSONA_DIR.set(dir);
 }
 
-fn persona_dir() -> PathBuf {
+pub(crate) fn persona_dir() -> PathBuf {
     PERSONA_DIR
         .get()
         .cloned()
@@ -68,18 +72,28 @@ pub struct Persona {
 }
 
 /// Sanitize a role hint into a safe file stem: lowercase `[a-z0-9-_]`.
-/// Anything smelling of path traversal (`/`, `\`, `..`) is rejected to
-/// None (caller falls back to the default behavior).
+/// Display names slugify (`Colonel Rook` -> `colonel-rook`) so the file
+/// created on spawn is the file later spawns load. Anything smelling of
+/// path traversal (`/`, `\`, `..`) is rejected to None (caller falls back
+/// to the default behavior).
 pub fn sanitize_role(role: &str) -> Option<String> {
     if role.contains('/') || role.contains('\\') || role.contains("..") {
         return None;
     }
-    let stem: String = role
-        .to_lowercase()
-        .chars()
-        .filter(|c| c.is_ascii_alphanumeric() || *c == '-' || *c == '_')
-        .collect();
-    if stem.is_empty() { None } else { Some(stem) }
+    let mut stem = String::new();
+    for c in role.trim().to_lowercase().chars() {
+        if c.is_ascii_alphanumeric() || c == '_' {
+            stem.push(c);
+        } else if (c == '-' || c.is_whitespace()) && !stem.is_empty() && !stem.ends_with('-') {
+            stem.push('-');
+        }
+    }
+    let stem = stem.trim_matches(['-', '_']).to_string();
+    if stem.is_empty() || stem.len() > 64 {
+        None
+    } else {
+        Some(stem)
+    }
 }
 
 /// Resolve the persona file path. `None` role -> `<rt>/agent.md`;
@@ -102,7 +116,7 @@ fn split_frontmatter(text: &str) -> (String, Option<Vec<String>>) {
     // M16: normalise CRLF -> LF first. `str::lines()` strips a trailing
     // `\r` from each line, so byte offsets computed from `line.len() + 1`
     // drift by one per line on CRLF files and the body starts mid-fence
-    // (a stray `-\r\n` — seen on agents/loop-worker.md, CRLF in the
+    // (a stray `-\r\n` — seen on assets/personas/loop-worker.md, CRLF in the
     // Windows checkout). Normalising makes CRLF and LF parse identically.
     let text = text.replace("\r\n", "\n");
     let mut lines = text.lines();
@@ -267,9 +281,604 @@ pub fn list_defined_agents_in(dir: &Path) -> Vec<DefinedAgent> {
     out
 }
 
+/// John's military roster names for built-in roles: (old default, new).
+pub fn canonical_agent_name(role: &str) -> Option<(&'static str, &'static str)> {
+    match role {
+        "loop-drafter" => Some(("Loop Drafter", "Private Lance")),
+        "chat-task-read" => Some(("Chat Task Read", "Corporal Vera")),
+        "loop-worker" => Some(("Loop Worker", "Sergeant Trace")),
+        _ => None,
+    }
+}
+
+/// Rename only the old default name line / heading; any user-chosen name
+/// or other edit is preserved untouched. None = nothing to rename.
+pub fn rename_default_agent_name(role: &str, text: &str) -> Option<String> {
+    let (old, new) = canonical_agent_name(role)?;
+    let mut changed = false;
+    let out: Vec<String> = text
+        .lines()
+        .map(|line| {
+            let t = line.trim();
+            if t == format!("name: \"{old}\"") || t == format!("name: {old}") {
+                changed = true;
+                format!("name: \"{new}\"")
+            } else if t == format!("# {old}") {
+                changed = true;
+                format!("# {new}")
+            } else {
+                line.to_string()
+            }
+        })
+        .collect();
+    if changed {
+        Some(out.join("\n") + if text.ends_with('\n') { "\n" } else { "" })
+    } else {
+        None
+    }
+}
+
+const SHIPPED_PERSONAS: &[(&str, &str)] = &[
+    (
+        "colonel-rook",
+        include_str!("../assets/personas/colonel-rook.md"),
+    ),
+    (
+        "corporal-radar",
+        include_str!("../assets/personas/corporal-radar.md"),
+    ),
+];
+
+/// Seed shipped personas (Rook, Radar) into the runtime agents dir,
+/// never overwriting, and migrate old default names on seeded copies
+/// (rename only exact old name/heading lines; user edits preserved).
+pub fn ensure_shipped_personas_in(dir: &Path) {
+    let agents = dir.join("agents");
+    for (role, content) in SHIPPED_PERSONAS {
+        let path = agents.join(format!("{role}.md"));
+        if !path.exists()
+            && !pending_path(&path).exists()
+            && std::fs::create_dir_all(&agents).is_ok()
+        {
+            use std::io::Write;
+            if let Ok(mut f) = std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)
+            {
+                let _ = f.write_all(content.as_bytes());
+            }
+        }
+    }
+    for role in ["loop-drafter", "loop-worker"] {
+        let path = agents.join(format!("{role}.md"));
+        if pending_path(&path).exists() {
+            continue;
+        }
+        if let Ok(text) = std::fs::read_to_string(&path)
+            && let Some(renamed) = rename_default_agent_name(role, &text)
+            && rotate_backups(&path).is_ok()
+        {
+            let _ = std::fs::write(&path, renamed);
+        }
+    }
+}
+
 /// Defined agents in the live persona dir (see `list_defined_agents_in`).
 pub fn list_defined_agents() -> Vec<DefinedAgent> {
+    ensure_shipped_personas_in(&persona_dir());
     list_defined_agents_in(&persona_dir())
+}
+
+/// Outcome of building a starter persona for a newly named sub-agent.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DefinedPersona {
+    Created(PathBuf),
+    Existing(PathBuf),
+    /// A `.pending` draft awaits John's approval; auto-create must not
+    /// bypass that gate by writing the live file beside it.
+    PendingDraft(PathBuf),
+    /// Generic/internal role hints are not named agents; no file built.
+    Skipped,
+}
+
+/// Roles that are spawn hints or Helix-internal workers, not named agents
+/// John asked to define. Internal workers seed their own persona files.
+const NON_NAMED_ROLES: &[&str] = &[
+    "any",
+    "auto",
+    "builder",
+    "chat-task-read",
+    "loop-drafter",
+    "loop-worker",
+    "planner",
+    "reviewer",
+    "ui",
+];
+
+/// Read-only starter allowlist for an auto-built persona. John widens it
+/// by editing the file; a brand-new named agent never starts with shell,
+/// mail-send, or file-write tools just because it was named in chat.
+const STARTER_TOOLS: &str = "repo_read, repo_glob, repo_grep, read_log, read_note, \
+    list_notes, system_status, scan_directory";
+
+struct StarterProfile {
+    personality: &'static str,
+    valence: &'static str,
+    arousal: &'static str,
+    voice: &'static str,
+    rate: &'static str,
+    pitch: &'static str,
+    speech_style: &'static str,
+    autonomy: &'static str,
+    schedule: &'static str,
+}
+
+/// Per-agent defaults: keyword archetypes for the roles John names in
+/// practice, else a stable hash of the role so different agents get
+/// different personality/voice/emotion defaults (same agent, same file).
+fn starter_profile(role: &str) -> StarterProfile {
+    let has = |words: &[&str]| words.iter().any(|w| role.contains(w));
+    if has(&["sentinel", "watch", "guard", "sentry"]) {
+        return StarterProfile {
+            personality: "vigilant, terse, alert-first; speaks up only on change",
+            valence: "1.0",
+            arousal: "2.0",
+            voice: "M2",
+            rate: "0.98",
+            pitch: "-1",
+            speech_style: "short alert lines, facts first",
+            autonomy: "watch-and-report",
+            schedule: "continuous watch when a routine enables it, else on-demand",
+        };
+    }
+    if has(&["rook", "colonel", "audit", "inspector", "review"]) {
+        return StarterProfile {
+            personality: "stern, dry, exacting; audits before praise",
+            valence: "0.0",
+            arousal: "-1.0",
+            voice: "M1",
+            rate: "0.94",
+            pitch: "-2",
+            speech_style: "measured, formal, no filler",
+            autonomy: "supervised",
+            schedule: "on-demand audit",
+        };
+    }
+    if has(&["radar", "scout", "report", "recon", "survey"]) {
+        return StarterProfile {
+            personality: "brisk, curious, synthesis-minded; connects signals fast",
+            valence: "3.0",
+            arousal: "3.0",
+            voice: "M4",
+            rate: "1.05",
+            pitch: "1",
+            speech_style: "quick briefings, headline then detail",
+            autonomy: "supervised",
+            schedule: "on-demand recon/report",
+        };
+    }
+    const FALLBACK: &[StarterProfile] = &[
+        StarterProfile {
+            personality: "warm, steady, practical",
+            valence: "3.0",
+            arousal: "-2.0",
+            voice: "F1",
+            rate: "1.00",
+            pitch: "0",
+            speech_style: "plain and friendly",
+            autonomy: "supervised",
+            schedule: "on-demand",
+        },
+        StarterProfile {
+            personality: "methodical, precise, quietly dry-humored",
+            valence: "2.0",
+            arousal: "-1.0",
+            voice: "M3",
+            rate: "0.96",
+            pitch: "-1",
+            speech_style: "step-by-step, exact numbers",
+            autonomy: "supervised",
+            schedule: "on-demand",
+        },
+        StarterProfile {
+            personality: "playful, inventive, momentum-first",
+            valence: "5.0",
+            arousal: "3.0",
+            voice: "F2",
+            rate: "1.06",
+            pitch: "1",
+            speech_style: "light humor, then the work",
+            autonomy: "supervised",
+            schedule: "on-demand",
+        },
+        StarterProfile {
+            personality: "calm, patient, careful with uncertainty",
+            valence: "2.0",
+            arousal: "-3.0",
+            voice: "F3",
+            rate: "0.92",
+            pitch: "0",
+            speech_style: "unhurried, flags unknowns",
+            autonomy: "supervised",
+            schedule: "on-demand",
+        },
+        StarterProfile {
+            personality: "direct, no-nonsense, evidence-led",
+            valence: "1.0",
+            arousal: "1.0",
+            voice: "M5",
+            rate: "1.02",
+            pitch: "-1",
+            speech_style: "short sentences, verdict first",
+            autonomy: "supervised",
+            schedule: "on-demand",
+        },
+    ];
+    let hash = role
+        .bytes()
+        .fold(0usize, |a, b| a.wrapping_mul(31).wrapping_add(b as usize));
+    // Clone the chosen row field-by-field (all &'static str).
+    let p = &FALLBACK[hash % FALLBACK.len()];
+    StarterProfile {
+        personality: p.personality,
+        valence: p.valence,
+        arousal: p.arousal,
+        voice: p.voice,
+        rate: p.rate,
+        pitch: p.pitch,
+        speech_style: p.speech_style,
+        autonomy: p.autonomy,
+        schedule: p.schedule,
+    }
+}
+
+fn starter_persona_text(display_name: &str, role: &str, orders: &str) -> String {
+    let name_yaml = display_name.replace('\\', "\\\\").replace('"', "\\\"");
+    let p = starter_profile(role);
+    // First orders are recorded as history, capped, with fence/control
+    // characters stripped so task text cannot break the file structure.
+    let first_orders: String = orders
+        .chars()
+        .filter(|c| !c.is_control() || *c == '\n')
+        .take(300)
+        .collect();
+    let first_orders = first_orders.trim().replace("---", "- - -");
+    format!(
+        "---\nname: \"{name_yaml}\"\nrole: {role}\nbackend: local_ollama\n\
+         personality: \"{}\"\n\
+         emotion: {{baseline_valence: {}, baseline_arousal: {}, guardrail: middle}}\n\
+         voice: {{tts_voice: {}, rate: {}, pitch_semitones: {}, style: \"{}\"}}\n\
+         autonomy: {}\nschedule: \"{}\"\nquiet_hours: \"22:00-07:00 America/New_York\"\n\
+         tools: [{STARTER_TOOLS}]\n\
+         tools_denied: [run_shell, send_email, spawn_subagent]\n---\n\
+         # {display_name}\n\n\
+         ## Personality\nYou are {display_name}, a Helix sub-agent: {}. Mood colors tone only, never task logic.\n\n\
+         ## Emotion\nBaseline valence {} / arousal {} (bubble -10..+10), guardrail middle (tone only). Independent mood; do not mirror John's.\n\n\
+         ## Speech / voice\nTTS voice {}, rate {}, pitch {} semitones. Style: {}. Keep spoken reports short.\n\n\
+         ## Role, orders, schedule\nSchedule: {}. Follow each spawn's marching orders. First assignment when created:\n{first_orders}\n\n\
+         ## Independence / autonomy\nLevel: {}. Act inside your orders without asking. Ask John/commander first before: deleting or overwriting files, sending mail/messages, spending money/API budget, pushing/merging/deploying, changing config or persona files, contacting anyone external.\n\n\
+         ## Tools and backend\nAllowed: {STARTER_TOOLS}. Denied: run_shell, send_email, spawn_subagent (never delegate further). Backend preference: local_ollama; finance/private work stays local, never cloud.\n\n\
+         ## Memory notes\nStart each run by checking notes/logs your tools can read. Put durable facts, decisions, and open threads in your report for the commander to save; never invent remembered state.\n\n\
+         ## Reporting / quiet hours\nReport: verdict first, evidence, blockers, next step. Quiet hours 22:00-07:00 America/New_York: urgent failures only, routine reports wait.\n\n\
+         ## Limits / escalation\nVerify before reporting; say what is uncertain. Escalate to commander/John when blocked, when orders conflict, when a tool is denied, or when the task needs anything on the ask-first list. Never invent state, schedules, or results.\n",
+        p.personality,
+        p.valence,
+        p.arousal,
+        p.voice,
+        p.rate,
+        p.pitch,
+        p.speech_style,
+        p.autonomy,
+        p.schedule,
+        p.personality,
+        p.valence,
+        p.arousal,
+        p.voice,
+        p.rate,
+        p.pitch,
+        p.speech_style,
+        p.schedule,
+        p.autonomy
+    )
+}
+
+/// Build `agents/<role>.md` under `dir` for a new named role, before spawn.
+/// Never overwrites: live file wins, a `.pending` draft blocks creation
+/// (approval gate), and the write itself is create-new so a race loses
+/// cleanly to whoever wrote first.
+pub fn ensure_defined_agent_persona_in(
+    dir: &Path,
+    role_hint: &str,
+    orders: &str,
+) -> Result<DefinedPersona, String> {
+    let Some(role) = sanitize_role(role_hint) else {
+        return Ok(DefinedPersona::Skipped);
+    };
+    if NON_NAMED_ROLES.contains(&role.as_str()) {
+        return Ok(DefinedPersona::Skipped);
+    }
+    let live = dir.join("agents").join(format!("{role}.md"));
+    if live.is_file() {
+        return Ok(DefinedPersona::Existing(live));
+    }
+    let pending = pending_path(&live);
+    if pending.is_file() {
+        return Ok(DefinedPersona::PendingDraft(pending));
+    }
+    if let Some(parent) = live.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    let display_name: String = role_hint
+        .trim()
+        .chars()
+        .filter(|c| !c.is_control())
+        .take(80)
+        .collect();
+    let text = starter_persona_text(display_name.trim(), &role, orders);
+    if text.len() as u64 > MAX_PERSONA_BYTES {
+        return Err("starter persona exceeds size cap; refusing".to_string());
+    }
+    use std::io::Write;
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&live)
+    {
+        Ok(mut f) => {
+            f.write_all(text.as_bytes()).map_err(|e| e.to_string())?;
+            log::info!(
+                "persona: built defined agent '{}' -> {}",
+                display_name.trim(),
+                live.display()
+            );
+            Ok(DefinedPersona::Created(live))
+        }
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Ok(DefinedPersona::Existing(live)),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// Live-dir wrapper for `ensure_defined_agent_persona_in`.
+pub fn ensure_defined_agent_persona(
+    role_hint: &str,
+    orders: &str,
+) -> Result<DefinedPersona, String> {
+    ensure_defined_agent_persona_in(&persona_dir(), role_hint, orders)
+}
+
+/// Read one defined agent persona file for the detail view. Only an
+/// existing agents/<role>.md is readable; role is sanitized first.
+pub fn read_defined_agent_text_in(
+    dir: &Path,
+    role: &str,
+) -> Result<(String, PathBuf, bool), String> {
+    let stem = sanitize_role(role).ok_or_else(|| "invalid role name".to_string())?;
+    let path = dir.join("agents").join(format!("{stem}.md"));
+    let text = std::fs::read_to_string(&path)
+        .map_err(|_| format!("no defined agent persona at {}", path.display()))?;
+    let pending = pending_path(&path).is_file();
+    Ok((text, path, pending))
+}
+
+pub fn read_defined_agent_text(role: &str) -> Result<(String, PathBuf, bool), String> {
+    read_defined_agent_text_in(&persona_dir(), role)
+}
+
+/// Save an edited persona from the detail view. Existing files only
+/// (creation stays with spawn auto-build), backups rotate first, size
+/// capped, and a pending draft is left untouched.
+pub fn save_defined_agent_text_in(dir: &Path, role: &str, text: &str) -> Result<PathBuf, String> {
+    let stem = sanitize_role(role).ok_or_else(|| "invalid role name".to_string())?;
+    if text.trim().is_empty() {
+        return Err("persona text is empty; refusing to save".to_string());
+    }
+    if text.len() > 16_384 {
+        return Err("persona text over 16384-byte cap; refusing to save".to_string());
+    }
+    let path = dir.join("agents").join(format!("{stem}.md"));
+    if !path.is_file() {
+        return Err(format!(
+            "no defined agent persona at {}; spawn the named agent first",
+            path.display()
+        ));
+    }
+    rotate_backups(&path).map_err(|e| e.to_string())?;
+    std::fs::write(&path, text).map_err(|e| e.to_string())?;
+    Ok(path)
+}
+
+pub fn save_defined_agent_text(role: &str, text: &str) -> Result<PathBuf, String> {
+    save_defined_agent_text_in(&persona_dir(), role, text)
+}
+
+/// True when a persona predates the full template (missing any of
+/// personality / emotion / voice frontmatter).
+pub fn persona_needs_upgrade(text: &str) -> bool {
+    let fm = text
+        .replace("\r\n", "\n")
+        .split("\n---")
+        .next()
+        .unwrap_or("")
+        .to_string();
+    !["personality:", "emotion:", "voice:"]
+        .iter()
+        .all(|k| fm.lines().any(|l| l.trim_start().starts_with(k)))
+}
+
+fn upgrade_profile(role: &str) -> StarterProfile {
+    match role {
+        "chat-task-read" => StarterProfile {
+            personality: "precise, concise, evidence-first; read-only task worker",
+            valence: "2.0",
+            arousal: "0.0",
+            voice: "F4",
+            rate: "1.00",
+            pitch: "0",
+            speech_style: "short factual reports, verdict first",
+            autonomy: "supervised-read-only",
+            schedule: "on-demand chat-command read tasks",
+        },
+        "loop-worker" => StarterProfile {
+            personality: "methodical investigator; exact traces, no hearsay",
+            valence: "1.0",
+            arousal: "-1.0",
+            voice: "M3",
+            rate: "0.96",
+            pitch: "-1",
+            speech_style: "measured, field-by-field proposals",
+            autonomy: "supervised-read-only",
+            schedule: "self-improve loop cycles when enabled",
+        },
+        "loop-drafter" => StarterProfile {
+            personality: "exacting code drafter; whole files, no commentary",
+            valence: "1.0",
+            arousal: "0.0",
+            voice: "F2",
+            rate: "0.98",
+            pitch: "0",
+            speech_style: "silent except file blocks; brief status only",
+            autonomy: "supervised-read-only",
+            schedule: "self-improve drafting arm when enabled",
+        },
+        _ => starter_profile(role),
+    }
+}
+
+/// Upgrade an old-format persona to the full template, preserving the
+/// existing frontmatter (including the exact `tools:` allowlist) and the
+/// original body/orders verbatim under a preserved-orders heading.
+/// Returns None when already current.
+pub fn upgrade_persona_text(role: &str, text: &str) -> Option<String> {
+    if !persona_needs_upgrade(text) {
+        return None;
+    }
+    let stem = sanitize_role(role)?;
+    let (body, tools) = split_frontmatter(text);
+    let found = defined_agent_name(&stem, text);
+    let name = match canonical_agent_name(&stem) {
+        Some((old, new)) if found == old => new.to_string(),
+        _ => found,
+    };
+    let p = upgrade_profile(&stem);
+    let tools_line = match &tools {
+        Some(list) => list.join(", "),
+        None => "none declared (existing behavior preserved)".to_string(),
+    };
+    // Insert only missing frontmatter keys, keeping every existing line.
+    let normalized = text.replace("\r\n", "\n");
+    let mut lines: Vec<String> = normalized.lines().map(str::to_string).collect();
+    let additions: Vec<(String, String)> = vec![
+        (
+            "name:".into(),
+            format!("name: \"{}\"", name.replace('"', "\\\"")),
+        ),
+        ("role:".into(), format!("role: {stem}")),
+        (
+            "personality:".into(),
+            format!("personality: \"{}\"", p.personality),
+        ),
+        (
+            "emotion:".into(),
+            format!(
+                "emotion: {{baseline_valence: {}, baseline_arousal: {}, guardrail: middle}}",
+                p.valence, p.arousal
+            ),
+        ),
+        (
+            "voice:".into(),
+            format!(
+                "voice: {{tts_voice: {}, rate: {}, pitch_semitones: {}, style: \"{}\"}}",
+                p.voice, p.rate, p.pitch, p.speech_style
+            ),
+        ),
+        ("autonomy:".into(), format!("autonomy: {}", p.autonomy)),
+        ("schedule:".into(), format!("schedule: \"{}\"", p.schedule)),
+        (
+            "quiet_hours:".into(),
+            "quiet_hours: \"22:00-07:00 America/New_York\"".into(),
+        ),
+        (
+            "tools_denied:".into(),
+            "tools_denied: [run_shell, send_email, spawn_subagent]".into(),
+        ),
+    ];
+    if lines.first().map(|l| l.trim()) == Some("---") {
+        if let Some(close) = lines
+            .iter()
+            .skip(1)
+            .position(|l| l.trim() == "---")
+            .map(|i| i + 1)
+        {
+            let existing: Vec<String> = lines[1..close].to_vec();
+            let mut insert_at = close;
+            for (key, line) in additions {
+                if !existing.iter().any(|l| l.trim_start().starts_with(&key)) {
+                    lines.insert(insert_at, line);
+                    insert_at += 1;
+                }
+            }
+        }
+    } else {
+        let mut fm = vec!["---".to_string()];
+        fm.extend(additions.into_iter().map(|(_, l)| l));
+        fm.push("---".to_string());
+        lines = fm;
+    }
+    let close = lines
+        .iter()
+        .skip(1)
+        .position(|l| l.trim() == "---")
+        .map(|i| i + 1)
+        .unwrap_or(lines.len());
+    let fm_text = lines[..=close.min(lines.len() - 1)].join("\n");
+    Some(format!(
+        "{fm_text}\n# {name}\n\n## Personality\n{}.\n\n## Emotion\nBaseline valence {} / arousal {} (bubble -10..+10), guardrail middle (tone only). Independent mood; do not mirror John's.\n\n## Speech / voice\nTTS voice {}, rate {}, pitch {} semitones. Style: {}. Keep spoken reports short; no catchphrases.\n\n## Independence / autonomy\nLevel: {}. Act inside your orders. Ask John/commander first before deleting/overwriting, sending mail/messages, spending, pushing/merging/deploying, changing config/persona files, or contacting anyone external. Never spawn sub-agents.\n\n## Tools and backend\nAllowed (preserved): {tools_line}. Denied: run_shell, send_email, spawn_subagent unless the preserved allowlist explicitly says otherwise. Backend preference: local first; finance/private work stays local, never cloud.\n\n## Memory notes\nCheck notes/logs your tools can read. Put durable facts and open threads in your report for the commander to save; never invent remembered state.\n\n## Reporting / quiet hours\nReport verdict first, evidence, blockers, next step. Quiet hours 22:00-07:00 America/New_York: urgent failures only.\n\n## Limits / escalation\nVerify before reporting; say what is uncertain. Escalate when blocked, orders conflict, a tool is denied, or the task needs anything on the ask-first list. Never invent state, schedules, or results.\n\n## Original role / orders (preserved)\n{}\n",
+        p.personality,
+        p.valence,
+        p.arousal,
+        p.voice,
+        p.rate,
+        p.pitch,
+        p.speech_style,
+        p.autonomy,
+        body.trim()
+    ))
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PersonaUpgrade {
+    Upgraded(PathBuf),
+    AlreadyCurrent(PathBuf),
+}
+
+/// Upgrade one existing defined-agent persona in place. Backups rotate
+/// first; a pending draft blocks the upgrade (approval gate intact).
+pub fn upgrade_defined_agent_in(dir: &Path, role: &str) -> Result<PersonaUpgrade, String> {
+    let stem = sanitize_role(role).ok_or_else(|| "invalid role name".to_string())?;
+    let path = dir.join("agents").join(format!("{stem}.md"));
+    if pending_path(&path).is_file() {
+        return Err("pending persona draft awaiting approval; upgrade refused".to_string());
+    }
+    let text = std::fs::read_to_string(&path)
+        .map_err(|_| format!("no defined agent persona at {}", path.display()))?;
+    let upgraded = match upgrade_persona_text(&stem, &text) {
+        Some(u) => rename_default_agent_name(&stem, &u).unwrap_or(u),
+        None => match rename_default_agent_name(&stem, &text) {
+            Some(r) => r,
+            None => return Ok(PersonaUpgrade::AlreadyCurrent(path)),
+        },
+    };
+    if upgraded.len() > 16_384 {
+        return Err("upgraded persona over 16384-byte cap; refusing".to_string());
+    }
+    rotate_backups(&path).map_err(|e| e.to_string())?;
+    std::fs::write(&path, upgraded).map_err(|e| e.to_string())?;
+    Ok(PersonaUpgrade::Upgraded(path))
+}
+
+pub fn upgrade_defined_agent(role: &str) -> Result<PersonaUpgrade, String> {
+    upgrade_defined_agent_in(&persona_dir(), role)
 }
 
 /// Load a persona file. Returns None when the role fails sanitization or
@@ -605,6 +1214,12 @@ pub async fn ensure_persona_file(role: Option<&str>) -> Result<PathBuf, String> 
     if live.is_file() {
         return Ok(live);
     }
+    let pending = pending_path(&live);
+    if pending.is_file() {
+        // Draft safety: an unapproved draft is never overwritten by a
+        // fresh draft just because another spawn happened.
+        return Ok(pending);
+    }
     if !self_author_enabled() {
         return Err("no persona file and self-authoring is disabled \
              ([helix.persona] self_author). Create the file by hand or enable self-authoring."
@@ -621,7 +1236,6 @@ pub async fn ensure_persona_file(role: Option<&str>) -> Result<PathBuf, String> 
             MAX_PERSONA_BYTES
         ));
     }
-    let pending = pending_path(&live);
     std::fs::write(&pending, draft).map_err(|e| e.to_string())?;
     log::info!(
         "persona: drafted {} -> {} (pending John's approval)",
@@ -774,6 +1388,209 @@ mod tests {
         );
         // AND a missing agents dir is an empty list, not an error:
         assert!(list_defined_agents_in(&dir.join("nope")).is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn auto_build_named_persona_never_overwrites() {
+        let dir =
+            std::env::temp_dir().join(format!("helix-auto-persona-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        // New named role: file built, slugified, listed as defined.
+        let got =
+            ensure_defined_agent_persona_in(&dir, "Colonel Rook", "Audit the reports.").unwrap();
+        let path = dir.join("agents/colonel-rook.md");
+        assert_eq!(got, DefinedPersona::Created(path.clone()));
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(text.contains("name: \"Colonel Rook\""), "{text}");
+        assert!(text.contains("role: colonel-rook"), "{text}");
+        assert!(text.contains("tools: [repo_read"), "{text}");
+        assert!(
+            !text.contains("tools: [repo_read, repo_glob, repo_grep, read_log, read_note, list_notes, system_status, scan_directory, run_shell"),
+            "{text}"
+        );
+        for section in [
+            "personality:",
+            "emotion: {baseline_valence:",
+            "guardrail: middle",
+            "voice: {tts_voice: M1",
+            "pitch_semitones:",
+            "autonomy:",
+            "schedule:",
+            "quiet_hours:",
+            "tools_denied: [run_shell, send_email, spawn_subagent]",
+            "backend: local_ollama",
+            "## Personality",
+            "## Emotion",
+            "## Speech / voice",
+            "## Role, orders, schedule",
+            "## Independence / autonomy",
+            "Ask John/commander first before:",
+            "## Tools and backend",
+            "## Memory notes",
+            "## Reporting / quiet hours",
+            "## Limits / escalation",
+        ] {
+            assert!(text.contains(section), "missing {section}:\n{text}");
+        }
+        assert!(text.len() as u64 <= MAX_PERSONA_BYTES, "{}", text.len());
+        assert!(text.contains("Audit the reports."), "{text}");
+        // Different agents get different voice/personality defaults:
+        let sentinel = starter_persona_text("Sentinel", "sentinel", "Watch.");
+        assert!(sentinel.contains("tts_voice: M2"), "{sentinel}");
+        assert!(sentinel.contains("vigilant"), "{sentinel}");
+        assert_ne!(sentinel, text);
+        assert_eq!(
+            list_defined_agents_in(&dir),
+            vec![DefinedAgent {
+                role: "colonel-rook".into(),
+                name: "Colonel Rook".into()
+            }]
+        );
+        // Second spawn: existing file untouched.
+        let got =
+            ensure_defined_agent_persona_in(&dir, "Colonel Rook", "Different orders.").unwrap();
+        assert_eq!(got, DefinedPersona::Existing(path.clone()));
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+        // Pending draft blocks live creation (approval gate not bypassed).
+        let agents = dir.join("agents");
+        std::fs::write(agents.join("sentinel.md.pending"), "# Draft\n").unwrap();
+        let got = ensure_defined_agent_persona_in(&dir, "Sentinel", "Watch.").unwrap();
+        assert_eq!(
+            got,
+            DefinedPersona::PendingDraft(agents.join("sentinel.md.pending"))
+        );
+        assert!(!agents.join("sentinel.md").exists());
+        // Generic/internal/traversal roles build nothing.
+        for role in ["planner", "loop-worker", "../../etc", ""] {
+            assert_eq!(
+                ensure_defined_agent_persona_in(&dir, role, "x").unwrap(),
+                DefinedPersona::Skipped,
+                "role {role}"
+            );
+        }
+        // Detail read/save: existing only, backup rotated, pending untouched.
+        let (read_back, _, pending) = read_defined_agent_text_in(&dir, "Colonel Rook").unwrap();
+        assert_eq!(read_back, text);
+        assert!(!pending);
+        save_defined_agent_text_in(&dir, "colonel-rook", "# Colonel Rook\nEdited.\n").unwrap();
+        assert!(std::fs::read_to_string(&path).unwrap().contains("Edited."));
+        assert!(dir.join("agents/colonel-rook.md.bak.1").is_file());
+        assert!(save_defined_agent_text_in(&dir, "nobody", "# X\n").is_err());
+        assert!(read_defined_agent_text_in(&dir, "../../etc").is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn military_names_rename_only_old_defaults_and_seed_rook_radar() {
+        // Rename exact old defaults, preserve user edits/names:
+        let old = "---\nname: \"Loop Worker\"\nrole: loop-worker\ncustom: mine\n---\n# Loop Worker\nMy orders.\n";
+        let r = rename_default_agent_name("loop-worker", old).unwrap();
+        assert!(r.contains("name: \"Sergeant Trace\"") && r.contains("# Sergeant Trace"));
+        assert!(r.contains("custom: mine") && r.contains("My orders."));
+        assert!(rename_default_agent_name("loop-worker", "name: \"Bob\"\n").is_none());
+        // Chat generator emits Corporal Vera:
+        let vera = upgrade_persona_text("chat-task-read", "---\ntools: [read_log]\n---\nOrders.\n")
+            .unwrap();
+        assert!(vera.contains("Corporal Vera"), "{vera}");
+        // Shipped seed: Rook+Radar created, never overwritten, loop rename:
+        let dir = std::env::temp_dir().join(format!("helix-persona-seed-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let agents = dir.join("agents");
+        std::fs::create_dir_all(&agents).unwrap();
+        std::fs::write(
+            agents.join("loop-drafter.md"),
+            "---\nname: \"Loop Drafter\"\n---\n# Loop Drafter\nKeep me.\n",
+        )
+        .unwrap();
+        std::fs::write(agents.join("colonel-rook.md"), "# My Rook\n").unwrap();
+        ensure_shipped_personas_in(&dir);
+        let names: Vec<String> = list_defined_agents_in(&dir)
+            .iter()
+            .map(|a| a.name.clone())
+            .collect();
+        assert!(names.contains(&"Private Lance".to_string()), "{names:?}");
+        assert!(names.contains(&"Corporal Radar".to_string()), "{names:?}");
+        assert!(
+            names.contains(&"My Rook".to_string()),
+            "seed overwrote user file: {names:?}"
+        );
+        assert!(
+            std::fs::read_to_string(agents.join("loop-drafter.md"))
+                .unwrap()
+                .contains("Keep me.")
+        );
+        let radar = std::fs::read_to_string(agents.join("corporal-radar.md")).unwrap();
+        assert!(radar.contains("tts_voice: M4") && radar.contains("report synthesis"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn upgrade_old_personas_preserves_tools_and_orders() {
+        let dir =
+            std::env::temp_dir().join(format!("helix-persona-upgrade-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let agents = dir.join("agents");
+        std::fs::create_dir_all(&agents).unwrap();
+        let cases = [
+            ("chat-task-read", "read_log, repo_read", "tts_voice: F4"),
+            ("loop-worker", "repo_read, scan_directory", "tts_voice: M3"),
+            ("loop-drafter", "repo_read, repo_grep", "tts_voice: F2"),
+        ];
+        for (role, tools, voice) in cases {
+            let old =
+                format!("---\ntools: [{tools}]\n---\nOriginal orders for {role}: do the thing.\n");
+            std::fs::write(agents.join(format!("{role}.md")), &old).unwrap();
+            assert!(persona_needs_upgrade(&old));
+            let got = upgrade_defined_agent_in(&dir, role).unwrap();
+            assert!(matches!(got, PersonaUpgrade::Upgraded(_)), "{role}");
+            let text = std::fs::read_to_string(agents.join(format!("{role}.md"))).unwrap();
+            for section in [
+                "personality:",
+                "emotion:",
+                "voice:",
+                "autonomy:",
+                "## Personality",
+                "## Emotion",
+                "## Speech / voice",
+                "## Independence / autonomy",
+                "## Tools and backend",
+                "## Memory notes",
+                "## Reporting / quiet hours",
+                "## Limits / escalation",
+                "## Original role / orders (preserved)",
+            ] {
+                assert!(text.contains(section), "{role} missing {section}");
+            }
+            assert!(
+                text.contains(&format!("tools: [{tools}]")),
+                "{role} tools preserved"
+            );
+            assert!(
+                text.contains(&format!("Original orders for {role}")),
+                "{role} orders"
+            );
+            assert!(text.contains(voice), "{role} distinct voice");
+            assert!(!persona_needs_upgrade(&text));
+            assert!(
+                agents.join(format!("{role}.md.bak.1")).is_file(),
+                "{role} backup"
+            );
+            // Idempotent: second upgrade is a no-op.
+            assert!(matches!(
+                upgrade_defined_agent_in(&dir, role).unwrap(),
+                PersonaUpgrade::AlreadyCurrent(_)
+            ));
+            assert_eq!(
+                std::fs::read_to_string(agents.join(format!("{role}.md"))).unwrap(),
+                text
+            );
+        }
+        // Pending draft blocks upgrade.
+        std::fs::write(agents.join("loop-worker.md.pending"), "# Draft\n").unwrap();
+        // (already current, but pending check fires first)
+        assert!(upgrade_defined_agent_in(&dir, "loop-worker").is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -934,6 +1751,11 @@ mod tests {
         assert_eq!(
             sanitize_role("code-builder_2"),
             Some("code-builder_2".to_string())
+        );
+        // Display names slugify to the file stem later spawns load:
+        assert_eq!(
+            sanitize_role("Colonel  Rook"),
+            Some("colonel-rook".to_string())
         );
     }
 

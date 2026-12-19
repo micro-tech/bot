@@ -5,6 +5,10 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
+
+### Added (task 430 - per-agent TTS voice)
+
+- **Each agent speaks in its own voice**: browser sends the reply sender, Helix resolves explicit voice > persona-file frontmatter voice (tts_voice/rate/pitch_semitones/style) > [voice.agents] config map > default_voice, forwards preset/speed/pitch/style to the voice box, returns x-helix-voice header. Unknown agent falls back, never errors.
 ### Added (Wasm tool sandbox prototype — Wasmi, optional feature)
 
 - **`src/tools/wasm_sandbox.rs`**: first step toward the WASM target in `docs/sandbox-design.md`. Optional Wasmi 2 host behind `--features wasm-sandbox` (default build links no Wasm runtime; `run_wasm_tool` refuses with `FeatureDisabled`). Guest ABI: exports `memory`, `alloc(len) -> ptr`, `run(ptr, len) -> i64` packed output pointer/length; JSON in, JSON out, host bounds-checks both ranges.

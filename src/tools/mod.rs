@@ -687,7 +687,7 @@ fn static_tool_definitions() -> &'static Vec<Value> {
                             },
                             "role_hint": {
                                 "type": "string",
-                                "description": "Optional role for the sub-agent: planner | builder | reviewer | ui, or free text."
+                                "description": "Optional role for the sub-agent: planner | builder | reviewer | ui, or the exact name of a named agent (for example Colonel Rook). A new named agent gets agents/<role>.md built automatically before spawning."
                             },
                             "timeout_secs": {
                                 "type": "number",

@@ -218,6 +218,28 @@
                 overflow: hidden;
                 text-overflow: ellipsis;
             }
+            .defined-row { cursor: pointer; }
+            .defined-row:hover { border-color: var(--accent); }
+            #agent-detail {
+                position: fixed; top: 0; right: 0; bottom: 0; width: min(560px, 94vw);
+                background: var(--panel); border-left: 1px solid var(--border);
+                z-index: 60; overflow-y: auto; padding: 16px;
+                box-shadow: -8px 0 24px rgba(0,0,0,.35);
+            }
+            #agent-detail h2 { margin: 0 0 4px 0; font-size: 1.1em; }
+            #agent-detail h3 { margin: 16px 0 6px 0; font-size: .85em; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+            #agent-detail pre, #agent-detail textarea {
+                width: 100%; box-sizing: border-box; background: var(--bg);
+                border: 1px solid var(--border); border-radius: 6px; padding: 8px;
+                color: var(--text); font-size: .82em; white-space: pre-wrap;
+            }
+            #agent-detail textarea { min-height: 320px; font-family: monospace; }
+            .agent-detail-actions { display: flex; gap: 8px; flex-wrap: wrap; margin: 10px 0; }
+            .agent-detail-actions button {
+                background: var(--panel); color: var(--text); border: 1px solid var(--border);
+                border-radius: 6px; padding: 6px 12px; cursor: pointer;
+            }
+            .agent-detail-actions button:hover { border-color: var(--accent); }
             .backend-icon {
                 width: 22px;
                 height: 22px;
@@ -1039,13 +1061,27 @@
                         Connecting…
                     </div>
                 </div>
-                <div id="subagent-section" hidden>
-                    <div id="subagent-header">Sub-agents <span id="subagent-running-count"></span></div>
-                    <div id="subagent-list"></div>
-                </div>
                 <div id="defined-section" hidden>
-                    <div id="defined-header">Defined agents <span id="defined-idle-count"></span></div>
+                    <div id="defined-header">Agents <span id="defined-idle-count"></span></div>
                     <div id="defined-list"></div>
+                </div>
+                <div id="agent-detail" hidden>
+                    <h2 id="agent-detail-name">Agent</h2>
+                    <div id="agent-detail-meta" style="color: var(--muted); font-size: .85em"></div>
+                    <div class="agent-detail-actions">
+                        <button onclick="saveAgentPersona()">Save persona</button>
+                        <button id="agent-upgrade-btn" onclick="upgradeAgentPersona()">Upgrade persona</button>
+                        <button onclick="reloadAgentDetail()">Reload</button>
+                        <button onclick="askAgentInChat()">Give orders in chat</button>
+                        <button onclick="closeAgentDetail()">Close</button>
+                    </div>
+                    <div id="agent-detail-status" style="font-size: .85em"></div>
+                    <h3>Working on now</h3>
+                    <pre id="agent-detail-current">Idle.</pre>
+                    <h3>History / past orders</h3>
+                    <pre id="agent-detail-history">No recorded runs for this agent yet.</pre>
+                    <h3>Config / persona (editable)</h3>
+                    <textarea id="agent-detail-persona" spellcheck="false"></textarea>
                 </div>
             </aside>
 
@@ -2200,86 +2236,9 @@
                     });
             }
 
-            // Task 231: render the sub-agent rows wholesale from
-            // subagentRecords. Working rows pulse; finished rows grey out.
-            function renderSubagents() {
-                const section = document.getElementById("subagent-section");
-                const list = document.getElementById("subagent-list");
-                if (!section || !list) return;
-                list.innerHTML = "";
-                if (subagentRecords.length === 0) {
-                    section.hidden = false;
-                    const count = document.getElementById("subagent-running-count");
-                    if (count) count.textContent = "• none running";
-                    renderDefinedAgents();
-                    return;
-                }
-                section.hidden = false;
-                const running = subagentRecords.filter(
-                    (s) => s.status === "working",
-                ).length;
-                const count = document.getElementById(
-                    "subagent-running-count",
-                );
-                if (count)
-                    count.textContent = running
-                        ? "• " + running + " running"
-                        : "• none running";
-                // Working first so live agents are never buried under history.
-                [...subagentRecords]
-                    .sort(
-                        (a, b) =>
-                            (b.status === "working") -
-                                (a.status === "working") ||
-                            (b.started_at_ms || 0) - (a.started_at_ms || 0),
-                    )
-                    .forEach((s) => {
-                    const working = s.status === "working";
-                    const row = document.createElement("div");
-                    row.className = "subagent-row" + (working ? "" : " done");
-                    const icon = document.createElement("img");
-                    icon.className = "backend-icon";
-                    icon.src = BACKEND_ICONS.subagent;
-                    icon.alt = "";
-                    icon.draggable = false;
-                    const dot = document.createElement("span");
-                    dot.className =
-                        "status-dot" + (working ? " dot-working" : "");
-                    dot.title = working ? "working" : "finished: " + s.status;
-                    const text = document.createElement("span");
-                    text.className = "subagent-text";
-                    const role = document.createElement("span");
-                    role.className = "role";
-                    role.textContent = s.role_hint || s.id || "sub-agent";
-                    const desc = document.createElement("span");
-                    desc.className = "desc";
-                    desc.textContent = s.task_summary || "";
-                    desc.title = s.task_summary || "";
-                    text.appendChild(role);
-                    text.appendChild(desc);
-                    const badge = document.createElement("span");
-                    badge.className = "subagent-badge " + (s.status || "");
-                    const secs = s.started_at_ms
-                        ? Math.max(
-                              0,
-                              Math.round(
-                                  ((s.finished_at_ms || Date.now()) -
-                                      s.started_at_ms) /
-                                      1000,
-                              ),
-                          )
-                        : 0;
-                    badge.textContent =
-                        (working ? "Running" : s.status || "done") +
-                        (secs ? " " + secs + "s" : "");
-                    row.appendChild(icon);
-                    row.appendChild(dot);
-                    row.appendChild(text);
-                    row.appendChild(badge);
-                    list.appendChild(row);
-                });
-                renderDefinedAgents();
-            }
+            // No separate running-list window: history lives in each
+            // agent detail; the roster below is the only agent list.
+            function renderSubagents() { renderDefinedAgents(); }
 
             // Defined agents: persona files (agents/<role>.md), idle until
             // spawned. Recomputed against live records so a spawn flips the
@@ -2293,24 +2252,40 @@
                 const norm = (r) =>
                     String(r || "")
                         .toLowerCase()
-                        .replace(/[^a-z0-9_-]/g, "");
+                        .replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "");
                 const workingRoles = new Set(
                     subagentRecords
                         .filter((x) => x.status === "working")
                         .map((x) => norm(x.role_hint)),
                 );
-                const idle = definedAgents.filter(
-                    (a) => !workingRoles.has(norm(a.role)),
-                ).length;
+                // Union persona agents with registry-only roles
+                // (quartermaster, builder) so nobody is lost.
+                const roster = new Map();
+                definedAgents.forEach((a) => roster.set(norm(a.role), { ...a }));
+                subagentRecords.forEach((r) => {
+                    const key = norm(r.role_hint);
+                    if (!key) return;
+                    const e = roster.get(key) || { role: key, name: r.role_hint, has_persona: false, history_count: 0, last_task: "" };
+                    e.history_count = (e.history_count || 0) + 1;
+                    if (!e.last_task || r.status === "working") e.last_task = r.task_summary || e.last_task;
+                    roster.set(key, e);
+                });
+                const agents = [...roster.values()].sort((a,b) =>
+                    (workingRoles.has(norm(b.role)) - workingRoles.has(norm(a.role))) ||
+                    String(a.name||a.role).localeCompare(String(b.name||b.role)));
+                const runningCount = agents.filter((a) => workingRoles.has(norm(a.role))).length;
+                const idle = agents.length - runningCount;
                 const count = document.getElementById("defined-idle-count");
                 if (count)
-                    count.textContent = definedAgents.length
-                        ? "• " + idle + " idle"
-                        : "• none defined";
-                definedAgents.forEach((a) => {
+                    count.textContent = agents.length
+                        ? "• " + runningCount + " running • " + idle + " idle"
+                        : "• none yet";
+                agents.forEach((a) => {
                     const running = workingRoles.has(norm(a.role));
                     const row = document.createElement("div");
-                    row.className = "subagent-row" + (running ? "" : " done");
+                    row.className = "subagent-row defined-row" + (running ? "" : " done");
+                    row.title = "Open agent detail";
+                    row.onclick = () => openAgentDetail(a.role);
                     const icon = document.createElement("img");
                     icon.className = "backend-icon";
                     icon.src = BACKEND_ICONS.subagent;
@@ -2327,7 +2302,8 @@
                     role.textContent = a.name || a.role || "agent";
                     const desc = document.createElement("span");
                     desc.className = "desc";
-                    desc.textContent = "agents/" + (a.role || "") + ".md";
+                    desc.textContent = a.last_task || (a.has_persona === false ? "no persona yet — history only" : "agents/" + (a.role || "") + ".md");
+                    if (a.history_count) desc.textContent += "  (" + a.history_count + " runs)";
                     desc.title = desc.textContent;
                     text.appendChild(role);
                     text.appendChild(desc);
@@ -2341,6 +2317,77 @@
                     row.appendChild(badge);
                     list.appendChild(row);
                 });
+            }
+
+            // Defined-agent detail drawer: click a left-pane agent for
+            // current work, own history/orders, editable persona/config.
+            let agentDetailRole = "";
+            let agentDetailName = "";
+            function fmtAgentRun(r) {
+                const when = r.started_at_ms ? new Date(r.started_at_ms).toLocaleString() : "";
+                return "[" + (r.status || "?") + "] " + when + " (" + (r.backend || "?") + ")\n" + (r.task_summary || "");
+            }
+            async function openAgentDetail(role) {
+                agentDetailRole = role;
+                const panel = document.getElementById("agent-detail");
+                panel.hidden = false;
+                document.getElementById("agent-detail-status").textContent = "Loading…";
+                try {
+                    const r = await opsFetch("/api/agents/" + encodeURIComponent(role));
+                    const d = await r.json();
+                    if (!r.ok || !d.ok) throw new Error(d.error || ("HTTP " + r.status));
+                    agentDetailName = d.name || d.role;
+                    document.getElementById("agent-detail-name").textContent = agentDetailName;
+                    document.getElementById("agent-detail-meta").textContent =
+                        (d.has_persona === false ? "no persona file yet" : d.persona_path) + " • " + d.status + (d.has_persona === false ? " • spawn by name to build persona" : d.needs_upgrade ? " • old format — upgrade available" : " • full template") + (d.pending_draft ? " • pending draft awaiting approval" : "");
+                    document.getElementById("agent-upgrade-btn").disabled = !d.needs_upgrade;
+                    document.getElementById("agent-detail-current").textContent =
+                        d.current && d.current.length ? d.current.map(fmtAgentRun).join("\n\n") : "Idle — not working on anything right now.";
+                    const hist = (d.history || []).slice().reverse();
+                    document.getElementById("agent-detail-history").textContent =
+                        hist.length ? hist.map(fmtAgentRun).join("\n\n") : "No recorded runs for this agent yet.";
+                    document.getElementById("agent-detail-persona").value = d.persona_text || "";
+                    document.getElementById("agent-detail-status").textContent = "";
+                } catch (e) {
+                    document.getElementById("agent-detail-status").textContent = "Detail failed: " + e.message;
+                }
+            }
+            function reloadAgentDetail() { if (agentDetailRole) openAgentDetail(agentDetailRole); }
+            function closeAgentDetail() { document.getElementById("agent-detail").hidden = true; }
+            async function saveAgentPersona() {
+                if (!agentDetailRole) return;
+                const status = document.getElementById("agent-detail-status");
+                status.textContent = "Saving…";
+                try {
+                    const r = await opsFetch("/api/agents/" + encodeURIComponent(agentDetailRole), {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ persona_text: document.getElementById("agent-detail-persona").value }),
+                    });
+                    const d = await r.json();
+                    if (!r.ok || !d.ok) throw new Error(d.error || ("HTTP " + r.status));
+                    status.textContent = "Saved (backup rotated).";
+                } catch (e) { status.textContent = "Save failed: " + e.message; }
+            }
+            async function upgradeAgentPersona() {
+                if (!agentDetailRole) return;
+                const status = document.getElementById("agent-detail-status");
+                status.textContent = "Upgrading…";
+                try {
+                    const r = await opsFetch("/api/agents/" + encodeURIComponent(agentDetailRole) + "/upgrade", { method: "POST" });
+                    const d = await r.json();
+                    if (!r.ok || !d.ok) throw new Error(d.error || ("HTTP " + r.status));
+                    status.textContent = d.upgraded ? "Upgraded to full template (backup rotated)." : "Already full template.";
+                    openAgentDetail(agentDetailRole);
+                } catch (e) { status.textContent = "Upgrade failed: " + e.message; }
+            }
+            function askAgentInChat() {
+                const input = document.getElementById("chat-input");
+                if (input) {
+                    input.value = "Spawn " + (agentDetailName || agentDetailRole) + " to: ";
+                    input.focus();
+                }
+                closeAgentDetail();
             }
 
             // Task 231: wholesale snapshot — backend activity plus
@@ -2421,7 +2468,7 @@
                     const r = await opsFetch("/api/voice/speak", {
                         method: "POST",
                         headers: { "Content-Type": "application/json" },
-                        body: JSON.stringify({ text }),
+                        body: JSON.stringify({ text, agent: (opts && opts.agent) || undefined }),
                         prompt: !silent,
                     });
                     if (!r.ok) {
@@ -3272,7 +3319,7 @@
                     speakBtn.className = "speak-btn";
                     speakBtn.textContent = "🔊";
                     speakBtn.title = "Read aloud";
-                    speakBtn.onclick = () => speakText(text);
+                    speakBtn.onclick = () => speakText(text, { agent: sender });
                     p.appendChild(speakBtn);
                     // Task 275: autoplay agent replies through the same
                     // speak flow. Never warnings/errors, never while the
@@ -3288,7 +3335,7 @@
                     ) {
                         // Autoplay must never prompt for the token or warn
                         // in chat — if speaking fails, skip silently.
-                        speakText(text, { silent: true });
+                        speakText(text, { silent: true, agent: sender });
                     }
                 }
                 if (isError) {

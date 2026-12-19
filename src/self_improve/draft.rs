@@ -43,9 +43,9 @@ use crate::self_improve::worker::{ProposalRecord, upsert_proposal};
 use std::path::{Path, PathBuf};
 
 /// Persona file content, baked in from the repo source of truth
-/// (`agents/loop-drafter.md`). The handler seeds this into the runtime
+/// (`assets/personas/loop-drafter.md`). The handler seeds this into the runtime
 /// persona dir when missing; John's edits to the seeded copy always win.
-pub const LOOP_DRAFTER_PERSONA: &str = include_str!("../../agents/loop-drafter.md");
+pub const LOOP_DRAFTER_PERSONA: &str = include_str!("../../assets/personas/loop-drafter.md");
 
 /// The fail-closed tool definitions for a `loop-drafter` spawn: the
 /// persona mechanism's output, intersected with the loop allowlist
