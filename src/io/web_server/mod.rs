@@ -1486,8 +1486,7 @@ async fn handle_ws(socket: WebSocket, state: AppState) {
                         // a system command, never a model prompt — /emotion
                         // must report real state or unavailable, not let
                         // the LLM invent one. Same auth gate as slash_cmd.
-                        if is_known_slash_command(&chat_msg) {
-                            let cmd = chat_msg.trim().to_string();
+                        if let Some(cmd) = normalize_slash_command(&chat_msg) {
                             let result = if !state.auth_token.is_empty() && !authed {
                                 warn!("slash_cmd via chat: unauthenticated attempt rejected");
                                 "Not authenticated: send {\"type\":\"auth\",\"token\":\"...\"} first."
@@ -1870,7 +1869,8 @@ async fn handle_ws(socket: WebSocket, state: AppState) {
                             let _ = state.bus.publish(bus_msg);
                             continue;
                         }
-                        let cmd = json_val["cmd"].as_str().unwrap_or("").trim().to_string();
+                        let raw_cmd = json_val["cmd"].as_str().unwrap_or("").trim().to_string();
+                        let cmd = normalize_slash_command(&raw_cmd).unwrap_or(raw_cmd);
                         let result = handle_slash_command(&cmd);
                         let msg_out = serde_json::json!({
                             "type": "user_msg",
@@ -3147,11 +3147,26 @@ fn ensure_certificates(
 
 /// True when chat text is a known slash command (task 446). Unknown
 /// slash text (paths, fractions) still goes to the model as chat.
+#[cfg(test)]
 fn is_known_slash_command(text: &str) -> bool {
-    let Some(rest) = text.trim().strip_prefix('/') else {
-        return false;
-    };
-    let verb = rest.split_whitespace().next().unwrap_or("").to_lowercase();
+    normalize_slash_command(text).is_some()
+}
+
+/// Normalize chat text to a known slash command, or None for ordinary
+/// chat. Accepts an optional addressing prefix ("Helix: /emotion",
+/// "Helix, /emotion") — John pasted the drill label verbatim on
+/// 2026-12-19 and the model invented an emotion report because the
+/// text did not start with '/'. Unknown slash text stays chat.
+fn normalize_slash_command(text: &str) -> Option<String> {
+    let mut rest = text.trim();
+    if rest.len() > 5 && rest[..5].eq_ignore_ascii_case("helix") {
+        let after = rest[5..].trim_start();
+        if let Some(stripped) = after.strip_prefix(':').or_else(|| after.strip_prefix(',')) {
+            rest = stripped.trim_start();
+        }
+    }
+    let body = rest.strip_prefix('/')?;
+    let verb = body.split_whitespace().next().unwrap_or("").to_lowercase();
     matches!(
         verb.as_str(),
         "status"
@@ -3167,11 +3182,14 @@ fn is_known_slash_command(text: &str) -> bool {
             | "support"
             | "help"
     )
+    .then(|| rest.to_string())
 }
 
 /// Execute a slash command typed directly in the chat box.
 /// Returns the result string to display in the chat.
 fn handle_slash_command(cmd: &str) -> String {
+    let normalized = normalize_slash_command(cmd);
+    let cmd = normalized.as_deref().unwrap_or(cmd);
     let parts: Vec<&str> = cmd.splitn(3, ' ').collect();
     let verb = parts[0].trim_start_matches('/').to_lowercase();
     let args = serde_json::json!({});
@@ -5426,12 +5444,21 @@ mod tests {
         assert!(is_known_slash_command("/support drafts"));
         // Ordinary chat, paths, and unknown slash text stay chat.
         assert!(!is_known_slash_command("hello /emotion"));
+        // Addressing prefix pasted with the command (2026-12-19 drill).
+        assert!(is_known_slash_command("Helix: /emotion"));
+        assert!(is_known_slash_command("helix, /emotion"));
+        assert_eq!(
+            normalize_slash_command("Helix: /emotion").as_deref(),
+            Some("/emotion")
+        );
+        assert!(!is_known_slash_command("Helix: hello"));
+        assert!(!is_known_slash_command("Helix: /unknownverb"));
         assert!(!is_known_slash_command("/home/cobble/helix"));
         assert!(!is_known_slash_command("/unknownverb"));
         assert!(!is_known_slash_command(""));
         // The web UI routes slash text as slash_cmd, not chat.
         let html = include_str!("static/index.html");
-        assert!(html.contains(r#"type: "slash_cmd", cmd: text"#));
+        assert!(html.contains(r#"type: "slash_cmd", cmd: slash"#));
     }
 
     #[test]

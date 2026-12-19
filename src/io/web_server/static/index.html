@@ -2479,8 +2479,9 @@
                 // Slash commands are system commands, never model prompts:
                 // /emotion must report real bubble state or unavailable,
                 // not let the LLM invent a mood report (task 446).
-                if (text.startsWith("/")) {
-                    ws.send(JSON.stringify({ type: "slash_cmd", cmd: text }));
+                const slash = text.replace(/^helix\s*[:,]\s*/i, "");
+                if (slash.startsWith("/")) {
+                    ws.send(JSON.stringify({ type: "slash_cmd", cmd: slash }));
                 } else {
                     ws.send(
                         JSON.stringify({
