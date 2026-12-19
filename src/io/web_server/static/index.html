@@ -1440,6 +1440,7 @@
             let agentActivity = {};
             let subagentRecords = [];
             let definedAgents = [];
+            let lastUserText = "";
             // Backend icons (v1 winners, 64px) inlined as data URIs —
             // keeps the single-file UI setup intact (task-209 pattern).
             // id comes from the real `backends` WS message ("desktop",
@@ -2474,6 +2475,7 @@
                 const input = document.getElementById("chat-input");
                 if (!input || !input.value.trim() || !ws) return;
                 const text = input.value.trim();
+                lastUserText = text;
                 // Slash commands are system commands, never model prompts:
                 // /emotion must report real bubble state or unavailable,
                 // not let the LLM invent a mood report (task 446).
@@ -3262,6 +3264,20 @@
                             "im"
                         ).test(text)
                     )
+                        return name;
+                }
+                // Commander addressed an agent by name (e.g. "Good
+                // morning Copr Vera") and the backend role-played the
+                // reply with no name/role marker: speak in that
+                // agent voice, not the backend (desktop) voice.
+                // Match full name, role, or distinctive last name word.
+                for (const a of definedAgents || []) {
+                    const name = (a && a.name) || "";
+                    if (!name || !lastUserText) continue;
+                    const words = name.split(/\s+/).filter((w) => w.length >= 4);
+                    const last = words[words.length - 1];
+                    const esc = (last || name).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+                    if (new RegExp("\\b" + esc + "\\b", "i").test(lastUserText))
                         return name;
                 }
                 return sender;
