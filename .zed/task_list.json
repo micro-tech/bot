@@ -11976,6 +11976,60 @@
         {"id": "452.2", "status": "pending", "title": "Cargo test coverage: per-agent append/read/prune and detail isolation"},
         {"id": "452.3", "status": "pending", "title": "Documentation: CHANGELOG and task entry"}
       ]
+    },
+    {
+          "id": 453,
+          "title": "CI red on PreRelese cddf117: example.config.toml live [mcp] google block panics 3 self_improve tests",
+          "description": "Quartermaster 2026-12-19: Gmail final Run failed CI PreRelese cddf117 Dec 19 00:47 EST all jobs. example.config.toml MCP section says 'Everything below is commented out' but [mcp] enabled=true and [[mcp.servers]] google (command /home/cobble/.local/bin/google-mcp) are live. CI copies example to config.toml (.github/workflows/ci.yml:44), so MCP client activates in tests. Local repro 2026-12-19: cp example.config.toml config.toml && cargo test --offline self_improve => 117 passed, 3 failed (self_improve_phase_one_dispatches_one_worker_on_signal, self_improve_phase_zero_collects_and_proposes_nothing, self_improve_stop_file_mid_cycle_aborts_next_and_reenable_resumes), all panicked src/mcp_client/mod.rs:222 'can call blocking only when running on the multi-threaded runtime'. Without config.toml local suite passes that area (lib 1102/0/7). Ruled out: not quota (probe OK), not task 450/451 code (fixed PR #128), not grok-cli (green). Fix branch ranger-helix-ci-mcp-config @30bf3f3 already pushed (comments MCP block, hardens bridge), NO PR yet - John approval/open PR is the gate: https://github.com/micro-tech/bot/pull/new/ranger-helix-ci-mcp-config . Surveyor 1 dispatched 2026-12-19 to plan/verify.",
+          "status": "pending",
+          "dependencies": [],
+          "priority": "high",
+          "details": "Land ranger-helix-ci-mcp-config via PR vs PreRelese (never master). Verify branch still applies to cddf117+local merge 2438833, example has no live [mcp]/servers, bridge() does not panic on current-thread runtime, and guard from task 450.2 (parse example, pin defaults) covers MCP-disabled. Do not edit R630 live config; example only. Close 450/451 properly in same pass if guard+CHANGELOG land.",
+          "testStrategy": "cp example.config.toml config.toml && cargo test --offline self_improve green (3 named tests pass); rm config.toml; full cargo test + clippy -D warnings green; validate_task_list green; CI final PreRelese run ubuntu+windows succeed (windows task 423 baseline aside).",
+          "subtasks": [
+                {
+                      "id": "453.1",
+                      "status": "pending",
+                      "title": "Error checking: bridge() on current-thread runtime and missing MCP server binary must not panic"
+                },
+                {
+                      "id": "453.2",
+                      "status": "pending",
+                      "title": "Cargo test coverage: self_improve 3 tests green with example copied to config.toml; full suite green"
+                },
+                {
+                      "id": "453.3",
+                      "status": "pending",
+                      "title": "Documentation: CHANGELOG entry; open PR for ranger-helix-ci-mcp-config vs PreRelese, John merges"
+                }
+          ]
+    },
+    {
+          "id": 454,
+          "title": "Flaky test: agent_status_snapshot_has_backends_activity_and_subagents races global subagent registry",
+          "description": "Quartermaster 2026-12-19: full cargo test --offline on merged PreRelese 2438833: lib 1102/0/7, bin 1067 passed 1 failed 7 ignored. Failure io::web_server::tests::agent_status_snapshot_has_backends_activity_and_subagents panicked src/io/web_server/mod.rs:4814 unwrap None finding subagent test-ws-snap-1 in snapshot. Isolated rerun exact test: ok 1/0. Cause hypothesis: tests share global subagent_registry and call reset_for_tests() (this test and agents_status_counts_running_from_registry etc), parallel test threads wipe each other's records. Ruled out: not CI cddf117 MCP failure (task 453, different tests), not quota/build (check+build warning-free). Surveyor 1 dispatched 2026-12-19.",
+          "status": "pending",
+          "dependencies": [],
+          "priority": "medium",
+          "details": "Serialize registry-touching tests (shared lock / serial group) or make registry injectable per-test; audit all reset_for_tests callers. Do not just retry/ignore the test.",
+          "testStrategy": "Full cargo test --offline repeatedly (at least 3 runs) bin target green; isolated exact test still green; clippy -D warnings clean.",
+          "subtasks": [
+                {
+                      "id": "454.1",
+                      "status": "pending",
+                      "title": "Error checking: concurrent reset/register cannot wipe another test's records"
+                },
+                {
+                      "id": "454.2",
+                      "status": "pending",
+                      "title": "Cargo test coverage: 3 consecutive full cargo test runs green"
+                },
+                {
+                      "id": "454.3",
+                      "status": "pending",
+                      "title": "Documentation: CHANGELOG entry and task close-out"
+                }
+          ]
     }
 
   ]
