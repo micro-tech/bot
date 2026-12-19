@@ -5320,6 +5320,7 @@ mod tests {
         // agent from the sub-agent report, not the backend sender.
         assert!(MAIN_HTML.contains("function voiceAgentForReply"));
         assert!(MAIN_HTML.contains("agent: voiceAgent"));
+        assert!(MAIN_HTML.contains("lastUserText"));
         assert!(!MAIN_HTML.contains("agent: sender"));
     }
 
