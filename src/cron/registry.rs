@@ -360,6 +360,26 @@ fn default_routines() -> Vec<Routine> {
             max_tool_rounds: None,
             local_only: false,
         },
+        // Sentinel (Scout & Financial Recon): John ordered 24h/day,
+        // every day. Helix routines are interval jobs, not a resident
+        // process, so the watch is an hourly agent run around the clock
+        // (24 runs/day), local-only because finance recon must never
+        // leave the LAN. Seeded ENABLED per John's order; the
+        // load_or_seed merge carries it to existing deployments, and
+        // John can disable it in the routines UI / routines.json.
+        Routine {
+            id: "sentinel-watch".to_string(),
+            name: "Sentinel watch (24h)".to_string(),
+            schedule: "every 1h".to_string(),
+            enabled: true,
+            last_run_ms: None,
+            next_run_ms: None,
+            agent_role: "sentinel".to_string(),
+            task: "Sentinel hourly watch: check system status, recent logs and notes for change, errors, canary/security alerts, and finance/bill/receipt items needing John's attention. Read-only. Report alert-first with evidence; if nothing changed, say so in one line. Never pay, send, delete, or move money or mail.".to_string(),
+            backend: "local_ollama".to_string(),
+            max_tool_rounds: Some(10),
+            local_only: true,
+        },
         // Task 281 (self-improving loop, Phase 1): one nightly cycle.
         // Ships DISABLED — John enables it when Phase 0's ledger has a
         // gap-free week (gate 280). Empty agent_role/task: handled by
@@ -908,6 +928,21 @@ mod registry_tests {
         assert!(mc.has_agent_job());
         assert!(!mc.enabled, "mail check ships disabled; John enables it");
         assert_eq!(mc.schedule, "every 12h");
+    }
+
+    #[test]
+    fn seeded_sentinel_watch_runs_24h_local_only() {
+        let routines = default_routines();
+        let w = routines
+            .iter()
+            .find(|r| r.id == "sentinel-watch")
+            .expect("sentinel-watch seed");
+        assert!(w.enabled, "John ordered Sentinel 24h/day");
+        assert_eq!(w.schedule, "every 1h");
+        assert_eq!(w.agent_role, "sentinel");
+        assert!(w.has_agent_job());
+        assert!(w.local_only, "finance recon stays local");
+        assert_eq!(w.backend, "local_ollama");
     }
 
     #[test]
