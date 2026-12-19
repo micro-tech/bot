@@ -92,30 +92,58 @@ pub fn observe_and_inject(prompt: &str) -> String {
     if cfg.debug {
         log::info!("emotion: bubble state {reply}");
     }
-    *LAST_STATE.lock().unwrap_or_else(|e| e.into_inner()) = Some(reply.clone());
+    if valid_state(&reply) {
+        *LAST_STATE.lock().unwrap_or_else(|e| e.into_inner()) = Some(reply.clone());
+    }
     match injection_from_state(&reply, cfg.guardrail_level()) {
         Some(block) => format!("{block}\n\n{prompt}"),
         None => prompt.to_string(),
     }
 }
 
+/// A reply only counts as bubble state when it is JSON carrying the
+/// numeric valence/arousal and a sector. MCP error text (spawn failure,
+/// timeout, unknown tool) is not state and must never be shown as one.
+pub fn valid_state(reply: &str) -> bool {
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(reply) else {
+        return false;
+    };
+    v.get("sector")
+        .and_then(|s| s.as_str())
+        .is_some_and(|s| !s.is_empty())
+        && v.get("valence").and_then(|n| n.as_f64()).is_some()
+        && v.get("arousal").and_then(|n| n.as_f64()).is_some()
+}
+
+/// Format /emotion output from a live reply and/or the cached state.
+/// Pure so the unavailable path is unit-testable: no valid state means
+/// an explicit unavailable report, never an invented mood.
+pub fn format_debug_state(live: Option<&str>, last: Option<&str>) -> String {
+    if let Some(reply) = live.filter(|r| valid_state(r)) {
+        return format!("Emotion bubble: {reply}");
+    }
+    if let Some(s) = last.filter(|r| valid_state(r)) {
+        return format!(
+            "Emotion bubble unavailable (emotion MCP server not responding; last observed state): {s}"
+        );
+    }
+    "Emotion bubble unavailable: no valid state from the emotion MCP server.      Check the [[mcp.servers]] emotion command path in config.toml points at an      installed emotion-bubble-mcp binary (a /path/to/... placeholder will not spawn),      then restart Helix. See docs/emotion-bubble.md."
+        .into()
+}
+
 /// Live state for /emotion. Falls back to the cached last state.
 pub fn debug_state() -> String {
     let cfg = config();
     if !cfg.enabled {
-        return "Emotion bubble disabled ([emotion] enabled = true to turn on).".into();
+        return "Emotion bubble disabled ([emotion] enabled = true plus the                 [[mcp.servers]] emotion entry to turn on; see docs/emotion-bubble.md)."
+            .into();
     }
-    if let Some(reply) = call_tool(
+    let live = call_tool(
         "emotion_state",
         serde_json::json!({}),
         Duration::from_millis(cfg.timeout_ms.max(1)),
-    ) {
-        return format!("Emotion bubble: {reply}");
-    }
-    match last_state() {
-        Some(s) => format!("Emotion bubble (last observed): {s}"),
-        None => "Emotion bubble: no state yet (server unreachable or no prompt observed).".into(),
-    }
+    );
+    format_debug_state(live.as_deref(), last_state().as_deref())
 }
 
 #[cfg(test)]
@@ -139,6 +167,25 @@ mod tests {
                 .contains("check in")
         );
         assert!(injection_from_state(STATE, "off").is_none());
+    }
+
+    #[test]
+    fn debug_state_never_invents_mood() {
+        // Live valid state passes through.
+        assert!(format_debug_state(Some(STATE), None).contains("content"));
+        // MCP error text (placeholder spawn failure) is unavailable,
+        // with the config hint, not a mood report.
+        let out = format_debug_state(
+            Some("mcp: failed to spawn server emotion: No such file or directory"),
+            None,
+        );
+        assert!(out.contains("unavailable") && out.contains("/path/to/"));
+        // Garbage live reply falls back to a valid cached state, labelled.
+        let out = format_debug_state(Some("not json"), Some(STATE));
+        assert!(out.contains("unavailable") && out.contains("last observed"));
+        // Nothing valid anywhere: unavailable, no sector invented.
+        assert!(!format_debug_state(None, Some("{}")).contains("sector"));
+        assert!(valid_state(STATE) && !valid_state("{}") && !valid_state("error"));
     }
 
     #[test]

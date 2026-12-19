@@ -2473,13 +2473,21 @@
             function sendChat() {
                 const input = document.getElementById("chat-input");
                 if (!input || !input.value.trim() || !ws) return;
-                ws.send(
-                    JSON.stringify({
-                        type: "chat",
-                        msg: input.value,
-                        llm: selectedLlm,
-                    }),
-                );
+                const text = input.value.trim();
+                // Slash commands are system commands, never model prompts:
+                // /emotion must report real bubble state or unavailable,
+                // not let the LLM invent a mood report (task 446).
+                if (text.startsWith("/")) {
+                    ws.send(JSON.stringify({ type: "slash_cmd", cmd: text }));
+                } else {
+                    ws.send(
+                        JSON.stringify({
+                            type: "chat",
+                            msg: input.value,
+                            llm: selectedLlm,
+                        }),
+                    );
+                }
                 input.value = "";
             }
 

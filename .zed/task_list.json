@@ -11846,6 +11846,11 @@
           "id": "446.4",
           "status": "pending",
           "title": "Live drill on R630: build emotion-bubble-mcp, config blocks, restart, chat, /emotion shows state"
+        },
+        {
+          "id": "446.5",
+          "status": "done",
+          "title": "Fix Dec 19: slash commands typed in chat route as system commands never model prompts, /emotion validates state or reports unavailable, example config and docs warn placeholder path will not spawn"
         }
       ]
     },

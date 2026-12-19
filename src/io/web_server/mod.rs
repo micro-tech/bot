@@ -1473,6 +1473,41 @@ async fn handle_ws(socket: WebSocket, state: AppState) {
                         if chat_msg.is_empty() {
                             continue;
                         }
+                        // Task 446: a known slash command typed in chat is
+                        // a system command, never a model prompt — /emotion
+                        // must report real state or unavailable, not let
+                        // the LLM invent one. Same auth gate as slash_cmd.
+                        if is_known_slash_command(&chat_msg) {
+                            let cmd = chat_msg.trim().to_string();
+                            let result = if !state.auth_token.is_empty() && !authed {
+                                warn!("slash_cmd via chat: unauthenticated attempt rejected");
+                                "Not authenticated: send {\"type\":\"auth\",\"token\":\"...\"} first."
+                                    .to_string()
+                            } else {
+                                handle_slash_command(&cmd)
+                            };
+                            let msg_out = serde_json::json!({
+                                "type": "user_msg",
+                                "from": "You",
+                                "data": cmd
+                            })
+                            .to_string();
+                            let _ = state.msg_tx.send(msg_out);
+                            let reply = serde_json::json!({
+                                "type": "ollama_response",
+                                "llm": "system",
+                                "msg": result
+                            })
+                            .to_string();
+                            let bus_msg = crate::bus::Message {
+                                to: "web_interface".to_string(),
+                                from: "system".to_string(),
+                                data: reply,
+                                timestamp: get_timestamp(),
+                            };
+                            let _ = state.bus.publish(bus_msg);
+                            continue;
+                        }
 
                         // Write to chat log (respect config)
                         let chat_log_path = &state.logging.chat_log;
@@ -3089,6 +3124,30 @@ fn ensure_certificates(
     );
 
     Ok(())
+}
+
+/// True when chat text is a known slash command (task 446). Unknown
+/// slash text (paths, fractions) still goes to the model as chat.
+fn is_known_slash_command(text: &str) -> bool {
+    let Some(rest) = text.trim().strip_prefix('/') else {
+        return false;
+    };
+    let verb = rest.split_whitespace().next().unwrap_or("").to_lowercase();
+    matches!(
+        verb.as_str(),
+        "status"
+            | "tools"
+            | "notes"
+            | "note"
+            | "beliefs"
+            | "set"
+            | "log"
+            | "bayes"
+            | "emotion"
+            | "persona"
+            | "support"
+            | "help"
+    )
 }
 
 /// Execute a slash command typed directly in the chat box.
@@ -5319,6 +5378,23 @@ mod tests {
         assert!(out.contains("unknown draft"), "unexpected: {out}");
         let out = handle_slash_command("/support bogus");
         assert!(out.contains("Usage: /support"), "unexpected: {out}");
+    }
+
+    #[test]
+    fn known_slash_commands_never_reach_the_model() {
+        // Task 446: /emotion typed in chat is a system command.
+        assert!(is_known_slash_command("/emotion"));
+        assert!(is_known_slash_command("  /Emotion  "));
+        assert!(is_known_slash_command("/help"));
+        assert!(is_known_slash_command("/support drafts"));
+        // Ordinary chat, paths, and unknown slash text stay chat.
+        assert!(!is_known_slash_command("hello /emotion"));
+        assert!(!is_known_slash_command("/home/cobble/helix"));
+        assert!(!is_known_slash_command("/unknownverb"));
+        assert!(!is_known_slash_command(""));
+        // The web UI routes slash text as slash_cmd, not chat.
+        let html = include_str!("static/index.html");
+        assert!(html.contains(r#"type: "slash_cmd", cmd: text"#));
     }
 
     #[test]

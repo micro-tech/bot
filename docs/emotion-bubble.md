@@ -14,14 +14,18 @@ Enforcement (Q22, both layers):
 2. Soft: agent.md rule from the emotion-bubble-mcp README, for
    agents whose code we do not control.
 
-Debug: /emotion in web chat shows live bubble state.
+Debug: /emotion in web chat shows live bubble state. It is a system
+command, never a model prompt: with no valid state it reports
+unavailable plus the config hint, it does not invent a mood.
 
 ## R630 install (John, one step at a time)
 
 1. Build the server on the R630:
    git clone https://github.com/micro-tech/emotion-bubble-mcp
    cd emotion-bubble-mcp && cargo build --release
-   cp emotion-bubble.example.toml emotion-bubble.toml
+   mkdir -p ~/.local/bin
+   cp target/release/emotion-bubble-mcp ~/.local/bin/
+   cp emotion-bubble.example.toml ~/emotion-bubble.toml
    Edit emotion-bubble.toml: analyzer url http://192.168.1.149:11434,
    model to a small fast model present on .149, guardrail middle,
    baseline to taste.
@@ -48,3 +52,20 @@ debug = true
 3. Restart Helix, send a web chat message, then /emotion.
    Expect sector/valence/arousal JSON. Journal shows emotion state
    lines while debug = true.
+
+## Troubleshooting
+
+- Journal: failed to spawn server 'emotion': No such file or
+  directory — the [[mcp.servers]] emotion command path does not exist
+  on this machine. A leftover placeholder such as
+  /path/to/emotion-bubble-mcp (and /path/to/emotion-bubble.toml in
+  args) is the usual cause: replace both with the real installed
+  paths above, or remove/comment the emotion server entry and set
+  [emotion] enabled = false until it is installed.
+- /emotion says disabled: [emotion] section missing or enabled =
+  false in the live config.toml Helix actually loaded (check the
+  startup log line naming the config file; a stale /etc/helix copy
+  is not the live one).
+- /emotion says unavailable: enabled, but no valid state came back —
+  server spawn failed, timed out, or the analyzer on .149 is down.
+  The reply is the real status; no mood is invented.
