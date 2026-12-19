@@ -4,6 +4,11 @@ Persona files live at `<runtime>/agents/<role>.md` and show in the web UI
 Defined agents list (idle until spawned; click for history, orders, and
 editable config).
 
+Runtime `agents/` is gitignored: live personas are local state, edited in
+the UI and never committed. Shipped seed templates live in
+`assets/personas/` and are compiled in, then seeded into the runtime dir
+never-overwrite on first use.
+
 Full template fields: name, role, personality, emotion (baseline
 valence/arousal, guardrail), voice (TTS voice, rate, pitch, style),
 autonomy, schedule, quiet hours, tools allowlist, tools denied — plus body

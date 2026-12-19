@@ -116,7 +116,7 @@ fn split_frontmatter(text: &str) -> (String, Option<Vec<String>>) {
     // M16: normalise CRLF -> LF first. `str::lines()` strips a trailing
     // `\r` from each line, so byte offsets computed from `line.len() + 1`
     // drift by one per line on CRLF files and the body starts mid-fence
-    // (a stray `-\r\n` — seen on agents/loop-worker.md, CRLF in the
+    // (a stray `-\r\n` — seen on assets/personas/loop-worker.md, CRLF in the
     // Windows checkout). Normalising makes CRLF and LF parse identically.
     let text = text.replace("\r\n", "\n");
     let mut lines = text.lines();
@@ -319,10 +319,13 @@ pub fn rename_default_agent_name(role: &str, text: &str) -> Option<String> {
 }
 
 const SHIPPED_PERSONAS: &[(&str, &str)] = &[
-    ("colonel-rook", include_str!("../agents/colonel-rook.md")),
+    (
+        "colonel-rook",
+        include_str!("../assets/personas/colonel-rook.md"),
+    ),
     (
         "corporal-radar",
-        include_str!("../agents/corporal-radar.md"),
+        include_str!("../assets/personas/corporal-radar.md"),
     ),
 ];
 
