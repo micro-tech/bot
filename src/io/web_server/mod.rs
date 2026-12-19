@@ -739,20 +739,29 @@ fn merge_agent_roster(persona_agents: &[(String, String)], subagents: &[Value]) 
         last_started: u64,
     }
     let mut map: BTreeMap<String, Entry> = BTreeMap::new();
+    // Alias normalized persona name -> persona stem, so a registry run
+    // spawned as Corporal Vera merges into chat-task-read instead of
+    // showing a second Vera row.
+    let mut alias: std::collections::HashMap<String, String> = std::collections::HashMap::new();
     for (role, name) in persona_agents {
         if let Some(stem) = crate::persona::sanitize_role(role) {
+            if let Some(norm_name) = crate::persona::sanitize_role(name) {
+                alias.entry(norm_name).or_insert_with(|| stem.clone());
+            }
+            alias.entry(stem.clone()).or_insert_with(|| stem.clone());
             let e = map.entry(stem).or_default();
             e.name = name.clone();
             e.has_persona = true;
         }
     }
     for s in subagents {
-        let Some(stem) = s["role_hint"]
+        let Some(raw_stem) = s["role_hint"]
             .as_str()
             .and_then(crate::persona::sanitize_role)
         else {
             continue;
         };
+        let stem = alias.get(&raw_stem).cloned().unwrap_or(raw_stem);
         let e = map.entry(stem.clone()).or_default();
         if e.name.is_empty() {
             e.name = stem
@@ -2472,29 +2481,39 @@ async fn agent_detail(AxumPath(role): AxumPath<String>) -> impl IntoResponse {
 }
 
 fn agent_detail_value(role: &str) -> Result<Value, String> {
-    let stem =
+    let requested =
         crate::persona::sanitize_role(role).ok_or_else(|| "invalid role name".to_string())?;
+    // Resolve display-name alias (corporal-vera) to persona stem
+    // (chat-task-read) so detail/history merge into one agent.
+    let defined = crate::persona::list_defined_agents();
+    let matched = defined.iter().find(|a| {
+        crate::persona::sanitize_role(&a.role).as_deref() == Some(requested.as_str())
+            || crate::persona::sanitize_role(&a.name).as_deref() == Some(requested.as_str())
+    });
+    let stem = matched
+        .and_then(|a| crate::persona::sanitize_role(&a.role))
+        .unwrap_or_else(|| requested.clone());
     let persona = crate::persona::read_defined_agent_text(&stem);
     let has_persona = persona.is_ok();
     let (persona_text, path, pending_draft) = persona.unwrap_or_default();
-    let name = crate::persona::list_defined_agents()
-        .into_iter()
-        .find(|a| crate::persona::sanitize_role(&a.role).as_deref() == Some(stem.as_str()))
-        .map(|a| a.name)
-        .unwrap_or_else(|| {
-            stem.split(['-', '_'])
-                .map(|w| {
-                    let mut c = w.chars();
-                    c.next()
-                        .map(|f| f.to_uppercase().collect::<String>() + c.as_str())
-                        .unwrap_or_default()
-                })
-                .collect::<Vec<_>>()
-                .join(" ")
-        });
+    let name = matched.map(|a| a.name.clone()).unwrap_or_else(|| {
+        stem.split(['-', '_'])
+            .map(|w| {
+                let mut c = w.chars();
+                c.next()
+                    .map(|f| f.to_uppercase().collect::<String>() + c.as_str())
+                    .unwrap_or_default()
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    });
+    let name_stem = crate::persona::sanitize_role(&name);
     let history: Vec<Value> = crate::agents::subagent_registry::snapshot()
         .iter()
-        .filter(|r| crate::persona::sanitize_role(&r.role_hint).as_deref() == Some(stem.as_str()))
+        .filter(|r| {
+            let hint = crate::persona::sanitize_role(&r.role_hint);
+            hint.as_deref() == Some(stem.as_str()) || hint == name_stem
+        })
         .map(crate::agents::subagent_registry::record_to_json)
         .collect();
     if !has_persona && history.is_empty() {
@@ -4878,6 +4897,23 @@ mod tests {
         assert_eq!(t["name"], "Sergeant Trace");
         assert_eq!(t["has_persona"], true);
         assert_eq!(roster[0]["role"], "quartermaster"); // working first
+    }
+
+    #[test]
+    fn roster_dedupes_registry_display_name_into_persona() {
+        let persona = vec![("chat-task-read".to_string(), "Corporal Vera".to_string())];
+        let subs = vec![
+            json!({"role_hint":"Corporal Vera","status":"done","task_summary":"say hello","started_at_ms":10}),
+            json!({"role_hint":"chat-task-read","status":"working","task_summary":"read task","started_at_ms":20}),
+        ];
+        let roster = merge_agent_roster(&persona, &subs);
+        assert_eq!(roster.len(), 1);
+        assert_eq!(roster[0]["role"], "chat-task-read");
+        assert_eq!(roster[0]["name"], "Corporal Vera");
+        assert_eq!(roster[0]["has_persona"], true);
+        assert_eq!(roster[0]["history_count"], 2);
+        assert_eq!(roster[0]["status"], "working");
+        assert_eq!(roster[0]["last_task"], "read task");
     }
 
     #[test]
