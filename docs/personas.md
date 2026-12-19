@@ -15,8 +15,12 @@ Sentinel runs 24h/day: the seeded `sentinel-watch` routine fires
 `every 1h` around the clock (routines are interval jobs, not a resident
 process), enabled, `agent_role: sentinel`, backend `local_ollama`,
 `local_only: true` (finance recon never leaves the LAN), bounded to 10
-tool rounds. It merges into existing `routines.json` on load; disable
-it there or in the routines UI to stop the watch.
+tool rounds. Each watch first appends the hourly network-capture line
+in-process, then Sentinel reads `logs/network_capture.log` as part of
+the same run — there is no separate network-capture routine (existing
+`routines.json` entries migrate on load; a legacy entry is kept only
+if Sentinel is disabled). It merges into existing `routines.json` on
+load; disable it there or in the routines UI to stop the watch.
 
 Full template fields: name, role, personality, emotion (baseline
 valence/arousal, guardrail), voice (TTS voice, rate, pitch, style),
