@@ -3202,6 +3202,31 @@
                     });
             }
 
+            // Per-agent voice (task 430): a sub-agent reply is relayed
+            // by the commander backend, so sender is the backend label
+            // (e.g. "desktop"), not the agent. Recover the agent from
+            // the sub-agent report role line, else a defined agent
+            // named as reporting/speaking in the text.
+            function voiceAgentForReply(text, sender) {
+                const role = String(text || "").match(
+                    /sub-agent (?:complete|report)[\s\S]{0,300}?\nrole:\s*([^\n]+)/i
+                );
+                if (role) return role[1].trim();
+                for (const a of definedAgents || []) {
+                    const name = (a && a.name) || "";
+                    if (!name) continue;
+                    const esc = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+                    if (
+                        new RegExp(
+                            "(\\*\\*" + esc + "\\*\\*|" + esc + "\\s+has reported|^" + esc + "\\s*:)",
+                            "im"
+                        ).test(text)
+                    )
+                        return name;
+                }
+                return sender;
+            }
+
             function appendChat(msg) {
                 console.log("[Chat] Appending message:", msg);
                 const div = document.getElementById("chat-messages");
@@ -3315,11 +3340,17 @@
                 // Task 267.4: Speak button on agent replies (not user, not
                 // error). Browser -> Helix -> voice box proxy.
                 if (!isUser && !isError) {
+                    // Task 430 fix: sub-agent replies arrive relayed by
+                    // the commander backend (sender "desktop"), so the
+                    // persona voice must come from the report role /
+                    // named agent in the text, not the backend label.
+                    const voiceAgent = voiceAgentForReply(text, sender);
                     const speakBtn = document.createElement("button");
                     speakBtn.className = "speak-btn";
                     speakBtn.textContent = "🔊";
                     speakBtn.title = "Read aloud";
-                    speakBtn.onclick = () => speakText(text, { agent: sender });
+                    speakBtn.onclick = () =>
+                        speakText(text, { agent: voiceAgent });
                     p.appendChild(speakBtn);
                     // Task 275: autoplay agent replies through the same
                     // speak flow. Never warnings/errors, never while the
@@ -3335,7 +3366,7 @@
                     ) {
                         // Autoplay must never prompt for the token or warn
                         // in chat — if speaking fails, skip silently.
-                        speakText(text, { silent: true, agent: sender });
+                        speakText(text, { silent: true, agent: voiceAgent });
                     }
                 }
                 if (isError) {
