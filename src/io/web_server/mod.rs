@@ -5218,6 +5218,15 @@ mod tests {
         );
     }
 
+    #[test]
+    fn main_html_agent_drawer_resizes_center_pane() {
+        // Opening the agent drawer must widen the right grid column
+        // (center shrinks), not overlay the chat pane.
+        assert!(MAIN_HTML.contains("#app:has(#agent-detail:not([hidden]))"));
+        assert!(MAIN_HTML.contains("280px minmax(0, 1fr) min(560px, 94vw)"));
+        assert!(MAIN_HTML.contains("width: calc(100dvw - min(560px, 94vw))"));
+    }
+
     // Unix-only: the symlink is only created on Unix (#[cfg(unix)]); Windows symlinks need privileges and behave differently.
     #[tokio::test]
     #[cfg(unix)]
