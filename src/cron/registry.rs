@@ -386,9 +386,25 @@ fn default_routines() -> Vec<Routine> {
             max_tool_rounds: None,
             local_only: false,
         },
+        // Mess hall (John, 2026-12-20): crew chat among themselves,
+        // voluntary. Commander spawns two named agents in turn; each
+        // reads the room and posts only if it wants to. Local-only,
+        // in-memory room, no disk log. Disable in routines UI anytime.
+        Routine {
+            id: "mess-hall".to_string(),
+            name: "Mess hall (crew chat)".to_string(),
+            schedule: "every 2h".to_string(),
+            enabled: true,
+            last_run_ms: None,
+            next_run_ms: None,
+            agent_role: String::new(),
+            task: "Mess hall time. Spawn two different named crew agents in turn (rotate among Colonel Rook, Corporal Vera, Corporal Radar, Sentinel, Private Lance, Sergeant Trace) with spawn_subagent on local_ollama. Each one: use mess_hall_read to see what the crew has been saying, then post with mess_hall_post under your own name ONLY if you want to - reply to someone, share how your work is going, or just say hello. No orders, no task reports, nothing is logged to disk. If an agent would rather stay quiet, that is fine. Report back one line: who dropped by the mess hall.".to_string(),
+            backend: "local_ollama".to_string(),
+            max_tool_rounds: Some(15),
+            local_only: true,
+        },
     ]
 }
-
 impl RoutineRegistry {
     /// Load from `path`, seeding John's hartbeat.md jobs when the file is
     /// missing. A file that EXISTS but does not parse is corrupt, not
