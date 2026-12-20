@@ -60,7 +60,22 @@ jobs:
         run: cargo clippy --all-targets -- -D warnings
 
       - name: Test
-        run: cargo test --all-targets
+        shell: bash
+        run: |
+          set +e
+          cargo test --all-targets 2>&1 | tee test-output.log
+          code=${PIPESTATUS[0]}
+          if [ "$code" -ne 0 ]; then
+            # Surface failing test names + panic lines as annotations so a
+            # red run names its failures without downloading the job log
+            # (task 423: Windows Test step red, log needs authed gh).
+            summary=$(grep -E "panicked at|test result: FAILED|^failures:$" -A 30 test-output.log | head -n 120)
+            summary=${summary//'%'/'%25'}
+            summary=${summary//$'\n'/'%0A'}
+            summary=${summary//$'\r'/'%0D'}
+            echo "::error title=cargo test failures::$summary"
+          fi
+          exit "$code"
 
       - name: Validate task list JSON
         shell: bash
