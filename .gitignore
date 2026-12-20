@@ -92,3 +92,6 @@ canary/
 
 # Runtime defined-agent personas (seeded from assets/personas/, edited live; never commit)
 /agents/
+
+# Slow/fast curated memory runtime store
+curated_memory.json

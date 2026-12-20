@@ -107,6 +107,11 @@ fn execute_inner(name: &str, args: &Value) -> String {
         "spawn_subagent" => subagent_tool::spawn_subagent(args),
         "mess_hall_post" => crate::mess_hall::tool_post(args),
         "mess_hall_read" => crate::mess_hall::tool_read(args),
+        // Slow/fast curated memory: cue -> implication entries, curator
+        // writer (duplicate/supersede/related), slow via promotion only.
+        "memory_write" => crate::memory::curated::tool_write(args),
+        "memory_read" => crate::memory::curated::tool_read(args),
+        "memory_promote" => crate::memory::curated::tool_promote(args),
         "repo_glob" => file_tools::repo_glob(args),
         "repo_read" => file_tools::repo_read(args),
         "repo_grep" => file_tools::repo_grep(args),
@@ -717,6 +722,42 @@ fn static_tool_definitions() -> &'static Vec<Value> {
                         "from": {"type": "string", "description": "Your agent name, for example Corporal Vera."},
                         "text": {"type": "string", "description": "What you want to say to the crew."}
                     }, "required": ["from", "text"]}
+                }
+            }),
+            serde_json::json!({
+                "type": "function",
+                "function": {
+                    "name": "memory_write",
+                    "description": "Store a curated memory as cue -> implication in the fast layer (episodic, expires, default 30 days). Cue = trigger/context that should retrieve it; implication = fact, lesson, or action. The curator checks existing memory first: exact duplicates are refused, same cue with a new implication supersedes the old entry, similar entries are reported back. Do not dump raw transcripts; write the delta.",
+                    "parameters": {"type": "object", "properties": {
+                        "cue": {"type": "string", "description": "Short trigger/context, for example voice box emoji."},
+                        "implication": {"type": "string", "description": "The fact, lesson, or action the cue contributes."},
+                        "author": {"type": "string", "description": "Your agent name."},
+                        "ttl_days": {"type": "integer", "description": "Fast-layer lifetime in days (default 30, 0 = no expiry)."}
+                    }, "required": ["cue", "implication", "author"]}
+                }
+            }),
+            serde_json::json!({
+                "type": "function",
+                "function": {
+                    "name": "memory_read",
+                    "description": "Read curated slow/fast memory matching a query (cue match, slow standing knowledge first). Empty query returns recent entries. Check here before writing so updates supersede instead of contradicting.",
+                    "parameters": {"type": "object", "properties": {
+                        "query": {"type": "string", "description": "What to recall (optional)."},
+                        "layer": {"type": "string", "description": "slow or fast (optional, default both)."},
+                        "limit": {"type": "integer", "description": "Max entries (default 10)."}
+                    }, "required": []}
+                }
+            }),
+            serde_json::json!({
+                "type": "function",
+                "function": {
+                    "name": "memory_promote",
+                    "description": "Promote a fast memory entry into the slow layer (standing knowledge, no expiry). Only for durable lessons or standing instructions, not passing facts.",
+                    "parameters": {"type": "object", "properties": {
+                        "id": {"type": "integer", "description": "Fast entry id from memory_write/memory_read."},
+                        "author": {"type": "string", "description": "Your agent name."}
+                    }, "required": ["id"]}
                 }
             }),
             serde_json::json!({
