@@ -273,7 +273,14 @@ pub fn run_sandboxed(
     Ok(SandboxOutcome {
         stdout: String::from_utf8_lossy(&stdout_bytes).into_owned(),
         stderr: String::from_utf8_lossy(&stderr_bytes).into_owned(),
-        exit_code: status.and_then(|s| s.code()),
+        // Killed on timeout: no exit code on any platform. Unix signal
+        // death already yields None; Windows TerminateProcess yields a
+        // code, so normalize it away to keep the documented contract.
+        exit_code: if timed_out {
+            None
+        } else {
+            status.and_then(|s| s.code())
+        },
         #[cfg(unix)]
         signal: {
             use std::os::unix::process::ExitStatusExt;
@@ -387,6 +394,9 @@ fn main() {
     let mut input = String::new();
     std::io::stdin().read_to_string(&mut input).unwrap();
     let cwd = std::env::current_dir().unwrap().to_string_lossy().into_owned();
+    // Hand-built JSON: escape backslashes/quotes or a Windows cwd
+    // (C:\Users\...) produces invalid JSON escapes.
+    let cwd = cwd.replace('\\', "\\\\").replace('"', "\\\"");
     let mut keys: Vec<String> = std::env::vars().map(|(k, _)| k).collect();
     keys.sort();
     let has_secret = std::env::var("SANDBOX_TEST_SECRET_368").is_ok();

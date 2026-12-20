@@ -388,11 +388,10 @@ fn spawn_and_wait(
         }
         #[cfg(not(unix))]
         {
-            report.push_str(&format!(
-                "\n[exit: code {} success={}]\n",
-                status.code().unwrap_or(-1),
-                status.success()
-            ));
+            // Same shape as Unix: the SSH handler parses "[exit: code N]"
+            // and a trailing success= broke that parse on Windows,
+            // turning every successful exec into exit 1 (task 423).
+            report.push_str(&format!("\n[exit: code {}]\n", status.code().unwrap_or(-1)));
         }
     }
     if stdout_truncated || stderr_truncated {
