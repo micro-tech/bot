@@ -146,6 +146,10 @@ path = "src/bin/installer.rs"
 name = "quota-guard"
 path = "src/bin/quota_guard.rs"
 
+[[bin]]
+name = "model-template-check"
+path = "src/bin/model_template_check.rs"
+
 [dev-dependencies]
 # HTTP contract tests for the OKF protocol v1 (task 207).
 mockito = "1.7.2"

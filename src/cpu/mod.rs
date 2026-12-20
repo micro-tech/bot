@@ -517,6 +517,27 @@ where
         if routine_id == "sentinel-watch" {
             self.routine_network_capture_log().await;
         }
+        // Sentinel monthly model-template scan: run the JFrog checker
+        // in-process (Sentinel has no run_shell) before it spawns, so
+        // logs/model_template_scan.log is fresh when Sentinel reads it.
+        // Blocking file scan goes to spawn_blocking; fail-soft.
+        if routine_id == "sentinel-model-scan" {
+            let runtime_dir = self.runtime_dir.clone();
+            match tokio::task::spawn_blocking(move || {
+                crate::model_template_check::run_and_log(&runtime_dir)
+            })
+            .await
+            {
+                Ok(text) => log_to_file(&format!(
+                    "sentinel-model-scan: {}",
+                    text.lines()
+                        .filter(|l| l.starts_with("RESULT") || l.starts_with("HIT"))
+                        .collect::<Vec<_>>()
+                        .join(" | ")
+                )),
+                Err(e) => log_to_file(&format!("sentinel-model-scan: scan failed: {e}")),
+            }
+        }
         log_to_file(&format!(
             "CPU agent routine: task_chars={} backend={} local_only={}",
             spec.task.chars().count(),
