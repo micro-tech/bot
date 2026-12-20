@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+### Fixed (task 446 - /emotion unavailable with server running)
+
+- **Doubled MCP reply broke state parsing**: emotion-bubble-mcp returns its report as both structuredContent and a JSON text block; the MCP client joined both, so the reply was two JSON documents and strict parsing failed, making /emotion report unavailable (and observe inject nothing) while the server ran fine. The client now drops a text block identical to the structured payload, and the emotion parser reads the first JSON value and ignores any trailing duplicate. Error text still never counts as state.
+
 ### Added (slow/fast curated memory)
 
 - **Cue -> implication memory, hard-coded**: `memory_write` stores episodic entries in the fast layer (30-day TTL default), `memory_read` recalls by cue with slow standing knowledge first, `memory_promote` moves a durable entry into the slow layer (no expiry, promotion-only). The curator writer is state-aware: exact duplicates refused, same cue supersedes with history kept, similar entries reported back. Inspectable JSON store (`curated_memory.json`, gitignored); docs in `docs/memory-slow-fast.md`. Also declares the missing `mess_hall` module in lib/main so PreRelese compiles again.

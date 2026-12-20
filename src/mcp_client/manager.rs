@@ -378,7 +378,21 @@ fn result_to_string(result: &CallToolResult) -> String {
 
     for block in &result.content {
         match block {
-            ContentBlock::Text(t) => parts.push(t.text.clone()),
+            ContentBlock::Text(t) => {
+                // Servers commonly return the same payload as both
+                // structuredContent and a JSON text block (the MCP
+                // spec's back-compat pattern). Keeping both made the
+                // reply two JSON documents back to back, which broke
+                // strict JSON parsers downstream (/emotion, live
+                // 2026-12-20). Drop a text block that is exactly the
+                // structured payload; keep any other text.
+                let duplicate = result.structured_content.as_ref().is_some_and(|s| {
+                    serde_json::from_str::<serde_json::Value>(&t.text).is_ok_and(|v| &v == s)
+                });
+                if !duplicate {
+                    parts.push(t.text.clone());
+                }
+            }
             ContentBlock::Image(_) => parts.push("[mcp: image content omitted]".to_string()),
             ContentBlock::Audio(_) => parts.push("[mcp: audio content omitted]".to_string()),
             ContentBlock::Resource(_) => parts.push("[mcp: embedded resource omitted]".to_string()),
@@ -510,6 +524,34 @@ mod tests {
         use rmcp::model::{CallToolResult, ContentBlock, TextContent};
         let result = CallToolResult::success(vec![ContentBlock::Text(TextContent::new("hello"))]);
         assert_eq!(result_to_string(&result), "hello");
+    }
+
+    #[test]
+    fn result_to_string_dedupes_structured_plus_text() {
+        use rmcp::model::{CallToolResult, ContentBlock, TextContent};
+        // emotion-bubble-mcp shape: same report as structuredContent
+        // and as a JSON text block. Reply must be one JSON document.
+        let report = serde_json::json!({"sector": "calm", "valence": 3.0, "arousal": -2.0});
+        let mut result = CallToolResult::success(vec![ContentBlock::Text(TextContent::new(
+            report.to_string(),
+        ))]);
+        result.structured_content = Some(report.clone());
+        let s = result_to_string(&result);
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&s).unwrap(),
+            report,
+            "single parseable JSON document: {s}"
+        );
+        // Distinct text alongside structured content is kept.
+        let mut result = CallToolResult::success(vec![ContentBlock::Text(TextContent::new(
+            "note for the model",
+        ))]);
+        result.structured_content = Some(report);
+        let s = result_to_string(&result);
+        assert!(
+            s.contains("note for the model") && s.contains("calm"),
+            "{s}"
+        );
     }
 
     #[test]

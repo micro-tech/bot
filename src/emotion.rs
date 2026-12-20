@@ -32,13 +32,29 @@ pub fn last_state() -> Option<String> {
     LAST_STATE.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
+/// Extract the bubble-state JSON object from an MCP tool reply.
+///
+/// emotion-bubble-mcp returns the report twice, as MCP spec allows:
+/// once as `structuredContent` and once as a text block carrying the
+/// same JSON. The MCP client joins both, so the reply reaching here
+/// is two JSON documents back to back and a strict `from_str` fails
+/// on the trailing document — which made /emotion report unavailable
+/// while the server was running fine (live drill 2026-12-20). Parse
+/// the first JSON value and ignore the rest. Error text has no
+/// leading JSON object and still parses to None.
+pub fn parse_state(reply: &str) -> Option<serde_json::Value> {
+    let mut stream =
+        serde_json::Deserializer::from_str(reply.trim_start()).into_iter::<serde_json::Value>();
+    stream.next()?.ok()
+}
+
 /// Parse an emotion_observe/state reply into an injection block.
 /// Returns None for guardrail off, missing fields, or error text.
 pub fn injection_from_state(reply: &str, guardrail: &str) -> Option<String> {
     if guardrail == "off" {
         return None;
     }
-    let v: serde_json::Value = serde_json::from_str(reply).ok()?;
+    let v = parse_state(reply)?;
     let sector = v.get("sector")?.as_str()?;
     let tone = v.get("tone_hint").and_then(|t| t.as_str()).unwrap_or("");
     let mut block = format!(
@@ -105,7 +121,7 @@ pub fn observe_and_inject(prompt: &str) -> String {
 /// numeric valence/arousal and a sector. MCP error text (spawn failure,
 /// timeout, unknown tool) is not state and must never be shown as one.
 pub fn valid_state(reply: &str) -> bool {
-    let Ok(v) = serde_json::from_str::<serde_json::Value>(reply) else {
+    let Some(v) = parse_state(reply) else {
         return false;
     };
     v.get("sector")
@@ -119,12 +135,14 @@ pub fn valid_state(reply: &str) -> bool {
 /// Pure so the unavailable path is unit-testable: no valid state means
 /// an explicit unavailable report, never an invented mood.
 pub fn format_debug_state(live: Option<&str>, last: Option<&str>) -> String {
-    if let Some(reply) = live.filter(|r| valid_state(r)) {
-        return format!("Emotion bubble: {reply}");
+    // Show the extracted state object once, not the raw reply (which
+    // may carry the report twice: structuredContent + text block).
+    if let Some(v) = live.filter(|r| valid_state(r)).and_then(parse_state) {
+        return format!("Emotion bubble: {v}");
     }
-    if let Some(s) = last.filter(|r| valid_state(r)) {
+    if let Some(v) = last.filter(|r| valid_state(r)).and_then(parse_state) {
         return format!(
-            "Emotion bubble unavailable (emotion MCP server not responding; last observed state): {s}"
+            "Emotion bubble unavailable (emotion MCP server not responding; last observed state): {v}"
         );
     }
     "Emotion bubble unavailable: no valid state from the emotion MCP server.      Check the [[mcp.servers]] emotion command path in config.toml points at an      installed emotion-bubble-mcp binary (a /path/to/... placeholder will not spawn),      then restart Helix. See docs/emotion-bubble.md."
@@ -186,6 +204,28 @@ mod tests {
         // Nothing valid anywhere: unavailable, no sector invented.
         assert!(!format_debug_state(None, Some("{}")).contains("sector"));
         assert!(valid_state(STATE) && !valid_state("{}") && !valid_state("error"));
+    }
+
+    #[test]
+    fn doubled_structured_plus_text_reply_parses() {
+        // Live 2026-12-20: emotion-bubble-mcp returns the report as
+        // both structuredContent and a text block; the MCP client
+        // joins pretty JSON + compact JSON with a newline. That reply
+        // must count as valid state, inject, and display once.
+        let pretty = serde_json::to_string_pretty(
+            &serde_json::from_str::<serde_json::Value>(STATE).unwrap(),
+        )
+        .unwrap();
+        let doubled = format!("{pretty}\n{STATE}");
+        assert!(valid_state(&doubled));
+        assert!(
+            injection_from_state(&doubled, "middle")
+                .unwrap()
+                .contains("content")
+        );
+        let out = format_debug_state(Some(&doubled), None);
+        assert!(out.starts_with("Emotion bubble: {") && !out.contains("unavailable"));
+        assert_eq!(out.matches("\"sector\"").count(), 1, "shown once: {out}");
     }
 
     #[test]
