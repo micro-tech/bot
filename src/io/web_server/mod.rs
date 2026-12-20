@@ -746,13 +746,20 @@ fn merge_agent_roster(persona_agents: &[(String, String)], subagents: &[Value]) 
     // showing a second Vera row.
     let mut alias: std::collections::HashMap<String, String> = std::collections::HashMap::new();
     for (role, name) in persona_agents {
-        if let Some(stem) = crate::persona::sanitize_role(role) {
+        if let Some(raw_stem) = crate::persona::sanitize_role(role) {
+            // Display-name alias file (corporal-vera.md) beside its
+            // canonical role (chat-task-read) is the same agent:
+            // fold it into the canonical row, never a second Vera.
+            let stem = crate::persona::canonical_role_stem(&raw_stem).to_string();
             if let Some(norm_name) = crate::persona::sanitize_role(name) {
                 alias.entry(norm_name).or_insert_with(|| stem.clone());
             }
+            alias.entry(raw_stem).or_insert_with(|| stem.clone());
             alias.entry(stem.clone()).or_insert_with(|| stem.clone());
             let e = map.entry(stem).or_default();
-            e.name = name.clone();
+            if e.name.is_empty() {
+                e.name = name.clone();
+            }
             e.has_persona = true;
         }
     }
@@ -763,7 +770,10 @@ fn merge_agent_roster(persona_agents: &[(String, String)], subagents: &[Value]) 
         else {
             continue;
         };
-        let stem = alias.get(&raw_stem).cloned().unwrap_or(raw_stem);
+        let stem = alias
+            .get(&raw_stem)
+            .cloned()
+            .unwrap_or_else(|| crate::persona::canonical_role_stem(&raw_stem).to_string());
         let e = map.entry(stem.clone()).or_default();
         if e.name.is_empty() {
             e.name = stem
@@ -4999,6 +5009,16 @@ mod tests {
         assert_eq!(roster[0]["history_count"], 2);
         assert_eq!(roster[0]["status"], "working");
         assert_eq!(roster[0]["last_task"], "read task");
+        // Stray duplicate persona file (corporal-vera.md beside
+        // chat-task-read.md) still yields one Vera row:
+        let persona = vec![
+            ("chat-task-read".to_string(), "Corporal Vera".to_string()),
+            ("corporal-vera".to_string(), "Corporal Vera".to_string()),
+        ];
+        let roster = merge_agent_roster(&persona, &subs);
+        assert_eq!(roster.len(), 1, "{roster:?}");
+        assert_eq!(roster[0]["role"], "chat-task-read");
+        assert_eq!(roster[0]["history_count"], 2);
     }
 
     #[test]

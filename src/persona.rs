@@ -96,6 +96,25 @@ pub fn sanitize_role(role: &str) -> Option<String> {
     }
 }
 
+/// Built-in roles whose display name differs from the role stem.
+/// Spawning by display name ("Corporal Vera") must resolve to the real
+/// role file (chat-task-read.md, with its tools allowlist), never
+/// auto-build a second persona (corporal-vera.md) beside it — that is
+/// how the roster grew two Veras.
+pub fn canonical_role_stem(stem: &str) -> &str {
+    match stem {
+        "corporal-vera" => "chat-task-read",
+        "private-lance" => "loop-drafter",
+        "sergeant-trace" => "loop-worker",
+        other => other,
+    }
+}
+
+/// Sanitize + resolve a display-name alias to its canonical role stem.
+pub fn resolve_role_stem(role: &str) -> Option<String> {
+    sanitize_role(role).map(|stem| canonical_role_stem(&stem).to_string())
+}
+
 /// Resolve the persona file path. `None` role -> `<rt>/agent.md`;
 /// `Some(role)` -> `<rt>/agents/<role>.md`. Returns None when the role
 /// fails sanitization (caller uses the fallback path).
@@ -103,7 +122,7 @@ pub fn persona_path(role: Option<&str>) -> Option<PathBuf> {
     let dir = persona_dir();
     match role {
         None => Some(dir.join("agent.md")),
-        Some(r) => sanitize_role(r).map(|stem| dir.join("agents").join(format!("{}.md", stem))),
+        Some(r) => resolve_role_stem(r).map(|stem| dir.join("agents").join(format!("{}.md", stem))),
     }
 }
 
@@ -264,6 +283,15 @@ pub fn list_defined_agents_in(dir: &Path) -> Vec<DefinedAgent> {
             continue;
         };
         if role.starts_with('.') || role.eq_ignore_ascii_case("readme") {
+            continue;
+        }
+        // A display-name alias file (corporal-vera.md) beside its
+        // canonical role file (chat-task-read.md) is a duplicate of
+        // the same agent: hide it so the roster shows one Vera even
+        // before the stray file is deleted. If only the alias file
+        // exists it still lists — it is the only copy.
+        let canonical = canonical_role_stem(role);
+        if canonical != role && agents_dir.join(format!("{canonical}.md")).is_file() {
             continue;
         }
         let text = std::fs::read_to_string(&path).unwrap_or_default();
@@ -600,6 +628,17 @@ pub fn ensure_defined_agent_persona_in(
     if NON_NAMED_ROLES.contains(&role.as_str()) {
         return Ok(DefinedPersona::Skipped);
     }
+    // Display name of a built-in role (Corporal Vera -> chat-task-read):
+    // never auto-build corporal-vera.md beside the real role file.
+    let canonical = canonical_role_stem(&role);
+    if canonical != role {
+        let live = dir.join("agents").join(format!("{canonical}.md"));
+        return Ok(if live.is_file() {
+            DefinedPersona::Existing(live)
+        } else {
+            DefinedPersona::Skipped
+        });
+    }
     let live = dir.join("agents").join(format!("{role}.md"));
     if live.is_file() {
         return Ok(DefinedPersona::Existing(live));
@@ -655,7 +694,7 @@ pub fn read_defined_agent_text_in(
     dir: &Path,
     role: &str,
 ) -> Result<(String, PathBuf, bool), String> {
-    let stem = sanitize_role(role).ok_or_else(|| "invalid role name".to_string())?;
+    let stem = resolve_role_stem(role).ok_or_else(|| "invalid role name".to_string())?;
     let path = dir.join("agents").join(format!("{stem}.md"));
     let text = std::fs::read_to_string(&path)
         .map_err(|_| format!("no defined agent persona at {}", path.display()))?;
@@ -671,7 +710,7 @@ pub fn read_defined_agent_text(role: &str) -> Result<(String, PathBuf, bool), St
 /// (creation stays with spawn auto-build), backups rotate first, size
 /// capped, and a pending draft is left untouched.
 pub fn save_defined_agent_text_in(dir: &Path, role: &str, text: &str) -> Result<PathBuf, String> {
-    let stem = sanitize_role(role).ok_or_else(|| "invalid role name".to_string())?;
+    let stem = resolve_role_stem(role).ok_or_else(|| "invalid role name".to_string())?;
     if text.trim().is_empty() {
         return Err("persona text is empty; refusing to save".to_string());
     }
@@ -768,22 +807,7 @@ pub fn upgrade_persona_text(role: &str, text: &str) -> Option<String> {
     if !persona_needs_upgrade(text) {
         return None;
     }
-    let stem = sanitize_role(role)?;
-    // Already full-template but predates the mess hall: append the
-    // section only, preserving everything else verbatim (idempotent:
-    // persona_needs_upgrade is false once the section exists).
-    let fm = text.replace("\r\n", "\n");
-    let fm = fm.split("\n---").next().unwrap_or("");
-    if ["personality:", "emotion:", "voice:"]
-        .iter()
-        .all(|k| fm.lines().any(|l| l.trim_start().starts_with(k)))
-    {
-        return Some(format!(
-            "{}\n\n{}",
-            text.trim_end(),
-            mess_hall_section(&stem)
-        ));
-    }
+    let stem = resolve_role_stem(role)?;
     let (body, tools) = split_frontmatter(text);
     let found = defined_agent_name(&stem, text);
     let name = match canonical_agent_name(&stem) {
@@ -886,7 +910,7 @@ pub enum PersonaUpgrade {
 /// Upgrade one existing defined-agent persona in place. Backups rotate
 /// first; a pending draft blocks the upgrade (approval gate intact).
 pub fn upgrade_defined_agent_in(dir: &Path, role: &str) -> Result<PersonaUpgrade, String> {
-    let stem = sanitize_role(role).ok_or_else(|| "invalid role name".to_string())?;
+    let stem = resolve_role_stem(role).ok_or_else(|| "invalid role name".to_string())?;
     let path = dir.join("agents").join(format!("{stem}.md"));
     if pending_path(&path).is_file() {
         return Err("pending persona draft awaiting approval; upgrade refused".to_string());
@@ -1510,6 +1534,45 @@ mod tests {
         assert!(dir.join("agents/colonel-rook.md.bak.1").is_file());
         assert!(save_defined_agent_text_in(&dir, "nobody", "# X\n").is_err());
         assert!(read_defined_agent_text_in(&dir, "../../etc").is_err());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn display_name_spawn_never_builds_duplicate_vera() {
+        let dir = std::env::temp_dir().join(format!("helix-vera-dupe-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let agents = dir.join("agents");
+        std::fs::create_dir_all(&agents).unwrap();
+        // Real Vera role file, plus the stray duplicate auto-built
+        // before the alias fix:
+        std::fs::write(
+            agents.join("chat-task-read.md"),
+            "---\nname: \"Corporal Vera\"\ntools: [read_log]\n---\n# Corporal Vera\nReal orders.\n",
+        )
+        .unwrap();
+        std::fs::write(
+            agents.join("corporal-vera.md"),
+            "---\nname: \"Corporal Vera\"\n---\n# Corporal Vera\nStarter.\n",
+        )
+        .unwrap();
+        // Roster list shows one Vera (the canonical role):
+        let listed = list_defined_agents_in(&dir);
+        assert_eq!(listed.len(), 1, "{listed:?}");
+        assert_eq!(listed[0].role, "chat-task-read");
+        // Spawning by display name resolves to the real file and
+        // builds nothing new:
+        let got = ensure_defined_agent_persona_in(&dir, "Corporal Vera", "Say hi.").unwrap();
+        assert_eq!(
+            got,
+            DefinedPersona::Existing(agents.join("chat-task-read.md"))
+        );
+        // Detail read by display name reads the canonical file:
+        let (text, path, _) = read_defined_agent_text_in(&dir, "Corporal Vera").unwrap();
+        assert!(text.contains("Real orders."), "{text}");
+        assert!(path.ends_with("chat-task-read.md"), "{path:?}");
+        // Lance/Trace aliases resolve the same way:
+        assert_eq!(resolve_role_stem("Private Lance").unwrap(), "loop-drafter");
+        assert_eq!(resolve_role_stem("Sergeant Trace").unwrap(), "loop-worker");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

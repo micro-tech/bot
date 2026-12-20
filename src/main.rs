@@ -24,7 +24,7 @@ mod hy_evo;
 mod io;
 mod mcp_client;
 mod memory;
-mod mess_hall;
+mod model_template_check; // JFrog model-template checker (Sentinel monthly)
 mod network_capture; // task 376: hourly network capture log (24h archive)
 mod okf;
 mod persona;
