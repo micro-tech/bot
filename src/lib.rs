@@ -22,6 +22,7 @@ pub mod hy_evo;
 pub mod io;
 pub mod mcp_client;
 pub mod memory;
+pub mod model_template_check; // JFrog model-template checker (Sentinel monthly)
 pub mod network_capture; // task 376: hourly network capture log (24h archive)
 pub mod okf;
 pub mod persona;
