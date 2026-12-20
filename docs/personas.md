@@ -49,3 +49,24 @@ Old files (only a `tools:` allowlist and orders, e.g. the original
 
 Distinct defaults: Chat Task Read voice F4, Loop Worker M3, Loop Drafter
 F2; new named agents get their own personality/voice profile at spawn.
+
+## Duplicate display-name personas (two Veras)
+
+Built-in roles keep their internal stem: Corporal Vera is
+`chat-task-read`, Private Lance is `loop-drafter`, Sergeant Trace is
+`loop-worker`. Spawning by display name resolves to the canonical
+role file; it never auto-builds `corporal-vera.md` / `private-lance.md`
+/ `sergeant-trace.md` beside it.
+
+If a stray alias file already exists from before that fix, the roster
+hides it while the canonical file exists, so one agent shows. Safe
+cleanup on the R630 (keep the canonical file — it carries the real
+tools allowlist; the alias is only an auto-built starter):
+
+```
+ls ~/helix/agents/
+mv ~/helix/agents/corporal-vera.md ~/helix/agents/corporal-vera.md.bak-dupe
+```
+
+Move, do not delete, until the roster shows one Vera after a restart;
+then the `.bak-dupe` file can go. Never remove `chat-task-read.md`.
