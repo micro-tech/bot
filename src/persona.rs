@@ -562,7 +562,7 @@ fn starter_persona_text(display_name: &str, role: &str, orders: &str) -> String 
          ## Tools and backend\nAllowed: {STARTER_TOOLS}. Denied: run_shell, send_email, spawn_subagent (never delegate further). Backend preference: local_ollama; finance/private work stays local, never cloud.\n\n\
          ## Memory notes\nStart each run by checking notes/logs your tools can read. Put durable facts, decisions, and open threads in your report for the commander to save; never invent remembered state.\n\n\
          ## Reporting / quiet hours\nReport: verdict first, evidence, blockers, next step. Quiet hours 22:00-07:00 America/New_York: urgent failures only, routine reports wait.\n\n\
-         ## Limits / escalation\nVerify before reporting; say what is uncertain. Escalate to commander/John when blocked, when orders conflict, when a tool is denied, or when the task needs anything on the ask-first list. Never invent state, schedules, or results.\n",
+         ## Limits / escalation\nVerify before reporting; say what is uncertain. Escalate to commander/John when blocked, when orders conflict, when a tool is denied, or when the task needs anything on the ask-first list. Never invent state, schedules, or results.\n\n{}",
         p.personality,
         p.valence,
         p.arousal,
@@ -580,7 +580,8 @@ fn starter_persona_text(display_name: &str, role: &str, orders: &str) -> String 
         p.pitch,
         p.speech_style,
         p.schedule,
-        p.autonomy
+        p.autonomy,
+        mess_hall_section(role)
     )
 }
 
@@ -693,6 +694,18 @@ pub fn save_defined_agent_text(role: &str, text: &str) -> Result<PathBuf, String
     save_defined_agent_text_in(&persona_dir(), role, text)
 }
 
+/// Standing mess-hall invitation (John, 2026-12-20): voluntary crew
+/// chat, in-memory only. Radar/Rook get matching scuttlebutt lines.
+fn mess_hall_section(role: &str) -> String {
+    let mut s = "## Mess hall\nYou have a mess hall (`mess_hall_read` / `mess_hall_post`) where the crew can chat among themselves. Drop by if you want to \u{2014} talk about anything, the day's work, or nothing much. Opening up is allowed; staying quiet is fine too. It is in-memory only, never logged to disk, and John may listen in from the UI. No orders and no task reports in the mess hall; those go through the commander.\n".to_string();
+    match role {
+        "corporal-radar" => s.push_str("\nScuttlebutt: when you pick up crew news, rumors, or signals worth the Colonel's ear, pass it to Colonel Rook in the mess hall.\n"),
+        "colonel-rook" => s.push_str("\nRadar may bring you the scuttlebutt in the mess hall; weigh it as unverified crew talk until evidence backs it.\n"),
+        _ => {}
+    }
+    s
+}
+
 /// True when a persona predates the full template (missing any of
 /// personality / emotion / voice frontmatter).
 pub fn persona_needs_upgrade(text: &str) -> bool {
@@ -705,6 +718,7 @@ pub fn persona_needs_upgrade(text: &str) -> bool {
     !["personality:", "emotion:", "voice:"]
         .iter()
         .all(|k| fm.lines().any(|l| l.trim_start().starts_with(k)))
+        || !text.contains("## Mess hall")
 }
 
 fn upgrade_profile(role: &str) -> StarterProfile {
@@ -755,6 +769,21 @@ pub fn upgrade_persona_text(role: &str, text: &str) -> Option<String> {
         return None;
     }
     let stem = sanitize_role(role)?;
+    // Already full-template but predates the mess hall: append the
+    // section only, preserving everything else verbatim (idempotent:
+    // persona_needs_upgrade is false once the section exists).
+    let fm = text.replace("\r\n", "\n");
+    let fm = fm.split("\n---").next().unwrap_or("");
+    if ["personality:", "emotion:", "voice:"]
+        .iter()
+        .all(|k| fm.lines().any(|l| l.trim_start().starts_with(k)))
+    {
+        return Some(format!(
+            "{}\n\n{}",
+            text.trim_end(),
+            mess_hall_section(&stem)
+        ));
+    }
     let (body, tools) = split_frontmatter(text);
     let found = defined_agent_name(&stem, text);
     let name = match canonical_agent_name(&stem) {
@@ -834,7 +863,7 @@ pub fn upgrade_persona_text(role: &str, text: &str) -> Option<String> {
         .unwrap_or(lines.len());
     let fm_text = lines[..=close.min(lines.len() - 1)].join("\n");
     Some(format!(
-        "{fm_text}\n# {name}\n\n## Personality\n{}.\n\n## Emotion\nBaseline valence {} / arousal {} (bubble -10..+10), guardrail middle (tone only). Independent mood; do not mirror John's.\n\n## Speech / voice\nTTS voice {}, rate {}, pitch {} semitones. Style: {}. Keep spoken reports short; no catchphrases.\n\n## Independence / autonomy\nLevel: {}. Act inside your orders. Ask John/commander first before deleting/overwriting, sending mail/messages, spending, pushing/merging/deploying, changing config/persona files, or contacting anyone external. Never spawn sub-agents.\n\n## Tools and backend\nAllowed (preserved): {tools_line}. Denied: run_shell, send_email, spawn_subagent unless the preserved allowlist explicitly says otherwise. Backend preference: local first; finance/private work stays local, never cloud.\n\n## Memory notes\nCheck notes/logs your tools can read. Put durable facts and open threads in your report for the commander to save; never invent remembered state.\n\n## Reporting / quiet hours\nReport verdict first, evidence, blockers, next step. Quiet hours 22:00-07:00 America/New_York: urgent failures only.\n\n## Limits / escalation\nVerify before reporting; say what is uncertain. Escalate when blocked, orders conflict, a tool is denied, or the task needs anything on the ask-first list. Never invent state, schedules, or results.\n\n## Original role / orders (preserved)\n{}\n",
+        "{fm_text}\n# {name}\n\n## Personality\n{}.\n\n## Emotion\nBaseline valence {} / arousal {} (bubble -10..+10), guardrail middle (tone only). Independent mood; do not mirror John's.\n\n## Speech / voice\nTTS voice {}, rate {}, pitch {} semitones. Style: {}. Keep spoken reports short; no catchphrases.\n\n## Independence / autonomy\nLevel: {}. Act inside your orders. Ask John/commander first before deleting/overwriting, sending mail/messages, spending, pushing/merging/deploying, changing config/persona files, or contacting anyone external. Never spawn sub-agents.\n\n## Tools and backend\nAllowed (preserved): {tools_line}. Denied: run_shell, send_email, spawn_subagent unless the preserved allowlist explicitly says otherwise. Backend preference: local first; finance/private work stays local, never cloud.\n\n## Memory notes\nCheck notes/logs your tools can read. Put durable facts and open threads in your report for the commander to save; never invent remembered state.\n\n## Reporting / quiet hours\nReport verdict first, evidence, blockers, next step. Quiet hours 22:00-07:00 America/New_York: urgent failures only.\n\n## Limits / escalation\nVerify before reporting; say what is uncertain. Escalate when blocked, orders conflict, a tool is denied, or the task needs anything on the ask-first list. Never invent state, schedules, or results.\n\n{}\n## Original role / orders (preserved)\n{}\n",
         p.personality,
         p.valence,
         p.arousal,
@@ -843,6 +872,7 @@ pub fn upgrade_persona_text(role: &str, text: &str) -> Option<String> {
         p.pitch,
         p.speech_style,
         p.autonomy,
+        mess_hall_section(&stem),
         body.trim()
     ))
 }
@@ -1529,6 +1559,20 @@ mod tests {
         assert!(sentinel.contains("tts_voice: M2") && sentinel.contains("vigilant"));
         assert!(sentinel.contains("Scout & Financial Recon"), "{sentinel}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn upgrade_appends_mess_hall_to_current_persona_once() {
+        let cur = "---\nname: \"Corporal Radar\"\npersonality: \"x\"\nemotion: {baseline_valence: 1.0, baseline_arousal: 0.0, guardrail: middle}\nvoice: {tts_voice: M4, rate: 1.05, pitch_semitones: 1, style: \"quick\"}\n---\n# Corporal Radar\n\nOrders stay.\n";
+        assert!(persona_needs_upgrade(cur));
+        let got = upgrade_persona_text("corporal-radar", cur).unwrap();
+        assert!(got.starts_with(cur.trim_end()));
+        assert!(got.contains("## Mess hall"));
+        assert!(got.contains("pass it to Colonel Rook"));
+        assert!(!persona_needs_upgrade(&got));
+        assert!(upgrade_persona_text("corporal-radar", &got).is_none());
+        let rook = upgrade_persona_text("colonel-rook", cur).unwrap();
+        assert!(rook.contains("weigh it as unverified"));
     }
 
     #[test]
