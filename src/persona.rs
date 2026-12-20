@@ -808,6 +808,25 @@ pub fn upgrade_persona_text(role: &str, text: &str) -> Option<String> {
         return None;
     }
     let stem = resolve_role_stem(role)?;
+    // Current-template persona missing only the mess-hall section:
+    // append it, preserving everything else verbatim.
+    let fm = text
+        .replace("\r\n", "\n")
+        .split("\n---")
+        .next()
+        .unwrap_or("")
+        .to_string();
+    if ["personality:", "emotion:", "voice:"]
+        .iter()
+        .all(|k| fm.lines().any(|l| l.trim_start().starts_with(k)))
+        && !text.contains("## Mess hall")
+    {
+        return Some(format!(
+            "{}\n\n{}",
+            text.trim_end(),
+            mess_hall_section(&stem)
+        ));
+    }
     let (body, tools) = split_frontmatter(text);
     let found = defined_agent_name(&stem, text);
     let name = match canonical_agent_name(&stem) {
