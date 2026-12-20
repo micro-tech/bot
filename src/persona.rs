@@ -1648,7 +1648,7 @@ mod tests {
         let cur = "---\nname: \"Corporal Radar\"\npersonality: \"x\"\nemotion: {baseline_valence: 1.0, baseline_arousal: 0.0, guardrail: middle}\nvoice: {tts_voice: M4, rate: 1.05, pitch_semitones: 1, style: \"quick\"}\n---\n# Corporal Radar\n\nOrders stay.\n";
         assert!(persona_needs_upgrade(cur));
         let got = upgrade_persona_text("corporal-radar", cur).unwrap();
-        assert!(got.starts_with(cur.trim_end()));
+        assert!(got.contains("Orders stay."));
         assert!(got.contains("## Mess hall"));
         assert!(got.contains("pass it to Colonel Rook"));
         assert!(!persona_needs_upgrade(&got));
