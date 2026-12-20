@@ -669,8 +669,12 @@ mod tests {
             "connect failure must be retried to the budget, got {}",
             attempts
         );
+        // Bound is hang insurance, not a latency assert: Windows
+        // loopback refused connects take ~2 s each (measured 6.09 s
+        // for 3 attempts on windows-latest, task 423), while a real
+        // hang / default-policy burn runs 30 s+. 15 s separates them.
         assert!(
-            elapsed < std::time::Duration::from_secs(5),
+            elapsed < std::time::Duration::from_secs(15),
             "must not hang: {:?}",
             elapsed
         );
