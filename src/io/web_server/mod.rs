@@ -632,6 +632,8 @@ pub async fn start_web_server(
             get(agent_detail).post(agent_persona_save),
         )
         .route("/api/agents/{role}/upgrade", post(agent_persona_upgrade))
+        // Mess hall listen-in: token-gated read of the in-memory room.
+        .route("/api/mess-hall", get(mess_hall_list))
         .route_layer(middleware::from_fn_with_state(
             token_state.clone(),
             require_web_token,
@@ -2508,6 +2510,12 @@ async fn self_improve_status() -> impl IntoResponse {
 /// per-backend activity (in-flight map) + sub-agent registry rows, plus
 /// running/finished counts so a caller need not recount. Ground truth
 /// behind the UI badges; model-written rosters are not.
+/// GET /api/mess-hall — listen-in window data. In-memory only;
+/// nothing here was ever written to disk.
+async fn mess_hall_list() -> impl IntoResponse {
+    Json(serde_json::json!({"messages": crate::mess_hall::read(0)})).into_response()
+}
+
 async fn agents_status(State(state): State<AppState>) -> impl IntoResponse {
     Json(agents_status_value(&state)).into_response()
 }

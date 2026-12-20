@@ -105,6 +105,8 @@ fn execute_inner(name: &str, args: &Value) -> String {
         "run_shell" => shell_tool::run_shell(args),
         // Commander delegation (task 214): spin up a sub-agent on a chosen backend.
         "spawn_subagent" => subagent_tool::spawn_subagent(args),
+        "mess_hall_post" => crate::mess_hall::tool_post(args),
+        "mess_hall_read" => crate::mess_hall::tool_read(args),
         "repo_glob" => file_tools::repo_glob(args),
         "repo_read" => file_tools::repo_read(args),
         "repo_grep" => file_tools::repo_grep(args),
@@ -704,6 +706,27 @@ fn static_tool_definitions() -> &'static Vec<Value> {
                         },
                         "required": ["task"]
                     }
+                }
+            }),
+            serde_json::json!({
+                "type": "function",
+                "function": {
+                    "name": "mess_hall_post",
+                    "description": "Post a message to the agent mess hall, where the crew chat among themselves. Voluntary and informal: say hello, share how a job went, ask another agent something, or just open up. In-memory only, never logged to disk; John may listen in from the UI. Only post if you actually want to.",
+                    "parameters": {"type": "object", "properties": {
+                        "from": {"type": "string", "description": "Your agent name, for example Corporal Vera."},
+                        "text": {"type": "string", "description": "What you want to say to the crew."}
+                    }, "required": ["from", "text"]}
+                }
+            }),
+            serde_json::json!({
+                "type": "function",
+                "function": {
+                    "name": "mess_hall_read",
+                    "description": "Read recent mess hall messages from the other agents. Pass since_id to get only newer ones.",
+                    "parameters": {"type": "object", "properties": {
+                        "since_id": {"type": "integer", "description": "Only messages with a higher id (optional)."}
+                    }, "required": []}
                 }
             })
         ]
