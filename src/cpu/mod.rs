@@ -484,9 +484,10 @@ where
             // in-process tick, no LLM spawned for polling (same shape
             // as support-mail-watch).
             "chat-command-watch" => self.routine_chat_command_watch().await,
-            // Task 376: hourly network capture log — in-process tick,
-            // no LLM spawned for polling (same shape as
-            // support-mail-watch).
+            // Task 376 legacy arm: network capture is folded into
+            // sentinel-watch (runs at the start of that agent routine);
+            // this arm remains only for a kept legacy entry when
+            // Sentinel is disabled (see cron migration).
             "network-capture-log" => self.routine_network_capture_log().await,
             // Task 281 (self-improving loop): one loop cycle — metrics
             // first, then (phase >= 1) exactly one worker. Never routes
@@ -504,7 +505,18 @@ where
     /// same path the commander tool uses. The report's first line goes to
     /// the log so a routine failure is visible without digging; the full
     /// report is logged to file.
-    pub async fn handle_agent_routine_run(&mut self, spec: crate::tools::subagent_tool::SpawnSpec) {
+    pub async fn handle_agent_routine_run(
+        &mut self,
+        routine_id: &str,
+        spec: crate::tools::subagent_tool::SpawnSpec,
+    ) {
+        // Combined Sentinel/network watch: append this hour's network
+        // capture line in-process (fail-soft, no LLM) before Sentinel
+        // reads logs/network_capture.log, so one hourly routine does
+        // both jobs and the log never goes stale between watches.
+        if routine_id == "sentinel-watch" {
+            self.routine_network_capture_log().await;
+        }
         log_to_file(&format!(
             "CPU agent routine: task_chars={} backend={} local_only={}",
             spec.task.chars().count(),
@@ -2825,6 +2837,42 @@ mod nightly_tests {
             !dir.join("logs").join("network_capture.log").exists(),
             "no MCP means no capture line"
         );
+        crate::mcp_client::clear_test_overrides();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn sentinel_watch_runs_network_capture_first() {
+        // Combined routine: sentinel-watch appends the hourly capture
+        // line in-process before dispatching Sentinel (stubbed LLM).
+        let _lock = crate::tools::subagent_tool::test_env_lock();
+        let (mut cpu, dir) = test_cpu();
+        crate::mcp_client::stub_try_execute_for_tests(
+            "mcp__wire__interfaces",
+            r#"{"interfaces":[{"name":"ens18","operstate":"up","addresses":[{"family":"inet","address":"192.168.1.168"}]}]}"#,
+        );
+        crate::mcp_client::stub_try_execute_for_tests(
+            "mcp__wire__capture",
+            r#"{"interface":"ens18","captured":1,"packets":[{"number":1,"info":"443 SYN"}]}"#,
+        );
+        // SAFETY: test holds the shared env lock.
+        unsafe { std::env::set_var("HELIX_SUBAGENT_TEST_STUB", "1") };
+        cpu.handle_agent_routine_run(
+            "sentinel-watch",
+            crate::tools::subagent_tool::SpawnSpec {
+                task: crate::cron::registry::SENTINEL_WATCH_TASK.to_string(),
+                backend: "local_ollama".to_string(),
+                role_hint: "sentinel".to_string(),
+                timeout_secs: 30,
+                max_tool_rounds: Some(10),
+                local_only: true,
+            },
+        )
+        .await;
+        unsafe { std::env::remove_var("HELIX_SUBAGENT_TEST_STUB") };
+        let log = dir.join("logs").join("network_capture.log");
+        let content = std::fs::read_to_string(&log).expect("capture log appended");
+        assert!(content.contains("ens18"), "line: {content}");
         crate::mcp_client::clear_test_overrides();
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -508,7 +508,7 @@ async fn run_helix() {
                                     max_tool_rounds: payload["max_tool_rounds"].as_u64(),
                                     local_only: payload["local_only"].as_bool().unwrap_or(false),
                                 };
-                                guard.handle_agent_routine_run(spec).await;
+                                guard.handle_agent_routine_run(&routine_id, spec).await;
                             }
                         });
                     }

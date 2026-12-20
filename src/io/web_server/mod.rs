@@ -739,20 +739,29 @@ fn merge_agent_roster(persona_agents: &[(String, String)], subagents: &[Value]) 
         last_started: u64,
     }
     let mut map: BTreeMap<String, Entry> = BTreeMap::new();
+    // Alias normalized persona name -> persona stem, so a registry run
+    // spawned as Corporal Vera merges into chat-task-read instead of
+    // showing a second Vera row.
+    let mut alias: std::collections::HashMap<String, String> = std::collections::HashMap::new();
     for (role, name) in persona_agents {
         if let Some(stem) = crate::persona::sanitize_role(role) {
+            if let Some(norm_name) = crate::persona::sanitize_role(name) {
+                alias.entry(norm_name).or_insert_with(|| stem.clone());
+            }
+            alias.entry(stem.clone()).or_insert_with(|| stem.clone());
             let e = map.entry(stem).or_default();
             e.name = name.clone();
             e.has_persona = true;
         }
     }
     for s in subagents {
-        let Some(stem) = s["role_hint"]
+        let Some(raw_stem) = s["role_hint"]
             .as_str()
             .and_then(crate::persona::sanitize_role)
         else {
             continue;
         };
+        let stem = alias.get(&raw_stem).cloned().unwrap_or(raw_stem);
         let e = map.entry(stem.clone()).or_default();
         if e.name.is_empty() {
             e.name = stem
@@ -1473,6 +1482,40 @@ async fn handle_ws(socket: WebSocket, state: AppState) {
                         if chat_msg.is_empty() {
                             continue;
                         }
+                        // Task 446: a known slash command typed in chat is
+                        // a system command, never a model prompt — /emotion
+                        // must report real state or unavailable, not let
+                        // the LLM invent one. Same auth gate as slash_cmd.
+                        if let Some(cmd) = normalize_slash_command(&chat_msg) {
+                            let result = if !state.auth_token.is_empty() && !authed {
+                                warn!("slash_cmd via chat: unauthenticated attempt rejected");
+                                "Not authenticated: send {\"type\":\"auth\",\"token\":\"...\"} first."
+                                    .to_string()
+                            } else {
+                                handle_slash_command(&cmd)
+                            };
+                            let msg_out = serde_json::json!({
+                                "type": "user_msg",
+                                "from": "You",
+                                "data": cmd
+                            })
+                            .to_string();
+                            let _ = state.msg_tx.send(msg_out);
+                            let reply = serde_json::json!({
+                                "type": "ollama_response",
+                                "llm": "system",
+                                "msg": result
+                            })
+                            .to_string();
+                            let bus_msg = crate::bus::Message {
+                                to: "web_interface".to_string(),
+                                from: "system".to_string(),
+                                data: reply,
+                                timestamp: get_timestamp(),
+                            };
+                            let _ = state.bus.publish(bus_msg);
+                            continue;
+                        }
 
                         // Write to chat log (respect config)
                         let chat_log_path = &state.logging.chat_log;
@@ -1826,7 +1869,8 @@ async fn handle_ws(socket: WebSocket, state: AppState) {
                             let _ = state.bus.publish(bus_msg);
                             continue;
                         }
-                        let cmd = json_val["cmd"].as_str().unwrap_or("").trim().to_string();
+                        let raw_cmd = json_val["cmd"].as_str().unwrap_or("").trim().to_string();
+                        let cmd = normalize_slash_command(&raw_cmd).unwrap_or(raw_cmd);
                         let result = handle_slash_command(&cmd);
                         let msg_out = serde_json::json!({
                             "type": "user_msg",
@@ -2472,29 +2516,39 @@ async fn agent_detail(AxumPath(role): AxumPath<String>) -> impl IntoResponse {
 }
 
 fn agent_detail_value(role: &str) -> Result<Value, String> {
-    let stem =
+    let requested =
         crate::persona::sanitize_role(role).ok_or_else(|| "invalid role name".to_string())?;
+    // Resolve display-name alias (corporal-vera) to persona stem
+    // (chat-task-read) so detail/history merge into one agent.
+    let defined = crate::persona::list_defined_agents();
+    let matched = defined.iter().find(|a| {
+        crate::persona::sanitize_role(&a.role).as_deref() == Some(requested.as_str())
+            || crate::persona::sanitize_role(&a.name).as_deref() == Some(requested.as_str())
+    });
+    let stem = matched
+        .and_then(|a| crate::persona::sanitize_role(&a.role))
+        .unwrap_or_else(|| requested.clone());
     let persona = crate::persona::read_defined_agent_text(&stem);
     let has_persona = persona.is_ok();
     let (persona_text, path, pending_draft) = persona.unwrap_or_default();
-    let name = crate::persona::list_defined_agents()
-        .into_iter()
-        .find(|a| crate::persona::sanitize_role(&a.role).as_deref() == Some(stem.as_str()))
-        .map(|a| a.name)
-        .unwrap_or_else(|| {
-            stem.split(['-', '_'])
-                .map(|w| {
-                    let mut c = w.chars();
-                    c.next()
-                        .map(|f| f.to_uppercase().collect::<String>() + c.as_str())
-                        .unwrap_or_default()
-                })
-                .collect::<Vec<_>>()
-                .join(" ")
-        });
+    let name = matched.map(|a| a.name.clone()).unwrap_or_else(|| {
+        stem.split(['-', '_'])
+            .map(|w| {
+                let mut c = w.chars();
+                c.next()
+                    .map(|f| f.to_uppercase().collect::<String>() + c.as_str())
+                    .unwrap_or_default()
+            })
+            .collect::<Vec<_>>()
+            .join(" ")
+    });
+    let name_stem = crate::persona::sanitize_role(&name);
     let history: Vec<Value> = crate::agents::subagent_registry::snapshot()
         .iter()
-        .filter(|r| crate::persona::sanitize_role(&r.role_hint).as_deref() == Some(stem.as_str()))
+        .filter(|r| {
+            let hint = crate::persona::sanitize_role(&r.role_hint);
+            hint.as_deref() == Some(stem.as_str()) || hint == name_stem
+        })
         .map(crate::agents::subagent_registry::record_to_json)
         .collect();
     if !has_persona && history.is_empty() {
@@ -3091,9 +3145,51 @@ fn ensure_certificates(
     Ok(())
 }
 
+/// True when chat text is a known slash command (task 446). Unknown
+/// slash text (paths, fractions) still goes to the model as chat.
+#[cfg(test)]
+fn is_known_slash_command(text: &str) -> bool {
+    normalize_slash_command(text).is_some()
+}
+
+/// Normalize chat text to a known slash command, or None for ordinary
+/// chat. Accepts an optional addressing prefix ("Helix: /emotion",
+/// "Helix, /emotion") — John pasted the drill label verbatim on
+/// 2026-12-19 and the model invented an emotion report because the
+/// text did not start with '/'. Unknown slash text stays chat.
+fn normalize_slash_command(text: &str) -> Option<String> {
+    let mut rest = text.trim();
+    if rest.len() > 5 && rest[..5].eq_ignore_ascii_case("helix") {
+        let after = rest[5..].trim_start();
+        if let Some(stripped) = after.strip_prefix(':').or_else(|| after.strip_prefix(',')) {
+            rest = stripped.trim_start();
+        }
+    }
+    let body = rest.strip_prefix('/')?;
+    let verb = body.split_whitespace().next().unwrap_or("").to_lowercase();
+    matches!(
+        verb.as_str(),
+        "status"
+            | "tools"
+            | "notes"
+            | "note"
+            | "beliefs"
+            | "set"
+            | "log"
+            | "bayes"
+            | "emotion"
+            | "persona"
+            | "support"
+            | "help"
+    )
+    .then(|| rest.to_string())
+}
+
 /// Execute a slash command typed directly in the chat box.
 /// Returns the result string to display in the chat.
 fn handle_slash_command(cmd: &str) -> String {
+    let normalized = normalize_slash_command(cmd);
+    let cmd = normalized.as_deref().unwrap_or(cmd);
     let parts: Vec<&str> = cmd.splitn(3, ' ').collect();
     let verb = parts[0].trim_start_matches('/').to_lowercase();
     let args = serde_json::json!({});
@@ -4881,6 +4977,23 @@ mod tests {
     }
 
     #[test]
+    fn roster_dedupes_registry_display_name_into_persona() {
+        let persona = vec![("chat-task-read".to_string(), "Corporal Vera".to_string())];
+        let subs = vec![
+            json!({"role_hint":"Corporal Vera","status":"done","task_summary":"say hello","started_at_ms":10}),
+            json!({"role_hint":"chat-task-read","status":"working","task_summary":"read task","started_at_ms":20}),
+        ];
+        let roster = merge_agent_roster(&persona, &subs);
+        assert_eq!(roster.len(), 1);
+        assert_eq!(roster[0]["role"], "chat-task-read");
+        assert_eq!(roster[0]["name"], "Corporal Vera");
+        assert_eq!(roster[0]["has_persona"], true);
+        assert_eq!(roster[0]["history_count"], 2);
+        assert_eq!(roster[0]["status"], "working");
+        assert_eq!(roster[0]["last_task"], "read task");
+    }
+
+    #[test]
     fn bridge_forwards_subagent_event_as_is() {
         // GIVEN a subagent_event bus message,
         let msg = bus_msg(serde_json::json!({
@@ -5218,6 +5331,17 @@ mod tests {
         );
     }
 
+    #[test]
+    fn main_html_speak_uses_subagent_voice_not_backend() {
+        // Task 430 regression: Corporal Vera reply relayed by desktop
+        // replayed in desktop voice. Speak/autoplay must resolve the
+        // agent from the sub-agent report, not the backend sender.
+        assert!(MAIN_HTML.contains("function voiceAgentForReply"));
+        assert!(MAIN_HTML.contains("agent: voiceAgent"));
+        assert!(MAIN_HTML.contains("lastUserText"));
+        assert!(!MAIN_HTML.contains("agent: sender"));
+    }
+
     // Unix-only: the symlink is only created on Unix (#[cfg(unix)]); Windows symlinks need privileges and behave differently.
     #[tokio::test]
     #[cfg(unix)]
@@ -5309,6 +5433,32 @@ mod tests {
         assert!(out.contains("unknown draft"), "unexpected: {out}");
         let out = handle_slash_command("/support bogus");
         assert!(out.contains("Usage: /support"), "unexpected: {out}");
+    }
+
+    #[test]
+    fn known_slash_commands_never_reach_the_model() {
+        // Task 446: /emotion typed in chat is a system command.
+        assert!(is_known_slash_command("/emotion"));
+        assert!(is_known_slash_command("  /Emotion  "));
+        assert!(is_known_slash_command("/help"));
+        assert!(is_known_slash_command("/support drafts"));
+        // Ordinary chat, paths, and unknown slash text stay chat.
+        assert!(!is_known_slash_command("hello /emotion"));
+        // Addressing prefix pasted with the command (2026-12-19 drill).
+        assert!(is_known_slash_command("Helix: /emotion"));
+        assert!(is_known_slash_command("helix, /emotion"));
+        assert_eq!(
+            normalize_slash_command("Helix: /emotion").as_deref(),
+            Some("/emotion")
+        );
+        assert!(!is_known_slash_command("Helix: hello"));
+        assert!(!is_known_slash_command("Helix: /unknownverb"));
+        assert!(!is_known_slash_command("/home/cobble/helix"));
+        assert!(!is_known_slash_command("/unknownverb"));
+        assert!(!is_known_slash_command(""));
+        // The web UI routes slash text as slash_cmd, not chat.
+        let html = include_str!("static/index.html");
+        assert!(html.contains(r#"type: "slash_cmd", cmd: slash"#));
     }
 
     #[test]

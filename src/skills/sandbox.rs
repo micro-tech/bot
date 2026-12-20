@@ -414,6 +414,7 @@ fn main() {
 }
 "#;
 
+    #[cfg(unix)]
     const HUNGRY_SKILL: &str = r#"
 fn main() {
     // Size from argv and two observable writes: without them rustc -O
@@ -428,6 +429,7 @@ fn main() {
 }
 "#;
 
+    #[cfg(unix)]
     const FORK_SKILL: &str = r#"
 fn main() {
     // Fork-bomb shape: spawn sleeps until the kernel refuses.

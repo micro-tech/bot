@@ -370,8 +370,9 @@ tool list is a deploy-time follow-up, not a silent grant.
   system-status/log tools only. A task that needs the R630 hostname
   (or similar) may go unanswered; this follow-up is not filed.
 - **Gmail write tool names are best-effort** (see §6).
-- **Network capture log (task 376).** A seeded hourly routine
-  (`network-capture-log`, `every 1h`) runs an mcp_wire capture and
+- **Network capture log (task 376).** The hourly `sentinel-watch`
+  routine runs an mcp_wire capture in-process at the start of each
+  watch (no separate network routine) and
   appends one summary line to `<runtime>/logs/network_capture.log`
   (readable by the loop as `logs/network_capture.log` via `read_log`).
   One line per capture: `2026-11-21T05:00:00 ens18 pkts=14 retr=0

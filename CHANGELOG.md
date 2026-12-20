@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+### Changed (Sentinel watches the network)
+
+- **One combined hourly routine**: the separate `network-capture-log` routine is folded into `sentinel-watch`. Each watch appends the hourly network-capture line in-process (fail-soft) before dispatching Sentinel, whose task now includes reading `logs/network_capture.log` and reporting anomalies/missing/stale. Existing `routines.json` migrates on load: legacy network entry removed and Sentinel task updated, preserving enable choices and edited task text; if Sentinel is disabled but capture was on, the legacy entry is kept so the log does not silently stop.
+
+### Fixed (task 446 - /emotion never invents a mood)
+
+- **Slash commands typed in web chat are system commands**: UI sends slash text as slash_cmd and the server intercepts known slash verbs in the chat arm (same auth gate), so /emotion can no longer reach the model and come back as an invented mood report. /emotion validates sector/valence/arousal JSON and otherwise reports unavailable with the config hint (placeholder /path/to/emotion-bubble-mcp command will not spawn). Example config gains the commented emotion blocks; docs/emotion-bubble.md gains install copy step and troubleshooting. R630 live drill 446.4 still pending.
+
 ### Added (task 430 - per-agent TTS voice)
 
 - **Each agent speaks in its own voice**: browser sends the reply sender, Helix resolves explicit voice > persona-file frontmatter voice (tts_voice/rate/pitch_semitones/style) > [voice.agents] config map > default_voice, forwards preset/speed/pitch/style to the voice box, returns x-helix-voice header. Unknown agent falls back, never errors.

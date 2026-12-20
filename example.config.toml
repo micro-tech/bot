@@ -120,12 +120,12 @@ trace_file = "okf_traces.jsonl" # JSONL append target for POST /okf/traces
 # Everything below is commented out, which leaves the client disabled — the
 # default. When disabled, no servers are spawned and no MCP tools appear.
 # ─────────────────────────────────────────────────────────────────────────────
- [mcp]
- enabled = true                  # Master switch (set to true to activate)
+# [mcp]
+# enabled = true                  # Master switch (set to true to activate)
 #
-[[mcp.servers]]
-name = "google"                  # Tool namespace: mcp__google__<tool>
-command = "/home/cobble/.local/bin/google-mcp"  # e.g. ~/workspace/google-mcp/target/debug/google-mcp
+# [[mcp.servers]]
+# name = "google"                  # Tool namespace: mcp__google__<tool>
+# command = "/home/cobble/.local/bin/google-mcp"  # e.g. ~/workspace/google-mcp/target/debug/google-mcp
 # args = []                        # Extra argv entries (optional)
 #
 # # Extra env vars for the server process, on top of the inherited environment.
@@ -133,6 +133,23 @@ command = "/home/cobble/.local/bin/google-mcp"  # e.g. ~/workspace/google-mcp/ta
 # [mcp.servers.env]
 # GOOGLE_CLIENT_ID = ""
 # GOOGLE_CLIENT_SECRET = ""
+#
+# Emotion bubble (task 446, docs/emotion-bubble.md). Install the
+# emotion-bubble-mcp binary at the command path FIRST, then uncomment
+# both blocks together. A placeholder command such as
+# /path/to/emotion-bubble-mcp will not spawn; /emotion then reports
+# unavailable instead of a mood. Never leave a placeholder live.
+# [[mcp.servers]]
+# name = "emotion"
+# command = "/home/cobble/.local/bin/emotion-bubble-mcp"
+# args = ["--config", "/home/cobble/emotion-bubble.toml"]
+#
+# [emotion]
+# enabled = true
+# server = "emotion"
+# guardrail = "middle"            # off | middle | on
+# timeout_ms = 15000
+# debug = true
 
 # ── SYSADMIN-01 support@ watcher (task 256) ──────────────────────────────
 # Adaptive poll cadence for the support mailbox. All keys optional —

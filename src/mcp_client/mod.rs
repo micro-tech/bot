@@ -210,7 +210,8 @@ fn runtime() -> &'static tokio::runtime::Runtime {
 /// mcp_handler docs — a real kill is a follow-up).
 fn bridge<F, T>(fut: F, timeout: Duration) -> Result<T, String>
 where
-    F: std::future::Future<Output = T>,
+    F: std::future::Future<Output = T> + Send,
+    T: Send,
 {
     let rt = runtime();
     let timed = async move {
@@ -219,6 +220,17 @@ where
             .map_err(|_| format!("mcp: operation timed out after {timeout:?}"))
     };
     match tokio::runtime::Handle::try_current() {
+        // block_in_place panics on a current-thread runtime (the default
+        // for #[tokio::test]); run the dedicated runtime on a scoped
+        // thread instead so the caller never panics.
+        Ok(handle) if handle.runtime_flavor() == tokio::runtime::RuntimeFlavor::CurrentThread => {
+            std::thread::scope(|scope| {
+                scope
+                    .spawn(|| rt.block_on(timed))
+                    .join()
+                    .unwrap_or_else(|_| Err("mcp: bridge thread panicked".to_string()))
+            })
+        }
         Ok(_handle) => tokio::task::block_in_place(|| rt.block_on(timed)),
         Err(_) => rt.block_on(timed),
     }
@@ -343,6 +355,14 @@ mod tests {
 
     #[test]
     fn bridge_returns_fast_future() {
+        let out: Result<u32, String> = bridge(async { 42 }, Duration::from_secs(5));
+        assert_eq!(out, Ok(42));
+    }
+
+    #[tokio::test]
+    async fn bridge_inside_current_thread_runtime_does_not_panic() {
+        // Regression: block_in_place panics on current-thread runtimes,
+        // which is what #[tokio::test] (and CI self-improve tests) use.
         let out: Result<u32, String> = bridge(async { 42 }, Duration::from_secs(5));
         assert_eq!(out, Ok(42));
     }

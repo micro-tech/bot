@@ -235,6 +235,10 @@ pub struct RoutineRegistry {
     routines: Vec<Routine>,
 }
 
+pub const SENTINEL_WATCH_TASK: &str = "Sentinel hourly watch: check system status, recent logs and notes for change, errors, canary/security alerts, and finance/bill/receipt items needing John's attention. Also watch the network: read logs/network_capture.log (the hourly capture appended at the start of this watch) and report the latest line plus any retransmission/reset/dup-ACK/out-of-order counts above zero, a missing log, or a stale timestamp. Read-only. Report alert-first with evidence; if nothing changed, say so in one line. Never pay, send, delete, or move money or mail.";
+const LEGACY_SENTINEL_WATCH_TASK: &str = "Sentinel hourly watch: check system status, recent logs and notes for change, errors, canary/security alerts, and finance/bill/receipt items needing John's attention. Read-only. Report alert-first with evidence; if nothing changed, say so in one line. Never pay, send, delete, or move money or mail.";
+const SENTINEL_NETWORK_CLAUSE: &str = " Also watch the network: read logs/network_capture.log (the hourly capture appended at the start of this watch) and report the latest line plus any retransmission/reset/dup-ACK/out-of-order counts above zero, a missing log, or a stale timestamp.";
+
 fn default_routines() -> Vec<Routine> {
     vec![
         Routine {
@@ -338,27 +342,29 @@ fn default_routines() -> Vec<Routine> {
             max_tool_rounds: None,
             local_only: false,
         },
-        // Task 376: hourly network capture log — the 24h archive for
-        // the nightly network report. Fires every hour; the CPU runs
-        // an mcp_wire capture in-process and appends one summary line
-        // to <runtime>/logs/network_capture.log. Empty agent_role/task:
-        // handled in-process by the CPU, no LLM is ever spawned just
-        // to poll (same shape as support-mail-watch). Ships ENABLED —
-        // the tick is read-only and fail-soft, so there is nothing to
-        // misconfigure. The load_or_seed merge carries it to
-        // deployments seeded by an older binary.
+        // Sentinel (Scout & Financial Recon): John ordered 24h/day,
+        // every day. Helix routines are interval jobs, not a resident
+        // process, so the watch is an hourly agent run around the clock
+        // (24 runs/day), local-only because finance recon must never
+        // leave the LAN. Seeded ENABLED per John's order; the
+        // load_or_seed merge carries it to existing deployments, and
+        // John can disable it in the routines UI / routines.json. The
+        // hourly network capture (task 376) runs in-process at the start
+        // of this watch (Cpu::handle_agent_routine_run) and Sentinel
+        // reads logs/network_capture.log — one combined routine, no
+        // separate network-capture-log seed.
         Routine {
-            id: "network-capture-log".to_string(),
-            name: "Network capture log (hourly)".to_string(),
+            id: "sentinel-watch".to_string(),
+            name: "Sentinel watch (24h)".to_string(),
             schedule: "every 1h".to_string(),
             enabled: true,
             last_run_ms: None,
             next_run_ms: None,
-            agent_role: String::new(),
-            task: String::new(),
-            backend: default_routine_backend(),
-            max_tool_rounds: None,
-            local_only: false,
+            agent_role: "sentinel".to_string(),
+            task: SENTINEL_WATCH_TASK.to_string(),
+            backend: "local_ollama".to_string(),
+            max_tool_rounds: Some(10),
+            local_only: true,
         },
         // Task 281 (self-improving loop, Phase 1): one nightly cycle.
         // Ships DISABLED — John enables it when Phase 0's ledger has a
@@ -431,6 +437,52 @@ impl RoutineRegistry {
             }
         };
         reg.refresh_next_runs(crate::utils::now_ms());
+        // Combined Sentinel/network watch migration: the old separate
+        // network-capture-log routine is folded into sentinel-watch.
+        // Only migrate when Sentinel will actually run (present+enabled,
+        // or absent so the enabled seed merges in below) — if John
+        // disabled Sentinel but kept capture on, keep the legacy routine
+        // so the log does not silently stop. A legacy-shaped entry
+        // (empty task/agent_role) is removed; a customized entry is
+        // preserved but disabled. An existing sentinel-watch task gains
+        // the network clause (exact old seed replaced wholesale; edited
+        // text only appended to, never rewritten).
+        {
+            let sentinel_runs = reg
+                .routines
+                .iter()
+                .find(|r| r.id == "sentinel-watch")
+                .map(|r| r.enabled)
+                .unwrap_or(true);
+            if sentinel_runs {
+                if let Some(sentinel) = reg.routines.iter_mut().find(|r| r.id == "sentinel-watch") {
+                    if sentinel.task == LEGACY_SENTINEL_WATCH_TASK {
+                        sentinel.task = SENTINEL_WATCH_TASK.to_string();
+                    } else if !sentinel.task.contains("network_capture.log") {
+                        sentinel.task.push_str(SENTINEL_NETWORK_CLAUSE);
+                    }
+                }
+                let before = reg.routines.len();
+                reg.routines.retain(|r| {
+                    !(r.id == "network-capture-log"
+                        && r.task.trim().is_empty()
+                        && r.agent_role.trim().is_empty())
+                });
+                if reg.routines.len() != before {
+                    log::info!("cron: migrated network-capture-log into sentinel-watch");
+                }
+                for r in reg
+                    .routines
+                    .iter_mut()
+                    .filter(|r| r.id == "network-capture-log" && r.enabled)
+                {
+                    log::info!(
+                        "cron: disabling customized network-capture-log (folded into sentinel-watch)"
+                    );
+                    r.enabled = false;
+                }
+            }
+        }
         // Task 256: merge in seeded defaults missing from an existing file,
         // so new built-in jobs (e.g. support-mail-watch) reach deployments
         // seeded by an older binary. Existing entries — including John's
@@ -911,6 +963,29 @@ mod registry_tests {
     }
 
     #[test]
+    fn seeded_sentinel_watch_runs_24h_local_only() {
+        let routines = default_routines();
+        let w = routines
+            .iter()
+            .find(|r| r.id == "sentinel-watch")
+            .expect("sentinel-watch seed");
+        assert!(w.enabled, "John ordered Sentinel 24h/day");
+        assert_eq!(w.schedule, "every 1h");
+        assert_eq!(w.agent_role, "sentinel");
+        assert!(w.has_agent_job());
+        assert!(w.local_only, "finance recon stays local");
+        assert_eq!(w.backend, "local_ollama");
+        assert!(
+            w.task.contains("logs/network_capture.log"),
+            "Sentinel watches the network too"
+        );
+        assert!(
+            !routines.iter().any(|r| r.id == "network-capture-log"),
+            "no separate network routine seed"
+        );
+    }
+
+    #[test]
     fn seeded_support_mail_watch_exists() {
         // Task 256: the SYSADMIN-01 watcher tick is seeded, enabled, every
         // 1m, with NO agent payload (in-process handler, no LLM for polling).
@@ -968,47 +1043,65 @@ mod registry_tests {
     }
 
     #[test]
-    fn seeded_network_capture_log_exists_enabled() {
-        // Task 376: the hourly capture-log tick is seeded, ENABLED,
-        // every 1h, with NO agent payload (in-process handler, no LLM
-        // for polling). Read-only and fail-soft, so there is nothing
-        // to misconfigure.
-        let routines = default_routines();
-        let w = routines
-            .iter()
-            .find(|r| r.id == "network-capture-log")
-            .expect("network-capture-log seed");
-        assert!(w.enabled, "capture log ships enabled");
-        assert_eq!(w.schedule, "every 1h");
-        assert!(!w.has_agent_job(), "logger must not spawn an LLM to poll");
-    }
-
-    #[test]
-    fn network_capture_log_merges_into_preexisting_file() {
-        // Task 376: an existing routines file seeded by an older binary
-        // gains the capture-log seed on load; existing entries keep
-        // their settings (including a disabled choice).
-        let path = tmp_path("merge_network_capture_log.json");
+    fn migration_folds_network_capture_into_sentinel() {
+        // Existing file with both old routines: legacy network entry is
+        // removed, Sentinel task gains the network clause, other
+        // choices untouched, and the result persists to disk.
+        let path = tmp_path("migrate_sentinel_network.json");
         let _ = std::fs::remove_file(&path);
         std::fs::write(
             &path,
-            r#"[{"id":"nightly_memory_consolidation","name":"N","schedule":"daily 02:00","enabled":false}]"#,
+            format!(
+                r#"[{{"id":"network-capture-log","name":"Network capture log (hourly)","schedule":"every 1h","enabled":true}},{{"id":"sentinel-watch","name":"Sentinel watch (24h)","schedule":"every 1h","enabled":true,"agent_role":"sentinel","task":{},"backend":"local_ollama","local_only":true}}]"#,
+                serde_json::to_string(LEGACY_SENTINEL_WATCH_TASK).unwrap()
+            ),
         )
         .unwrap();
         let reg = RoutineRegistry::load_or_seed(path.clone());
+        assert!(
+            !reg.list().iter().any(|r| r.id == "network-capture-log"),
+            "separate network routine removed"
+        );
         let w = reg
             .list()
             .iter()
-            .find(|r| r.id == "network-capture-log")
-            .expect("new default merged in");
+            .find(|r| r.id == "sentinel-watch")
+            .expect("sentinel kept");
         assert!(w.enabled);
-        assert_eq!(w.schedule, "every 1h");
+        assert_eq!(w.task, SENTINEL_WATCH_TASK);
+        let saved = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            !saved.contains("network-capture-log"),
+            "migration persisted"
+        );
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn migration_keeps_network_capture_when_sentinel_disabled() {
+        // John disabled Sentinel but kept capture on: do not silently
+        // stop the log, and do not re-enable Sentinel.
+        let path = tmp_path("migrate_sentinel_disabled.json");
+        let _ = std::fs::remove_file(&path);
+        std::fs::write(
+            &path,
+            r#"[{"id":"network-capture-log","name":"Network capture log (hourly)","schedule":"every 1h","enabled":true},{"id":"sentinel-watch","name":"Sentinel watch (24h)","schedule":"every 1h","enabled":false,"agent_role":"sentinel","task":"custom watch","backend":"local_ollama","local_only":true}]"#,
+        )
+        .unwrap();
+        let reg = RoutineRegistry::load_or_seed(path.clone());
         let n = reg
             .list()
             .iter()
-            .find(|r| r.id == "nightly_memory_consolidation")
+            .find(|r| r.id == "network-capture-log")
+            .expect("legacy capture kept");
+        assert!(n.enabled);
+        let w = reg
+            .list()
+            .iter()
+            .find(|r| r.id == "sentinel-watch")
             .unwrap();
-        assert!(!n.enabled, "existing disabled choice untouched");
+        assert!(!w.enabled, "disabled choice untouched");
+        assert_eq!(w.task, "custom watch", "edited task untouched");
         let _ = std::fs::remove_file(&path);
     }
 

@@ -327,9 +327,10 @@ const SHIPPED_PERSONAS: &[(&str, &str)] = &[
         "corporal-radar",
         include_str!("../assets/personas/corporal-radar.md"),
     ),
+    ("sentinel", include_str!("../assets/personas/sentinel.md")),
 ];
 
-/// Seed shipped personas (Rook, Radar) into the runtime agents dir,
+/// Seed shipped personas (Rook, Radar, Sentinel) into the runtime agents dir,
 /// never overwriting, and migrate old default names on seeded copies
 /// (rename only exact old name/heading lines; user edits preserved).
 pub fn ensure_shipped_personas_in(dir: &Path) {
@@ -1512,6 +1513,7 @@ mod tests {
             .collect();
         assert!(names.contains(&"Private Lance".to_string()), "{names:?}");
         assert!(names.contains(&"Corporal Radar".to_string()), "{names:?}");
+        assert!(names.contains(&"Sentinel".to_string()), "{names:?}");
         assert!(
             names.contains(&"My Rook".to_string()),
             "seed overwrote user file: {names:?}"
@@ -1523,6 +1525,9 @@ mod tests {
         );
         let radar = std::fs::read_to_string(agents.join("corporal-radar.md")).unwrap();
         assert!(radar.contains("tts_voice: M4") && radar.contains("report synthesis"));
+        let sentinel = std::fs::read_to_string(agents.join("sentinel.md")).unwrap();
+        assert!(sentinel.contains("tts_voice: M2") && sentinel.contains("vigilant"));
+        assert!(sentinel.contains("Scout & Financial Recon"), "{sentinel}");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

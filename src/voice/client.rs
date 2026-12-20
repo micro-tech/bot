@@ -62,6 +62,27 @@ fn map_reqwest_err(e: reqwest::Error) -> VoiceError {
 
 pub const MAX_TTS_CHUNK_CHARS: usize = 2000;
 
+/// Strip emoji/symbols/markdown before TTS: audiocpp returns 500 on
+/// emoji input (verified 2026-12-19, coffee emoji). Keep letters,
+/// digits, whitespace and plain sentence punctuation only.
+pub fn sanitize_tts_text(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for c in text.chars() {
+        if c.is_alphanumeric()
+            || c.is_whitespace()
+            || matches!(
+                c,
+                '.' | ',' | '!' | '?' | '\'' | '"' | ':' | ';' | '-' | '(' | ')'
+            )
+        {
+            out.push(c);
+        } else if !out.ends_with(' ') && !out.is_empty() {
+            out.push(' ');
+        }
+    }
+    out.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// Split text into chunks of at most `max_chars` chars, preferring sentence
 /// boundaries, then whitespace, then a hard char-boundary split. No content
 /// is dropped (only boundary whitespace is trimmed).
@@ -168,7 +189,7 @@ pub async fn speak_with_profile(
     profile: &AgentVoice,
 ) -> Result<Vec<u8>, VoiceError> {
     let mut wavs = Vec::new();
-    for chunk in chunk_text(text, MAX_TTS_CHUNK_CHARS) {
+    for chunk in chunk_text(&sanitize_tts_text(text), MAX_TTS_CHUNK_CHARS) {
         wavs.push(speak_one(cfg, &chunk, profile).await?);
     }
     if wavs.is_empty() {
@@ -182,7 +203,7 @@ pub fn speech_body(cfg: &VoiceConfig, text: &str, profile: &AgentVoice) -> serde
     let profile = profile.clone().sanitized();
     let mut body = serde_json::json!({
         "model": cfg.tts_model,
-        "input": text,
+        "input": sanitize_tts_text(text),
         "voice": profile.voice.as_deref().unwrap_or(&cfg.default_voice),
         "response_format": "wav",
     });
@@ -501,6 +522,20 @@ mod tests {
         assert!(verify_wav(b"not audio at all!!!!!!!!").is_err());
         assert!(verify_wav(b"short").is_err());
         assert!(verify_wav(b"RIFF\x00\x00\x00\x00XXXX....").is_err());
+    }
+    #[test]
+    fn sanitize_tts_text_strips_emoji_and_markdown() {
+        assert_eq!(
+            sanitize_tts_text("Good morning Commander \u{2615}\u{fe0f} **Vera** \u{2600}\u{fe0f}"),
+            "Good morning Commander Vera"
+        );
+        assert_eq!(sanitize_tts_text("Ready, Commander!"), "Ready, Commander!");
+        let b = speech_body(
+            &VoiceConfig::default(),
+            "hi \u{2615}",
+            &AgentVoice::default(),
+        );
+        assert_eq!(b["input"], "hi");
     }
     #[test]
     fn speech_body_carries_agent_profile() {
