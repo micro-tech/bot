@@ -56,6 +56,31 @@ pub fn read(since_id: u64) -> Vec<MessMessage> {
     guard.iter().filter(|m| m.id > since_id).cloned().collect()
 }
 
+/// Crew rotation for the drop-by routine. Pairs advance every 2h slot
+/// so the whole roster cycles through the room.
+pub const CREW: [&str; 6] = [
+    "Colonel Rook",
+    "Corporal Vera",
+    "Corporal Radar",
+    "Sentinel",
+    "Private Lance",
+    "Sergeant Trace",
+];
+
+pub fn crew_pair(slot: u64) -> (&'static str, &'static str) {
+    let i = (slot as usize * 2) % CREW.len();
+    (CREW[i], CREW[(i + 1) % CREW.len()])
+}
+
+/// Marching orders for one drop-by spawn. Read first (grounding), then
+/// post one short line: content is the agent's choice, showing up is
+/// the routine's job — an empty room all day helps nobody.
+pub fn drop_by_task(name: &str) -> String {
+    format!(
+        "Mess hall drop-by. You are {name}. FIRST call mess_hall_read and see what the crew has actually said. Then call mess_hall_post with from=\"{name}\" and one short, honest message of your choosing: reply to someone, share how your work is going, pass scuttlebutt, or just say hello. If the room was quiet, say so plainly in your post instead of inventing crew chat. No orders, no task reports. Finish with one line confirming you posted."
+    )
+}
+
 pub fn tool_post(args: &serde_json::Value) -> String {
     match post(
         args["from"].as_str().unwrap_or(""),
@@ -94,5 +119,18 @@ mod tests {
                 .any(|x| x.id == m.id && x.from == "Corporal Vera")
         );
         assert!(read(m.id).iter().all(|x| x.id > m.id));
+    }
+
+    #[test]
+    fn crew_pair_rotates_through_roster() {
+        let pairs: Vec<_> = (0..3).map(crew_pair).collect();
+        assert_eq!(pairs[0], ("Colonel Rook", "Corporal Vera"));
+        assert_eq!(pairs[1], ("Corporal Radar", "Sentinel"));
+        assert_eq!(pairs[2], ("Private Lance", "Sergeant Trace"));
+        assert_eq!(crew_pair(3), pairs[0]);
+        let t = drop_by_task("Corporal Radar");
+        assert!(t.contains("FIRST call mess_hall_read"));
+        assert!(t.contains("mess_hall_post"));
+        assert!(t.contains("inventing crew chat"));
     }
 }
