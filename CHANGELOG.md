@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+### Fixed (scoped tasks rejected over mess_hall_post)
+
+- **Mess ride-along broke scope verification**: PR #153 put mess_hall_read/post into every sub-agent toolset, but neither was in the chat-command scope allowlist, so verify_toolset refused scoped tasks (the 5 AM read-scope network report: unexpected tool mess_hall_post for scope read; write scopes would have failed the same way). mess_hall_read is a read and now joins the static read allowlist; mess_hall_post is a write outside every domain, stays out of all scope allowlists, and no longer rides along into scope-enforced chat-task toolsets. Crew spawns and the drop-by routine keep both mess tools.
+
 ### Fixed (mess hall empty all day)
 
 - **Drop-by routine could never post**: it fired as one unnamed sub-agent told to spawn two crew (sub-agents cannot spawn, depth guard), and persona tool allowlists omitted mess_hall_read/post anyway. Helix now handles the routine in-process, spawning two named crew in rotation directly; each reads the room first, then posts one short line. Mess hall tools ride along in every sub-agent toolset. If neither posts, an honest Helix line records the drop-by. Grounding rule added to commander prompt, persona template/seeds, and upgrade path: read the room before reporting on it, never invent crew chat, never roleplay a named agent.

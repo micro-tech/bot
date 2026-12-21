@@ -85,8 +85,13 @@ pub const DEFAULT_LLM_TIME_SECS: u64 = 300;
 /// else static is a write and is excluded from read tasks:
 /// `write_note`, `send_email`, `set_belief`, `bayes_reset`,
 /// `run_shell` (a shell can write), `generate_mermaid_project_map`
-/// (writes files). `spawn_subagent` is always excluded by the base
-/// filter and is never allowlisted.
+/// (writes files), `mess_hall_post` (posts to the crew room — a
+/// write, and outside every write domain, so no scope allowlists
+/// it). `mess_hall_read` is a read and is allowlisted: the persona
+/// filter rides it along into every sub-agent toolset, so omitting
+/// it here made `verify_toolset` refuse every scoped task.
+/// `spawn_subagent` is always excluded by the base filter and is
+/// never allowlisted.
 pub const STATIC_READ_TOOLS: &[&str] = &[
     "read_log",
     "read_note",
@@ -100,6 +105,7 @@ pub const STATIC_READ_TOOLS: &[&str] = &[
     "repo_read",
     "repo_grep",
     "scan_directory",
+    "mess_hall_read",
 ];
 
 /// Gmail read tools (confirmed names in-repo: `mcp_client` manager +
@@ -909,6 +915,7 @@ mod tests {
             "bayes_reset",
             "run_shell",
             "generate_mermaid_project_map",
+            "mess_hall_post",
             "spawn_subagent",
         ] {
             assert!(
@@ -919,6 +926,7 @@ mod tests {
         for read in [
             "read_note",
             "read_email",
+            "mess_hall_read",
             "mcp__google__gmail_search",
             "mcp__google__gmail_read",
             "mcp__wire__capture",
@@ -972,6 +980,36 @@ mod tests {
         assert!(allow.contains(&"write_note".to_string()));
         assert!(!allow.contains(&"send_email".to_string()));
         assert!(!allow.contains(&"mcp__google__gmail_modify".to_string()));
+        // mess_hall_post is a write outside every domain: no scope
+        // allowlists it, write scopes included.
+        assert!(!allow.contains(&"mess_hall_post".to_string()));
+        assert!(!allowlist_for(&scope("write:gmail")).contains(&"mess_hall_post".to_string()));
+    }
+
+    #[test]
+    fn mess_hall_read_verifies_in_scope_post_never_does() {
+        // Regression (PR #153): mess tools ride along into every
+        // sub-agent toolset, but neither was in the scope allowlist,
+        // so verify_toolset refused scoped tasks outright (the 5 AM
+        // read-scope network report). mess_hall_read is a read and
+        // must verify in every scope; mess_hall_post is a write and
+        // must verify in none.
+        for sc in [Scope::Read, scope("write:notes"), scope("write:gmail")] {
+            let filtered = allowlist_for(&sc);
+            assert!(
+                filtered.contains(&"mess_hall_read".to_string()),
+                "scope {} must allowlist mess_hall_read",
+                sc.display()
+            );
+            assert!(verify_toolset(&filtered, &sc).is_ok());
+            let mut with_post = filtered.clone();
+            with_post.push("mess_hall_post".to_string());
+            assert!(
+                verify_toolset(&with_post, &sc).is_err(),
+                "mess_hall_post must fail verification for scope {}",
+                sc.display()
+            );
+        }
     }
 
     #[test]

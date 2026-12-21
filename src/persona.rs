@@ -1091,6 +1091,17 @@ pub fn subagent_tool_definitions(role_hint: &str) -> serde_json::Value {
         return base;
     }
 
+    // Scope-enforced chat-task roles (`chat-task-read`,
+    // `chat-task-write-<domain>`, minted by
+    // `chat_command::task_handler::role_for`) must get EXACTLY their
+    // allowlist: the handler verifies the filtered set against the
+    // scope before spawning and refuses on any extra tool.
+    // mess_hall_post is a write, so riding it along broke every
+    // scoped task (read scope rejected it as unexpected). Crew
+    // roles keep both mess tools; scoped workers may read the room
+    // (mess_hall_read is in the scope allowlist) but never post.
+    let scope_enforced =
+        sanitize_role(role_hint).is_some_and(|stem| stem.starts_with("chat-task-"));
     let arr = base.as_array().cloned().unwrap_or_default();
     let filtered: Vec<serde_json::Value> = arr
         .into_iter()
@@ -1106,9 +1117,11 @@ pub fn subagent_tool_definitions(role_hint: &str) -> serde_json::Value {
                 && (known.contains(&name)
                     // Crew social tools ride along for every named agent:
                     // persona allowlists predate the mess hall and omit
-                    // them, which left the room empty all day.
+                    // them, which left the room empty all day. The post
+                    // half is a write and does not ride into
+                    // scope-enforced task toolsets (see above).
                     || name == "mess_hall_read"
-                    || name == "mess_hall_post")
+                    || (name == "mess_hall_post" && !scope_enforced))
         })
         .collect();
     serde_json::Value::Array(filtered)
@@ -2040,6 +2053,40 @@ mod tests {
         // Mess hall tools ride along even when the allowlist omits them:
         assert!(names.iter().any(|n| n == "mess_hall_read"));
         assert!(names.iter().any(|n| n == "mess_hall_post"));
+    }
+
+    #[test]
+    fn chat_task_role_gets_mess_read_but_never_mess_post() {
+        // Regression (PR #153): the mess ride-along put the write
+        // tool mess_hall_post into scope-enforced chat-task
+        // toolsets, and scope verification refused the task
+        // (unexpected tool for scope read). Scoped workers keep
+        // mess_hall_read; the post half must not ride along.
+        let _tl = crate::tools::subagent_tool::test_env_lock();
+        let _l = dir_lock();
+        let _d = use_temp_dir("chattaskmess");
+        write_persona(
+            Some("chat-task-read"),
+            "---\ntools: [read_email, mess_hall_read]\n---\n# Chat task read\n\nScoped worker.",
+        );
+        let defs = subagent_tool_definitions("chat-task-read");
+        let names: Vec<String> = defs
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|d| {
+                d.get("function")?
+                    .get("name")?
+                    .as_str()
+                    .map(|s| s.to_string())
+            })
+            .collect();
+        assert!(names.iter().any(|n| n == "read_email"), "{names:?}");
+        assert!(names.iter().any(|n| n == "mess_hall_read"), "{names:?}");
+        assert!(
+            !names.iter().any(|n| n == "mess_hall_post"),
+            "mess_hall_post is a write and must not ride into a scoped toolset: {names:?}"
+        );
     }
 
     #[test]
