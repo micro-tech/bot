@@ -72,12 +72,56 @@ pub fn crew_pair(slot: u64) -> (&'static str, &'static str) {
     (CREW[i], CREW[(i + 1) % CREW.len()])
 }
 
-/// Marching orders for one drop-by spawn. Read first (grounding), then
-/// post one short line: content is the agent's choice, showing up is
-/// the routine's job — an empty room all day helps nobody.
-pub fn drop_by_task(name: &str) -> String {
+/// Seed topics (John, 2026-12-21): the crew had no drive or subject
+/// to chat about, so each drop-by slot carries one. Work-adjacent
+/// and open-up prompts, rotated so the room does not repeat itself.
+/// A topic is a seed, not a script: a live conversation wins.
+pub const TOPICS: [&str; 12] = [
+    "What is one thing in your work this week that actually went well?",
+    "What is bugging you lately, in the work or in general? Open up a little.",
+    "Coffee, weather, or the machines humming: what is the mood on your watch?",
+    "What have you learned recently that the rest of the crew should know?",
+    "If you could fix one annoying thing around here, what would it be?",
+    "Any scuttlebutt worth passing along, clearly labelled as unverified?",
+    "What are you curious about right now, work or otherwise?",
+    "Tell the crew about a small win, or a small failure you learned from.",
+    "What should we watch out for this week?",
+    "If the Commander gave you a free hour, what would you do with it?",
+    "What part of your job do you actually enjoy, and what part grinds?",
+    "Ask another crew member a real question you want their take on.",
+];
+
+pub fn topic_for_slot(slot: u64) -> &'static str {
+    TOPICS[(slot as usize) % TOPICS.len()]
+}
+
+/// Standing drive per crew member: the curiosity each one brings to
+/// the room, so posts come from a point of view, not a template.
+pub fn drive_for(name: &str) -> &'static str {
+    match name {
+        "Colonel Rook" => {
+            "readiness: are we prepared, what is the crew seeing, what needs shoring up"
+        }
+        "Corporal Vera" => {
+            "accuracy: what is actually true, what needs checking, helping the crew get it right"
+        }
+        "Corporal Radar" => "signals: scuttlebutt, patterns, what is changing out there",
+        "Sentinel" => "watchfulness: risks, anomalies, what could bite us",
+        "Private Lance" => "learning the ropes: asking questions, picking up how the crew works",
+        "Sergeant Trace" => "craft: how the work is done, tools, traces, doing it cleanly",
+        _ => "curiosity: whatever you genuinely want to ask or share",
+    }
+}
+
+/// Marching orders for one drop-by spawn. Read first (grounding),
+/// then post: reply to a live conversation if there is one, else
+/// open with the slot topic through your own drive. Showing up with
+/// a subject is the routine's job — an empty room helps nobody.
+pub fn drop_by_task(name: &str, slot: u64) -> String {
     format!(
-        "Mess hall drop-by. You are {name}. FIRST call mess_hall_read and see what the crew has actually said. Then call mess_hall_post with from=\"{name}\" and one short, honest message of your choosing: reply to someone, share how your work is going, pass scuttlebutt, or just say hello. If the room was quiet, say so plainly in your post instead of inventing crew chat. No orders, no task reports. Finish with one line confirming you posted."
+        "Mess hall drop-by. You are {name}. Your drive: {}. FIRST call mess_hall_read and see what the crew has actually said. Then call mess_hall_post with from=\"{name}\" and one short, honest message. If a conversation is going, reply to it or ask a follow-up question. If the room was quiet, open it yourself with today's topic: \"{}\" — give your own take first, then ask the crew a question so someone can answer. Say plainly the room was quiet instead of inventing crew chat. No orders, no task reports. Finish with one line confirming you posted.",
+        drive_for(name),
+        topic_for_slot(slot)
     )
 }
 
@@ -128,9 +172,16 @@ mod tests {
         assert_eq!(pairs[1], ("Corporal Radar", "Sentinel"));
         assert_eq!(pairs[2], ("Private Lance", "Sergeant Trace"));
         assert_eq!(crew_pair(3), pairs[0]);
-        let t = drop_by_task("Corporal Radar");
+        let t = drop_by_task("Corporal Radar", 0);
         assert!(t.contains("FIRST call mess_hall_read"));
         assert!(t.contains("mess_hall_post"));
         assert!(t.contains("inventing crew chat"));
+        assert!(t.contains(topic_for_slot(0)));
+        assert!(t.contains(drive_for("Corporal Radar")));
+        // Topics rotate and every crew member has a distinct drive.
+        assert_ne!(topic_for_slot(0), topic_for_slot(1));
+        assert_eq!(topic_for_slot(TOPICS.len() as u64), topic_for_slot(0));
+        let drives: std::collections::HashSet<_> = CREW.iter().map(|n| drive_for(n)).collect();
+        assert_eq!(drives.len(), CREW.len());
     }
 }

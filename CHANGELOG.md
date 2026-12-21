@@ -6,9 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
-### Fixed (scoped tasks rejected over mess_hall_post)
+### Added (MemDirector policy over slow/fast memory; mess hall topics/drive)
 
-- **Mess ride-along broke scope verification**: PR #153 put mess_hall_read/post into every sub-agent toolset, but neither was in the chat-command scope allowlist, so verify_toolset refused scoped tasks (the 5 AM read-scope network report: unexpected tool mess_hall_post for scope read; write scopes would have failed the same way). mess_hall_read is a read and now joins the static read allowlist; mess_hall_post is a write outside every domain, stays out of all scope allowlists, and no longer rides along into scope-enforced chat-task toolsets. Crew spawns and the drop-by routine keep both mess tools.
+- **Six-tuple memory policy**: writing/conflict/topic/retrieval/fusion/answering as explicit config (`src/memory/policy.rs`), heuristic-routed per write/read (temporal -> prefer-latest, exact -> exact-label lexical, list -> keep-both, long -> summary-only), overridable via a `policy` tool arg, echoed in every memory tool result. No trained router, no new LLM.
+- **Conflict validity**: entries carry scope, topic, and a valid flag; a newer fact invalidates an older same-cue entry only inside the same scope, invalidated entries stay as marked history. keep_both for one-to-many facts, replace_many, summary_only/no_write writing modes. Old curated_memory.json loads unchanged.
+- **Hybrid retrieval**: BM25 lexical evidence fused with structured cue/topic/scope/slow-layer evidence under policy fusion weights; only valid unexpired entries surface; exact-label answering needs an exact cue.
+- **Mess hall drive**: twelve rotating seed topics per drop-by slot plus a standing drive per crew member (Rook readiness, Vera accuracy, Radar signals, Sentinel watchfulness, Lance learning, Trace craft); quiet room opens with the topic and a question, live conversation wins. Persona seeds/template/upgrade carry the drive line.
 
 ### Fixed (mess hall empty all day)
 

@@ -728,12 +728,15 @@ fn static_tool_definitions() -> &'static Vec<Value> {
                 "type": "function",
                 "function": {
                     "name": "memory_write",
-                    "description": "Store a curated memory as cue -> implication in the fast layer (episodic, expires, default 30 days). Cue = trigger/context that should retrieve it; implication = fact, lesson, or action. The curator checks existing memory first: exact duplicates are refused, same cue with a new implication supersedes the old entry, similar entries are reported back. Do not dump raw transcripts; write the delta.",
+                    "description": "Store a curated memory as cue -> implication in the fast layer (episodic, expires, default 30 days). Cue = trigger/context that should retrieve it; implication = fact, lesson, or action. MemDirector policy config applies: writing/conflict/topic/retrieval/fusion/answering, heuristic-routed, overridable via policy object, echoed in the result. Conflict validity is scoped: a newer fact invalidates an older same-cue entry only inside the same scope. Do not dump raw transcripts; write the delta.",
                     "parameters": {"type": "object", "properties": {
                         "cue": {"type": "string", "description": "Short trigger/context, for example voice box emoji."},
                         "implication": {"type": "string", "description": "The fact, lesson, or action the cue contributes."},
                         "author": {"type": "string", "description": "Your agent name."},
-                        "ttl_days": {"type": "integer", "description": "Fast-layer lifetime in days (default 30, 0 = no expiry)."}
+                        "ttl_days": {"type": "integer", "description": "Fast-layer lifetime in days (default 30, 0 = no expiry)."},
+                        "scope": {"type": "string", "description": "Conflict scope, e.g. john or work. New facts only invalidate older same-cue entries in the same scope."},
+                        "topic": {"type": "string", "description": "Topic link for expansion (derived from cue when omitted)."},
+                        "policy": {"type": "object", "description": "Optional MemDirector policy overrides: writing (fact|verbatim|episodic_semantic|summary_only|no_write), conflict (replace_one|replace_many|keep_both|prefer_latest), topic (none|cue_topic|explicit), retrieval (lexical|structured|hybrid), fusion (balanced|lexical_first|structured_first|latest_first), answering (memory_only|prefer_latest|exact_label)."}
                     }, "required": ["cue", "implication", "author"]}
                 }
             }),
@@ -741,11 +744,14 @@ fn static_tool_definitions() -> &'static Vec<Value> {
                 "type": "function",
                 "function": {
                     "name": "memory_read",
-                    "description": "Read curated slow/fast memory matching a query (cue match, slow standing knowledge first). Empty query returns recent entries. Check here before writing so updates supersede instead of contradicting.",
+                    "description": "Read curated slow/fast memory matching a query: hybrid BM25 lexical + structured (cue/topic/scope/slow-layer) retrieval fused per MemDirector policy; only valid unexpired entries surface. Empty query returns recent entries. Check here before writing so updates supersede instead of contradicting.",
                     "parameters": {"type": "object", "properties": {
                         "query": {"type": "string", "description": "What to recall (optional)."},
                         "layer": {"type": "string", "description": "slow or fast (optional, default both)."},
-                        "limit": {"type": "integer", "description": "Max entries (default 10)."}
+                        "limit": {"type": "integer", "description": "Max entries (default 10)."},
+                        "scope": {"type": "string", "description": "Only this scope (plus global entries)."},
+                        "topic": {"type": "string", "description": "Only entries linked to this topic."},
+                        "policy": {"type": "object", "description": "Optional MemDirector policy overrides (retrieval/fusion/answering; see memory_write)."}
                     }, "required": []}
                 }
             }),

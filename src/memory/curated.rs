@@ -23,8 +23,11 @@
 //! `curated_memory.json` beside beliefs.json), rewritten atomically
 //! (tmp + rename) per mutation. Low-frequency writes only.
 
+use super::policy::{
+    AnswerMode, ConflictMode, MemoryPolicy, RetrievalMode, TopicMode, WritingMode,
+};
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 pub const DEFAULT_FILE: &str = "curated_memory.json";
@@ -75,11 +78,29 @@ pub struct Entry {
     /// Id of the entry that replaced this one; set = history only.
     #[serde(default)]
     pub superseded_by: Option<u64>,
+    /// Conflict scope (MemDirector validity): a newer fact only
+    /// invalidates an older one inside the same scope. Empty =
+    /// global. Old store files default to global.
+    #[serde(default)]
+    pub scope: String,
+    /// Topic link for expansion (explicit, or derived from cue).
+    #[serde(default)]
+    pub topic: String,
+    /// First-class validity: false once superseded/invalidated,
+    /// even if the entry is kept as history.
+    #[serde(default = "default_valid")]
+    pub valid: bool,
+}
+
+fn default_valid() -> bool {
+    true
 }
 
 impl Entry {
     fn live(&self, now_ms: u64) -> bool {
-        self.superseded_by.is_none() && self.expires_at_ms.map(|e| e > now_ms).unwrap_or(true)
+        self.valid
+            && self.superseded_by.is_none()
+            && self.expires_at_ms.map(|e| e > now_ms).unwrap_or(true)
     }
 }
 
@@ -88,6 +109,8 @@ pub enum CuratorAction {
     Inserted,
     Duplicate,
     Superseded(u64),
+    /// Policy writing=no_write: router said this is not memory.
+    Skipped,
 }
 
 #[derive(Debug, Clone)]
@@ -168,8 +191,8 @@ impl CuratedMemory {
             .map_err(|e| format!("rename {}: {e}", self.path.display()))
     }
 
-    /// State-aware curator write into the fast layer. Slow entries
-    /// are promotion-only (see `promote`).
+    /// State-aware curator write into the fast layer, default
+    /// policy. Slow entries are promotion-only (see `promote`).
     pub fn write_fast(
         &mut self,
         cue: &str,
@@ -178,8 +201,51 @@ impl CuratedMemory {
         ttl_days: Option<u64>,
         now_ms: u64,
     ) -> Result<WriteOutcome, String> {
+        self.write_fast_with(
+            cue,
+            implication,
+            author,
+            ttl_days,
+            now_ms,
+            "",
+            "",
+            MemoryPolicy::route(cue),
+        )
+    }
+
+    /// Policy-driven write (MemDirector six-tuple): writing mode
+    /// shapes what is stored, conflict mode + scope decide what a
+    /// new fact invalidates, topic mode links the entry for
+    /// expansion. Validity is explicit: invalidated entries stay
+    /// as history with `valid=false` and a replacement link.
+    #[allow(clippy::too_many_arguments)]
+    pub fn write_fast_with(
+        &mut self,
+        cue: &str,
+        implication: &str,
+        author: &str,
+        ttl_days: Option<u64>,
+        now_ms: u64,
+        scope: &str,
+        topic: &str,
+        policy: MemoryPolicy,
+    ) -> Result<WriteOutcome, String> {
+        if policy.writing == WritingMode::NoWrite {
+            return Ok(WriteOutcome {
+                action: CuratorAction::Skipped,
+                entry_id: 0,
+                related: Vec::new(),
+            });
+        }
         let cue: String = cue.trim().chars().take(MAX_CUE).collect();
-        let implication: String = implication.trim().chars().take(MAX_IMPLICATION).collect();
+        let mut implication: String = implication.trim().chars().take(MAX_IMPLICATION).collect();
+        if policy.writing == WritingMode::SummaryOnly {
+            // First sentence, capped: raw dumps do not become memory.
+            if let Some(end) = implication.find(". ") {
+                implication.truncate(end + 1);
+            }
+            implication = implication.chars().take(240).collect();
+        }
         if cue.is_empty() || implication.is_empty() {
             return Err("memory_write needs non-empty cue and implication".into());
         }
@@ -187,6 +253,23 @@ impl CuratedMemory {
             "unknown"
         } else {
             author.trim()
+        };
+        let scope = normalize(scope);
+        let topic = match policy.topic {
+            TopicMode::None => String::new(),
+            TopicMode::Explicit => normalize(topic),
+            TopicMode::CueTopic => {
+                let given = normalize(topic);
+                if given.is_empty() {
+                    normalize(&cue)
+                        .split_whitespace()
+                        .take(3)
+                        .collect::<Vec<_>>()
+                        .join("-")
+                } else {
+                    given
+                }
+            }
         };
 
         let related: Vec<Entry> = self
@@ -197,9 +280,10 @@ impl CuratedMemory {
             .cloned()
             .collect();
 
-        // Exact duplicate: same normalized cue and implication, live.
+        // Exact duplicate inside the same scope: no write.
         if let Some(dup) = related.iter().find(|e| {
-            normalize(&e.cue) == normalize(&cue)
+            e.scope == scope
+                && normalize(&e.cue) == normalize(&cue)
                 && normalize(&e.implication) == normalize(&implication)
         }) {
             return Ok(WriteOutcome {
@@ -209,11 +293,19 @@ impl CuratedMemory {
             });
         }
 
-        // Same cue, new implication: supersede the live entry.
-        let supersedes = related
+        // Conflict: same cue, same scope, new implication. A fact
+        // in a different scope never invalidates this one.
+        let conflicting: Vec<u64> = related
             .iter()
-            .find(|e| normalize(&e.cue) == normalize(&cue))
-            .map(|e| e.id);
+            .filter(|e| e.scope == scope && normalize(&e.cue) == normalize(&cue))
+            .map(|e| e.id)
+            .collect();
+        let invalidate: Vec<u64> = match policy.conflict {
+            ConflictMode::KeepBoth => Vec::new(),
+            ConflictMode::ReplaceOne => conflicting.into_iter().take(1).collect(),
+            ConflictMode::ReplaceMany | ConflictMode::PreferLatest => conflicting,
+        };
+        let supersedes = invalidate.first().copied();
 
         let id = self.store.next_id.max(1);
         self.store.next_id = id + 1;
@@ -232,11 +324,15 @@ impl CuratedMemory {
             },
             supersedes,
             superseded_by: None,
+            scope,
+            topic,
+            valid: true,
         });
-        if let Some(old_id) = supersedes
-            && let Some(old) = self.store.entries.iter_mut().find(|e| e.id == old_id)
-        {
-            old.superseded_by = Some(id);
+        for old_id in &invalidate {
+            if let Some(old) = self.store.entries.iter_mut().find(|e| e.id == *old_id) {
+                old.superseded_by = Some(id);
+                old.valid = false;
+            }
         }
         self.save()?;
         Ok(WriteOutcome {
@@ -283,9 +379,13 @@ impl CuratedMemory {
             expires_at_ms: None,
             supersedes: Some(id),
             superseded_by: None,
+            scope: src.scope.clone(),
+            topic: src.topic.clone(),
+            valid: true,
         });
         if let Some(old) = self.store.entries.iter_mut().find(|e| e.id == id) {
             old.superseded_by = Some(new_id);
+            old.valid = false;
         }
         self.save()?;
         Ok(WriteOutcome {
@@ -295,25 +395,140 @@ impl CuratedMemory {
         })
     }
 
-    /// Live entries matching `query` (cue token overlap), best first.
-    /// Empty query returns the most recent live entries. Slow entries
-    /// rank above fast at equal score: standing knowledge first.
+    /// Live entries matching `query`, best first, default policy.
     pub fn read(&self, query: &str, layer: Option<Layer>, limit: usize, now_ms: u64) -> Vec<Entry> {
-        let mut scored: Vec<(f64, &Entry)> = self
+        self.read_with(
+            query,
+            layer,
+            limit,
+            now_ms,
+            "",
+            "",
+            MemoryPolicy::route(query),
+        )
+    }
+
+    /// Hybrid retrieval (MemDirector): BM25-style lexical evidence
+    /// over cue+implication+topic fused with structured evidence
+    /// (cue similarity, topic/scope match, slow-layer standing),
+    /// blended by the policy fusion weights. Only valid, unexpired
+    /// entries surface; exact-label answering requires an exact cue.
+    #[allow(clippy::too_many_arguments)]
+    pub fn read_with(
+        &self,
+        query: &str,
+        layer: Option<Layer>,
+        limit: usize,
+        now_ms: u64,
+        scope: &str,
+        topic: &str,
+        policy: MemoryPolicy,
+    ) -> Vec<Entry> {
+        let scope = normalize(scope);
+        let topic = normalize(topic);
+        let live: Vec<&Entry> = self
             .store
             .entries
             .iter()
             .filter(|e| e.live(now_ms))
             .filter(|e| layer.map(|l| e.layer == l).unwrap_or(true))
+            .filter(|e| scope.is_empty() || e.scope == scope || e.scope.is_empty())
+            .filter(|e| topic.is_empty() || e.topic == topic)
+            .collect();
+        let q_tokens: Vec<String> = normalize(query)
+            .split_whitespace()
+            .map(str::to_string)
+            .collect();
+        // Document frequency over live entries for BM25 idf.
+        let mut df: HashMap<String, usize> = HashMap::new();
+        let docs: Vec<Vec<String>> = live
+            .iter()
             .map(|e| {
-                let score = if query.trim().is_empty() {
-                    0.0
-                } else {
-                    cue_similarity(&e.cue, query).max(cue_similarity(&e.implication, query) * 0.5)
-                };
-                (score, e)
+                normalize(&format!("{} {} {}", e.cue, e.implication, e.topic))
+                    .split_whitespace()
+                    .map(str::to_string)
+                    .collect()
             })
-            .filter(|(s, _)| query.trim().is_empty() || *s > 0.0)
+            .collect();
+        for doc in &docs {
+            for tok in doc.iter().collect::<HashSet<_>>() {
+                *df.entry(tok.clone()).or_default() += 1;
+            }
+        }
+        let n = live.len().max(1) as f64;
+        let avg_len = if docs.is_empty() {
+            1.0
+        } else {
+            docs.iter().map(|d| d.len()).sum::<usize>() as f64 / docs.len() as f64
+        }
+        .max(1.0);
+        let (w_lex, w_struct, w_recent) = policy.fusion.weights();
+
+        let mut scored: Vec<(f64, &Entry)> = live
+            .iter()
+            .zip(docs.iter())
+            .map(|(e, doc)| {
+                if q_tokens.is_empty() {
+                    return (0.0, *e);
+                }
+                // BM25 (k1=1.2, b=0.75), normalised to roughly 0..=1.
+                let mut lex = 0.0;
+                for qt in &q_tokens {
+                    let tf = doc.iter().filter(|d| *d == qt).count() as f64;
+                    if tf == 0.0 {
+                        continue;
+                    }
+                    let idf = ((n - *df.get(qt).unwrap_or(&0) as f64 + 0.5)
+                        / (*df.get(qt).unwrap_or(&0) as f64 + 0.5)
+                        + 1.0)
+                        .ln()
+                        .max(0.0);
+                    lex +=
+                        idf * (tf * 2.2) / (tf + 1.2 * (0.25 + 0.75 * doc.len() as f64 / avg_len));
+                }
+                let lex = (lex / q_tokens.len() as f64).min(1.5) / 1.5;
+                let mut structured = cue_similarity(&e.cue, query);
+                // Bonuses only amplify a real match; alone they must
+                // never make an unrelated entry surface.
+                if structured > 0.0 || lex > 0.0 {
+                    if !topic.is_empty() && e.topic == topic {
+                        structured += 0.5;
+                    }
+                    if !scope.is_empty() && e.scope == scope {
+                        structured += 0.25;
+                    }
+                    if e.layer == Layer::Slow {
+                        structured += 0.15;
+                    }
+                }
+                // Topic expansion: query hitting the topic surfaces it.
+                if !e.topic.is_empty()
+                    && q_tokens.iter().any(|q| e.topic.split('-').any(|s| s == q))
+                {
+                    structured += 0.3;
+                }
+                let age_days = now_ms.saturating_sub(e.at_ms) as f64 / DAY_MS as f64;
+                let recency = 1.0 / (1.0 + age_days / 30.0);
+                let score = match policy.retrieval {
+                    RetrievalMode::Lexical => lex,
+                    RetrievalMode::Structured => structured,
+                    RetrievalMode::Hybrid => {
+                        w_lex * lex
+                            + w_struct * structured
+                            + w_recent * recency * structured.max(lex)
+                    }
+                };
+                (score, *e)
+            })
+            .filter(|(s, e)| {
+                if q_tokens.is_empty() {
+                    return true;
+                }
+                if policy.answering == AnswerMode::ExactLabel {
+                    return normalize(&e.cue) == normalize(query.trim_matches('"'));
+                }
+                *s > 0.0
+            })
             .collect();
         scored.sort_by(|a, b| {
             b.0.partial_cmp(&a.0)
@@ -333,25 +548,39 @@ impl CuratedMemory {
 }
 
 fn fmt_entry(e: &Entry) -> String {
-    format!(
+    let mut s = format!(
         "#{} [{}] cue: {} => {} (by {})",
         e.id,
         e.layer.name(),
         e.cue,
         e.implication,
         e.author
-    )
+    );
+    if !e.scope.is_empty() {
+        s.push_str(&format!(" scope={}", e.scope));
+    }
+    if !e.topic.is_empty() {
+        s.push_str(&format!(" topic={}", e.topic));
+    }
+    if !e.valid {
+        s.push_str(" [invalidated]");
+    }
+    s
 }
 
 pub fn tool_write(args: &serde_json::Value) -> String {
     let mut mem = CuratedMemory::load();
-    let ttl = args["ttl_days"].as_u64();
-    match mem.write_fast(
-        args["cue"].as_str().unwrap_or(""),
+    let cue = args["cue"].as_str().unwrap_or("");
+    let policy = MemoryPolicy::from_args(args, cue);
+    match mem.write_fast_with(
+        cue,
         args["implication"].as_str().unwrap_or(""),
         args["author"].as_str().unwrap_or(""),
-        ttl,
+        args["ttl_days"].as_u64(),
         crate::utils::now_ms(),
+        args["scope"].as_str().unwrap_or(""),
+        args["topic"].as_str().unwrap_or(""),
+        policy,
     ) {
         Ok(out) => {
             let head = match out.action {
@@ -359,9 +588,11 @@ pub fn tool_write(args: &serde_json::Value) -> String {
                 CuratorAction::Duplicate => {
                     format!("duplicate of #{}; nothing written", out.entry_id)
                 }
-                CuratorAction::Superseded(old) => {
-                    format!("stored fast memory #{}; supersedes #{}", out.entry_id, old)
-                }
+                CuratorAction::Superseded(old) => format!(
+                    "stored fast memory #{}; supersedes #{} (invalidated)",
+                    out.entry_id, old
+                ),
+                CuratorAction::Skipped => "policy writing=no_write; nothing stored".to_string(),
             };
             let related: Vec<String> = out
                 .related
@@ -370,9 +601,13 @@ pub fn tool_write(args: &serde_json::Value) -> String {
                 .map(fmt_entry)
                 .collect();
             if related.is_empty() {
-                head
+                format!("{head}\n{}", policy.describe())
             } else {
-                format!("{head}\nrelated existing memory:\n{}", related.join("\n"))
+                format!(
+                    "{head}\n{}\nrelated existing memory:\n{}",
+                    policy.describe(),
+                    related.join("\n")
+                )
             }
         }
         Err(e) => format!("error: {e}"),
@@ -383,16 +618,25 @@ pub fn tool_read(args: &serde_json::Value) -> String {
     let mem = CuratedMemory::load();
     let layer = args["layer"].as_str().and_then(Layer::parse);
     let limit = args["limit"].as_u64().unwrap_or(10) as usize;
-    let entries = mem.read(
-        args["query"].as_str().unwrap_or(""),
+    let query = args["query"].as_str().unwrap_or("");
+    let policy = MemoryPolicy::from_args(args, query);
+    let entries = mem.read_with(
+        query,
         layer,
         limit.min(50),
         crate::utils::now_ms(),
+        args["scope"].as_str().unwrap_or(""),
+        args["topic"].as_str().unwrap_or(""),
+        policy,
     );
     if entries.is_empty() {
-        return "no curated memory matches".into();
+        return format!("no curated memory matches\n{}", policy.describe());
     }
-    entries.iter().map(fmt_entry).collect::<Vec<_>>().join("\n")
+    format!(
+        "{}\n{}",
+        entries.iter().map(fmt_entry).collect::<Vec<_>>().join("\n"),
+        policy.describe()
+    )
 }
 
 pub fn tool_promote(args: &serde_json::Value) -> String {
@@ -523,6 +767,173 @@ mod tests {
         // Promoting slow or expired entries is refused.
         assert!(mem.promote(promoted.entry_id, "Rook", later).is_err());
         assert!(mem.promote(short.entry_id, "Vera", later).is_err());
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn conflict_validity_is_scoped_and_policy_driven() {
+        let path = scratch("validity.json");
+        let mut mem = CuratedMemory::load_from(&path);
+        let now = 1_000_000;
+        let pol = MemoryPolicy::default();
+        let a = mem
+            .write_fast_with(
+                "home address",
+                "700 Knepp Rd",
+                "Vera",
+                None,
+                now,
+                "john",
+                "",
+                pol,
+            )
+            .unwrap();
+        // Same cue, different scope: does NOT invalidate.
+        let b = mem
+            .write_fast_with(
+                "home address",
+                "ranch bunkhouse",
+                "Radar",
+                None,
+                now,
+                "work",
+                "",
+                pol,
+            )
+            .unwrap();
+        assert_eq!(b.action, CuratorAction::Inserted);
+        assert_eq!(mem.read("home address", None, 10, now).len(), 2);
+        // Same cue+scope, newer fact: old invalidated, history kept.
+        let c = mem
+            .write_fast_with(
+                "home address",
+                "moved: new place",
+                "Vera",
+                None,
+                now + 1,
+                "john",
+                "",
+                pol,
+            )
+            .unwrap();
+        assert_eq!(c.action, CuratorAction::Superseded(a.entry_id));
+        let john = mem.read_with("home address", None, 10, now + 2, "john", "", pol);
+        assert!(john.iter().all(|e| e.id != a.entry_id));
+        assert!(john.iter().any(|e| e.id == c.entry_id && e.valid));
+        // keep_both: one-to-many facts coexist.
+        let keep = MemoryPolicy {
+            conflict: ConflictMode::KeepBoth,
+            ..pol
+        };
+        mem.write_fast_with(
+            "inverters",
+            "Enphase IQ8H",
+            "Sentinel",
+            None,
+            now,
+            "",
+            "",
+            keep,
+        )
+        .unwrap();
+        mem.write_fast_with(
+            "inverters",
+            "SG string inverter",
+            "Sentinel",
+            None,
+            now,
+            "",
+            "",
+            keep,
+        )
+        .unwrap();
+        assert_eq!(mem.read("inverters", None, 10, now).len(), 2);
+        // no_write and summary_only writing modes.
+        let skip = MemoryPolicy {
+            writing: WritingMode::NoWrite,
+            ..pol
+        };
+        assert_eq!(
+            mem.write_fast_with("junk", "junk", "Vera", None, now, "", "", skip)
+                .unwrap()
+                .action,
+            CuratorAction::Skipped
+        );
+        let sum = MemoryPolicy {
+            writing: WritingMode::SummaryOnly,
+            ..pol
+        };
+        let s = mem
+            .write_fast_with(
+                "long note",
+                "First fact stands. Then pages of detail follow here.",
+                "Vera",
+                None,
+                now,
+                "",
+                "",
+                sum,
+            )
+            .unwrap();
+        let got = mem.read("long note", None, 10, now);
+        assert_eq!(got[0].id, s.entry_id);
+        assert_eq!(got[0].implication, "First fact stands.");
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn hybrid_retrieval_and_exact_label() {
+        let path = scratch("hybrid.json");
+        let mut mem = CuratedMemory::load_from(&path);
+        let now = 1_000_000;
+        mem.write_fast(
+            "coffee",
+            "Commander needs coffee before terminal work",
+            "Vera",
+            None,
+            now,
+        )
+        .unwrap();
+        mem.write_fast(
+            "terminal colours",
+            "dark theme everywhere",
+            "Radar",
+            None,
+            now,
+        )
+        .unwrap();
+        // Lexical hit inside implication, not just cue.
+        let got = mem.read("coffee terminal", None, 10, now);
+        assert_eq!(got[0].cue, "coffee");
+        // Topic derived from cue and filterable.
+        assert_eq!(got[0].topic, "coffee");
+        assert_eq!(
+            mem.read_with("", None, 10, now, "", "coffee", MemoryPolicy::default())
+                .len(),
+            1
+        );
+        // Exact label: partial cue does not answer.
+        let exact = MemoryPolicy::route("exact: \"coffee\"");
+        assert_eq!(
+            mem.read_with("\"coffee\"", None, 10, now, "", "", exact)
+                .len(),
+            1
+        );
+        assert!(
+            mem.read_with("\"coff\"", None, 10, now, "", "", exact)
+                .is_empty()
+        );
+        let _ = std::fs::remove_file(&path);
+    }
+
+    #[test]
+    fn old_store_without_validity_fields_loads() {
+        let path = scratch("old.json");
+        std::fs::write(&path, r#"{"next_id":2,"entries":[{"id":1,"layer":"fast","cue":"coffee","implication":"brew first","author":"Vera","at_ms":1000000}]}"#).unwrap();
+        let mem = CuratedMemory::load_from(&path);
+        let got = mem.read("coffee", None, 10, 1_000_001);
+        assert_eq!(got.len(), 1);
+        assert!(got[0].valid);
         let _ = std::fs::remove_file(&path);
     }
 
