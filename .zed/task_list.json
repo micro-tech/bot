@@ -12035,6 +12035,33 @@
                       "title": "Documentation: CHANGELOG entry and task close-out"
                 }
           ]
+    },
+    {
+          "id": 455,
+          "title": "MemDirector policy config over slow/fast memory + mess hall topics/drive",
+          "description": "John 2026-12-21: try MemDirector (six-tuple router policy) over the slow/fast curated memory added 2026-12-20, and seed mess hall topics/drive (crew had no subject or will to chat). Adapted: explicit policy config with heuristic routing, no trained router or new LLM; scoped conflict validity; hybrid BM25+structured retrieval. Mess hall: rotating seed topics + per-crew drive in drop-by task and persona sections.",
+          "status": "done",
+          "dependencies": [],
+          "priority": "medium",
+          "details": "src/memory/policy.rs six-tuple; curated.rs scope/topic/valid fields, policy writes, hybrid read; tool schemas; mess_hall TOPICS/drive_for; persona upgrade line; docs/memory-slow-fast.md.",
+          "testStrategy": "cargo fmt --check, clippy --all-targets -D warnings, targeted memory/policy/mess_hall/persona tests, task-list validator.",
+          "subtasks": [
+                {
+                      "id": "455.1",
+                      "status": "done",
+                      "title": "Error checking: scoped invalidation, keep_both, no_write, exact-label, old store loads"
+                },
+                {
+                      "id": "455.2",
+                      "status": "done",
+                      "title": "Cargo test coverage: policy router, validity, hybrid retrieval, mess hall topics/drives"
+                },
+                {
+                      "id": "455.3",
+                      "status": "done",
+                      "title": "Documentation: docs/memory-slow-fast.md and CHANGELOG entry"
+                }
+          ]
     }
 
   ]

@@ -551,7 +551,7 @@ where
             let before = crate::mess_hall::read(0).len();
             for name in [a, b] {
                 let spec = crate::tools::subagent_tool::SpawnSpec {
-                    task: crate::mess_hall::drop_by_task(name),
+                    task: crate::mess_hall::drop_by_task(name, slot),
                     backend: spec.backend.clone(),
                     role_hint: name.to_string(),
                     timeout_secs: spec.timeout_secs,
