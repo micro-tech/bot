@@ -2,6 +2,7 @@
 pub mod curated;
 pub mod episodic;
 pub mod manager;
+pub mod policy;
 pub mod vector;
 
 pub use manager::MemoryManager; // ← EXPORT IT

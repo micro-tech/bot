@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+### Added (MemDirector policy over slow/fast memory; mess hall topics/drive)
+
+- **Six-tuple memory policy**: writing/conflict/topic/retrieval/fusion/answering as explicit config (`src/memory/policy.rs`), heuristic-routed per write/read (temporal -> prefer-latest, exact -> exact-label lexical, list -> keep-both, long -> summary-only), overridable via a `policy` tool arg, echoed in every memory tool result. No trained router, no new LLM.
+- **Conflict validity**: entries carry scope, topic, and a valid flag; a newer fact invalidates an older same-cue entry only inside the same scope, invalidated entries stay as marked history. keep_both for one-to-many facts, replace_many, summary_only/no_write writing modes. Old curated_memory.json loads unchanged.
+- **Hybrid retrieval**: BM25 lexical evidence fused with structured cue/topic/scope/slow-layer evidence under policy fusion weights; only valid unexpired entries surface; exact-label answering needs an exact cue.
+- **Mess hall drive**: twelve rotating seed topics per drop-by slot plus a standing drive per crew member (Rook readiness, Vera accuracy, Radar signals, Sentinel watchfulness, Lance learning, Trace craft); quiet room opens with the topic and a question, live conversation wins. Persona seeds/template/upgrade carry the drive line.
+
 ### Fixed (mess hall empty all day)
 
 - **Drop-by routine could never post**: it fired as one unnamed sub-agent told to spawn two crew (sub-agents cannot spawn, depth guard), and persona tool allowlists omitted mess_hall_read/post anyway. Helix now handles the routine in-process, spawning two named crew in rotation directly; each reads the room first, then posts one short line. Mess hall tools ride along in every sub-agent toolset. If neither posts, an honest Helix line records the drop-by. Grounding rule added to commander prompt, persona template/seeds, and upgrade path: read the room before reporting on it, never invent crew chat, never roleplay a named agent.
