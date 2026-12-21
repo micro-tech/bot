@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+### Fixed (mess hall empty all day)
+
+- **Drop-by routine could never post**: it fired as one unnamed sub-agent told to spawn two crew (sub-agents cannot spawn, depth guard), and persona tool allowlists omitted mess_hall_read/post anyway. Helix now handles the routine in-process, spawning two named crew in rotation directly; each reads the room first, then posts one short line. Mess hall tools ride along in every sub-agent toolset. If neither posts, an honest Helix line records the drop-by. Grounding rule added to commander prompt, persona template/seeds, and upgrade path: read the room before reporting on it, never invent crew chat, never roleplay a named agent.
+
 ### Fixed (task 446 - /emotion unavailable with server running)
 
 - **Doubled MCP reply broke state parsing**: emotion-bubble-mcp returns its report as both structuredContent and a JSON text block; the MCP client joined both, so the reply was two JSON documents and strict parsing failed, making /emotion report unavailable (and observe inject nothing) while the server ran fine. The client now drops a text block identical to the structured payload, and the emotion parser reads the first JSON value and ignores any trailing duplicate. Error text still never counts as state.

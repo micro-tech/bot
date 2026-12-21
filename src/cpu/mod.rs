@@ -538,6 +538,40 @@ where
                 Err(e) => log_to_file(&format!("sentinel-model-scan: scan failed: {e}")),
             }
         }
+        // Mess hall drop-by: handled in-process, NOT as one unnamed
+        // sub-agent told to spawn two crew (sub-agents cannot spawn,
+        // depth guard) and NOT through persona allowlists that omitted
+        // the mess tools. That combination left the room empty all day
+        // 2026-12-20. Helix spawns two named crew in rotation directly;
+        // each reads first, then posts. If neither posts, an honest
+        // Helix line lands so the window shows the drop-by ran.
+        if routine_id == "mess-hall" {
+            let slot = crate::utils::now_ms() / (2 * 60 * 60 * 1000);
+            let (a, b) = crate::mess_hall::crew_pair(slot);
+            let before = crate::mess_hall::read(0).len();
+            for name in [a, b] {
+                let spec = crate::tools::subagent_tool::SpawnSpec {
+                    task: crate::mess_hall::drop_by_task(name),
+                    backend: spec.backend.clone(),
+                    role_hint: name.to_string(),
+                    timeout_secs: spec.timeout_secs,
+                    max_tool_rounds: Some(6),
+                    local_only: true,
+                };
+                let report = crate::tools::subagent_tool::dispatch_spawn(&spec).await;
+                log_to_file(&format!(
+                    "mess-hall drop-by {name}: {}",
+                    report.lines().next().unwrap_or("")
+                ));
+            }
+            if crate::mess_hall::read(0).len() == before {
+                let _ = crate::mess_hall::post(
+                    "Helix",
+                    &format!("Mess hall drop-by ran ({a}, {b}); crew stayed quiet this time."),
+                );
+            }
+            return;
+        }
         log_to_file(&format!(
             "CPU agent routine: task_chars={} backend={} local_only={}",
             spec.task.chars().count(),
