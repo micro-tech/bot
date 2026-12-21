@@ -545,6 +545,10 @@ where
         // 2026-12-20. Helix spawns two named crew in rotation directly;
         // each reads first, then posts. If neither posts, an honest
         // Helix line lands so the window shows the drop-by ran.
+        // Spawn hint is the display name on purpose: the canonical
+        // ids (chat-task-read, loop-worker, loop-drafter) trip
+        // toolsets that omit mess_hall_post. The registry records
+        // the canonical role id, so roster rows never duplicate.
         if routine_id == "mess-hall" {
             let slot = crate::utils::now_ms() / (2 * 60 * 60 * 1000);
             let (a, b) = crate::mess_hall::crew_pair(slot);
@@ -560,7 +564,8 @@ where
                 };
                 let report = crate::tools::subagent_tool::dispatch_spawn(&spec).await;
                 log_to_file(&format!(
-                    "mess-hall drop-by {name}: {}",
+                    "mess-hall drop-by {name} ({}): {}",
+                    crate::mess_hall::crew_role_id(name),
                     report.lines().next().unwrap_or("")
                 ));
             }

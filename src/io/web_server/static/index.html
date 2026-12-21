@@ -2287,22 +2287,67 @@
                     String(r || "")
                         .toLowerCase()
                         .replace(/[^a-z0-9_-]+/g, "-").replace(/^-+|-+$/g, "");
-                const workingRoles = new Set(
-                    subagentRecords
-                        .filter((x) => x.status === "working")
-                        .map((x) => norm(x.role_hint)),
-                );
-                // Union persona agents with registry-only roles
-                // (quartermaster, builder) so nobody is lost.
+                // Display-name/title aliases are the same person as
+                // their canonical role (mirror of persona.rs
+                // canonical_role_stem): Corporal Vera is
+                // chat-task-read, Intelligence Specialist is Sentinel.
+                const ALIAS = {
+                    "corporal-vera": "chat-task-read",
+                    "accuracy": "chat-task-read",
+                    "task-reader": "chat-task-read",
+                    "private-lance": "loop-drafter",
+                    "code-drafting": "loop-drafter",
+                    "code-drafter": "loop-drafter",
+                    "sergeant-trace": "loop-worker",
+                    "loop-work": "loop-worker",
+                    "execution-tracing": "loop-worker",
+                    "intelligence-specialist": "sentinel",
+                    "intelligence": "sentinel",
+                    "security-watch": "sentinel",
+                    "scout-financial-recon": "sentinel",
+                    "financial-recon": "sentinel",
+                    "network-watch": "sentinel",
+                    "canary-watch": "sentinel",
+                    "command": "colonel-rook",
+                    "readiness": "colonel-rook",
+                    "crew-coordination": "colonel-rook",
+                    "oversight": "colonel-rook",
+                    "signals": "corporal-radar",
+                    "scuttlebutt": "corporal-radar",
+                    "report-synthesis": "corporal-radar",
+                };
+                const canon = (r) => ALIAS[norm(r)] || norm(r);
+                // The server roster (defined_agents) is already the
+                // persona UNION registry merge with history counts.
+                // Re-unioning raw records here keyed by display name
+                // recreated every duplicate (Vera twice, Lance beside
+                // Loop Drafter) and double-counted runs. Records only
+                // flip working status / last task live, plus a row
+                // for a brand-new registry role the snapshot has not
+                // caught up with yet — keyed canonically either way.
                 const roster = new Map();
-                definedAgents.forEach((a) => roster.set(norm(a.role), { ...a }));
+                const nameToRole = new Map();
+                const definedKeys = new Set();
+                definedAgents.forEach((a) => {
+                    roster.set(canon(a.role), { ...a, role: canon(a.role) });
+                    definedKeys.add(canon(a.role));
+                    if (a.name) nameToRole.set(norm(a.name), canon(a.role));
+                });
+                const workingRoles = new Set();
                 subagentRecords.forEach((r) => {
-                    const key = norm(r.role_hint);
+                    const key = nameToRole.get(norm(r.role_hint)) || canon(r.role_hint);
                     if (!key) return;
-                    const e = roster.get(key) || { role: key, name: r.role_hint, has_persona: false, history_count: 0, last_task: "" };
-                    e.history_count = (e.history_count || 0) + 1;
-                    if (!e.last_task || r.status === "working") e.last_task = r.task_summary || e.last_task;
-                    roster.set(key, e);
+                    if (r.status === "working") workingRoles.add(key);
+                    if (definedKeys.has(key)) {
+                        // Server row already carries the merged count.
+                        const e = roster.get(key);
+                        if (r.status === "working") e.last_task = r.task_summary || e.last_task;
+                    } else {
+                        const row = roster.get(key) || { role: key, name: r.role_hint, has_persona: false, history_count: 0, last_task: "" };
+                        row.history_count = (row.history_count || 0) + 1;
+                        if (!row.last_task || r.status === "working") row.last_task = r.task_summary || row.last_task;
+                        roster.set(key, row);
+                    }
                 });
                 const agents = [...roster.values()].sort((a,b) =>
                     (workingRoles.has(norm(b.role)) - workingRoles.has(norm(a.role))) ||
@@ -2336,7 +2381,7 @@
                     role.textContent = a.name || a.role || "agent";
                     const desc = document.createElement("span");
                     desc.className = "desc";
-                    desc.textContent = a.last_task || (a.has_persona === false ? "no persona yet — history only" : "agents/" + (a.role || "") + ".md");
+                    desc.textContent = (a.specialty ? a.specialty + " • " : "") + (a.last_task || (a.has_persona === false ? "no persona yet — history only" : "agents/" + (a.role || "") + ".md"));
                     if (a.history_count) desc.textContent += "  (" + a.history_count + " runs)";
                     desc.title = desc.textContent;
                     text.appendChild(role);

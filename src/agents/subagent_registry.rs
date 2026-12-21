@@ -56,16 +56,35 @@ impl SubagentRecord {
         Self {
             id,
             backend: backend.to_string(),
+            // Registry identity is canonical: a spawn named by display
+            // name or job title (Corporal Vera, Intelligence
+            // Specialist) lands on the canonical role (chat-task-read,
+            // sentinel) so the roster never grows a duplicate row.
+            // The spawn hint itself stays as given — canonical hints
+            // would trip the scope-enforced chat-task toolset and the
+            // fail-closed loop filters, which omit mess-hall tools.
             role_hint: if hint.is_empty() {
                 "(any)".to_string()
             } else {
-                hint.to_string()
+                canonical_registry_role(hint)
             },
             task_summary: task.chars().take(120).collect(),
             status: SubagentStatus::Working,
             started_at_ms: crate::utils::now_ms(),
             finished_at_ms: None,
         }
+    }
+}
+
+/// Canonical registry identity for a spawn role hint: known
+/// display-name/title aliases resolve to their canonical role stem;
+/// every other hint is kept verbatim (planner, Quartermaster, ...).
+pub fn canonical_registry_role(role_hint: &str) -> String {
+    match crate::persona::sanitize_role(role_hint) {
+        Some(stem) if crate::persona::canonical_role_stem(&stem) != stem => {
+            crate::persona::canonical_role_stem(&stem).to_string()
+        }
+        _ => role_hint.trim().to_string(),
     }
 }
 
@@ -172,6 +191,10 @@ pub fn load_registry() -> (RegistryLoad, usize) {
     let now = crate::utils::now_ms();
     let loaded = records.len();
     for r in records.iter_mut() {
+        // Persisted alias records from before canonical registry
+        // identity (Corporal Vera, Intelligence Specialist) fold
+        // into their canonical role on load.
+        r.role_hint = canonical_registry_role(&r.role_hint);
         if r.status == SubagentStatus::Working {
             r.status = SubagentStatus::Failed;
             r.finished_at_ms = Some(now);
@@ -457,6 +480,30 @@ mod tests {
     }
 
     #[test]
+    fn alias_spawn_records_land_on_canonical_role() {
+        // Display-name/title spawns record the canonical role id so
+        // the roster merges them into the one row per person;
+        // non-alias hints stay verbatim.
+        for (hint, want) in [
+            ("Corporal Vera", "chat-task-read"),
+            ("Private Lance", "loop-drafter"),
+            ("Sergeant Trace", "loop-worker"),
+            ("Intelligence Specialist", "sentinel"),
+            ("intelligence", "sentinel"),
+            ("security watch", "sentinel"),
+            ("scuttlebutt", "corporal-radar"),
+            ("code drafting", "loop-drafter"),
+            ("sentinel", "sentinel"),
+            ("planner", "planner"),
+            ("Quartermaster", "Quartermaster"),
+        ] {
+            let r = SubagentRecord::new("test-reg-alias".to_string(), "local", hint, "task");
+            assert_eq!(r.role_hint, want, "hint {hint}");
+            assert_eq!(canonical_registry_role(hint), want, "hint {hint}");
+        }
+    }
+
+    #[test]
     fn record_json_shape_matches_ui_contract() {
         let _t = tlock();
         // GIVEN a record with an empty role hint and a long task,
@@ -555,6 +602,51 @@ mod tests {
         assert_eq!(kind, RegistryLoad::Corrupt);
         assert_eq!(loaded, 0);
         assert!(snapshot().is_empty());
+        set_runtime_dir_for_tests(None);
+        reset_for_tests();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn load_folds_persisted_alias_records_into_canonical_role() {
+        let _t = tlock();
+        reset_for_tests();
+        let dir = rtmp("alias-load");
+        set_runtime_dir_for_tests(Some(dir.clone()));
+        // Persisted pre-fix records named by display name / title:
+        let mut vera = rec("test-reg-alias-vera");
+        vera.role_hint = "Corporal Vera".to_string();
+        vera.status = SubagentStatus::Done;
+        vera.finished_at_ms = Some(1000);
+        let mut intel = rec("test-reg-alias-intel");
+        intel.role_hint = "Intelligence Specialist".to_string();
+        intel.status = SubagentStatus::Done;
+        intel.finished_at_ms = Some(1001);
+        let path = registry_path().unwrap();
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(
+            &path,
+            serde_json::to_string_pretty(&vec![vera, intel]).unwrap(),
+        )
+        .unwrap();
+        let (kind, loaded) = load_registry();
+        assert_eq!(kind, RegistryLoad::Loaded);
+        assert_eq!(loaded, 2);
+        let snap = snapshot();
+        assert_eq!(
+            snap.iter()
+                .find(|r| r.id == "test-reg-alias-vera")
+                .unwrap()
+                .role_hint,
+            "chat-task-read"
+        );
+        assert_eq!(
+            snap.iter()
+                .find(|r| r.id == "test-reg-alias-intel")
+                .unwrap()
+                .role_hint,
+            "sentinel"
+        );
         set_runtime_dir_for_tests(None);
         reset_for_tests();
         let _ = std::fs::remove_dir_all(&dir);
