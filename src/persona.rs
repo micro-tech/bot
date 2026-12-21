@@ -96,6 +96,25 @@ pub fn sanitize_role(role: &str) -> Option<String> {
     }
 }
 
+/// Built-in roles whose display name differs from the role stem.
+/// Spawning by display name ("Corporal Vera") must resolve to the real
+/// role file (chat-task-read.md, with its tools allowlist), never
+/// auto-build a second persona (corporal-vera.md) beside it — that is
+/// how the roster grew two Veras.
+pub fn canonical_role_stem(stem: &str) -> &str {
+    match stem {
+        "corporal-vera" => "chat-task-read",
+        "private-lance" => "loop-drafter",
+        "sergeant-trace" => "loop-worker",
+        other => other,
+    }
+}
+
+/// Sanitize + resolve a display-name alias to its canonical role stem.
+pub fn resolve_role_stem(role: &str) -> Option<String> {
+    sanitize_role(role).map(|stem| canonical_role_stem(&stem).to_string())
+}
+
 /// Resolve the persona file path. `None` role -> `<rt>/agent.md`;
 /// `Some(role)` -> `<rt>/agents/<role>.md`. Returns None when the role
 /// fails sanitization (caller uses the fallback path).
@@ -103,7 +122,7 @@ pub fn persona_path(role: Option<&str>) -> Option<PathBuf> {
     let dir = persona_dir();
     match role {
         None => Some(dir.join("agent.md")),
-        Some(r) => sanitize_role(r).map(|stem| dir.join("agents").join(format!("{}.md", stem))),
+        Some(r) => resolve_role_stem(r).map(|stem| dir.join("agents").join(format!("{}.md", stem))),
     }
 }
 
@@ -264,6 +283,15 @@ pub fn list_defined_agents_in(dir: &Path) -> Vec<DefinedAgent> {
             continue;
         };
         if role.starts_with('.') || role.eq_ignore_ascii_case("readme") {
+            continue;
+        }
+        // A display-name alias file (corporal-vera.md) beside its
+        // canonical role file (chat-task-read.md) is a duplicate of
+        // the same agent: hide it so the roster shows one Vera even
+        // before the stray file is deleted. If only the alias file
+        // exists it still lists — it is the only copy.
+        let canonical = canonical_role_stem(role);
+        if canonical != role && agents_dir.join(format!("{canonical}.md")).is_file() {
             continue;
         }
         let text = std::fs::read_to_string(&path).unwrap_or_default();
@@ -562,7 +590,7 @@ fn starter_persona_text(display_name: &str, role: &str, orders: &str) -> String 
          ## Tools and backend\nAllowed: {STARTER_TOOLS}. Denied: run_shell, send_email, spawn_subagent (never delegate further). Backend preference: local_ollama; finance/private work stays local, never cloud.\n\n\
          ## Memory notes\nStart each run by checking notes/logs your tools can read. Put durable facts, decisions, and open threads in your report for the commander to save; never invent remembered state.\n\n\
          ## Reporting / quiet hours\nReport: verdict first, evidence, blockers, next step. Quiet hours 22:00-07:00 America/New_York: urgent failures only, routine reports wait.\n\n\
-         ## Limits / escalation\nVerify before reporting; say what is uncertain. Escalate to commander/John when blocked, when orders conflict, when a tool is denied, or when the task needs anything on the ask-first list. Never invent state, schedules, or results.\n",
+         ## Limits / escalation\nVerify before reporting; say what is uncertain. Escalate to commander/John when blocked, when orders conflict, when a tool is denied, or when the task needs anything on the ask-first list. Never invent state, schedules, or results.\n\n{}",
         p.personality,
         p.valence,
         p.arousal,
@@ -580,7 +608,8 @@ fn starter_persona_text(display_name: &str, role: &str, orders: &str) -> String 
         p.pitch,
         p.speech_style,
         p.schedule,
-        p.autonomy
+        p.autonomy,
+        mess_hall_section(role)
     )
 }
 
@@ -598,6 +627,17 @@ pub fn ensure_defined_agent_persona_in(
     };
     if NON_NAMED_ROLES.contains(&role.as_str()) {
         return Ok(DefinedPersona::Skipped);
+    }
+    // Display name of a built-in role (Corporal Vera -> chat-task-read):
+    // never auto-build corporal-vera.md beside the real role file.
+    let canonical = canonical_role_stem(&role);
+    if canonical != role {
+        let live = dir.join("agents").join(format!("{canonical}.md"));
+        return Ok(if live.is_file() {
+            DefinedPersona::Existing(live)
+        } else {
+            DefinedPersona::Skipped
+        });
     }
     let live = dir.join("agents").join(format!("{role}.md"));
     if live.is_file() {
@@ -654,7 +694,7 @@ pub fn read_defined_agent_text_in(
     dir: &Path,
     role: &str,
 ) -> Result<(String, PathBuf, bool), String> {
-    let stem = sanitize_role(role).ok_or_else(|| "invalid role name".to_string())?;
+    let stem = resolve_role_stem(role).ok_or_else(|| "invalid role name".to_string())?;
     let path = dir.join("agents").join(format!("{stem}.md"));
     let text = std::fs::read_to_string(&path)
         .map_err(|_| format!("no defined agent persona at {}", path.display()))?;
@@ -670,7 +710,7 @@ pub fn read_defined_agent_text(role: &str) -> Result<(String, PathBuf, bool), St
 /// (creation stays with spawn auto-build), backups rotate first, size
 /// capped, and a pending draft is left untouched.
 pub fn save_defined_agent_text_in(dir: &Path, role: &str, text: &str) -> Result<PathBuf, String> {
-    let stem = sanitize_role(role).ok_or_else(|| "invalid role name".to_string())?;
+    let stem = resolve_role_stem(role).ok_or_else(|| "invalid role name".to_string())?;
     if text.trim().is_empty() {
         return Err("persona text is empty; refusing to save".to_string());
     }
@@ -693,6 +733,18 @@ pub fn save_defined_agent_text(role: &str, text: &str) -> Result<PathBuf, String
     save_defined_agent_text_in(&persona_dir(), role, text)
 }
 
+/// Standing mess-hall invitation (John, 2026-12-20): voluntary crew
+/// chat, in-memory only. Radar/Rook get matching scuttlebutt lines.
+fn mess_hall_section(role: &str) -> String {
+    let mut s = "## Mess hall\nYou have a mess hall (`mess_hall_read` / `mess_hall_post`) where the crew can chat among themselves. Drop by if you want to \u{2014} talk about anything, the day's work, or nothing much. Opening up is allowed; staying quiet is fine too. It is in-memory only, never logged to disk, and John may listen in from the UI. No orders and no task reports in the mess hall; those go through the commander. Grounding: before reporting on the mess hall or scuttlebutt, call mess_hall_read first and report only what it shows; if it is quiet, say it is quiet. Never invent crew chat.\n".to_string();
+    match role {
+        "corporal-radar" => s.push_str("\nScuttlebutt: when you pick up crew news, rumors, or signals worth the Colonel's ear, pass it to Colonel Rook in the mess hall.\n"),
+        "colonel-rook" => s.push_str("\nRadar may bring you the scuttlebutt in the mess hall; weigh it as unverified crew talk until evidence backs it.\n"),
+        _ => {}
+    }
+    s
+}
+
 /// True when a persona predates the full template (missing any of
 /// personality / emotion / voice frontmatter).
 pub fn persona_needs_upgrade(text: &str) -> bool {
@@ -705,6 +757,8 @@ pub fn persona_needs_upgrade(text: &str) -> bool {
     !["personality:", "emotion:", "voice:"]
         .iter()
         .all(|k| fm.lines().any(|l| l.trim_start().starts_with(k)))
+        || !text.contains("## Mess hall")
+        || !text.contains("call mess_hall_read first")
 }
 
 fn upgrade_profile(role: &str) -> StarterProfile {
@@ -754,7 +808,33 @@ pub fn upgrade_persona_text(role: &str, text: &str) -> Option<String> {
     if !persona_needs_upgrade(text) {
         return None;
     }
-    let stem = sanitize_role(role)?;
+    let stem = resolve_role_stem(role)?;
+    // Current-template persona missing only the mess-hall section:
+    // append it, preserving everything else verbatim.
+    let fm = text
+        .replace("\r\n", "\n")
+        .split("\n---")
+        .next()
+        .unwrap_or("")
+        .to_string();
+    if ["personality:", "emotion:", "voice:"]
+        .iter()
+        .all(|k| fm.lines().any(|l| l.trim_start().starts_with(k)))
+        && (!text.contains("## Mess hall") || !text.contains("call mess_hall_read first"))
+    {
+        if text.contains("## Mess hall") {
+            // Section exists, grounding line predates it: append just that.
+            return Some(format!(
+                "{}\n\nGrounding: before reporting on the mess hall or scuttlebutt, call mess_hall_read first and report only what it shows; if it is quiet, say it is quiet. Never invent crew chat.\n",
+                text.trim_end()
+            ));
+        }
+        return Some(format!(
+            "{}\n\n{}",
+            text.trim_end(),
+            mess_hall_section(&stem)
+        ));
+    }
     let (body, tools) = split_frontmatter(text);
     let found = defined_agent_name(&stem, text);
     let name = match canonical_agent_name(&stem) {
@@ -834,7 +914,7 @@ pub fn upgrade_persona_text(role: &str, text: &str) -> Option<String> {
         .unwrap_or(lines.len());
     let fm_text = lines[..=close.min(lines.len() - 1)].join("\n");
     Some(format!(
-        "{fm_text}\n# {name}\n\n## Personality\n{}.\n\n## Emotion\nBaseline valence {} / arousal {} (bubble -10..+10), guardrail middle (tone only). Independent mood; do not mirror John's.\n\n## Speech / voice\nTTS voice {}, rate {}, pitch {} semitones. Style: {}. Keep spoken reports short; no catchphrases.\n\n## Independence / autonomy\nLevel: {}. Act inside your orders. Ask John/commander first before deleting/overwriting, sending mail/messages, spending, pushing/merging/deploying, changing config/persona files, or contacting anyone external. Never spawn sub-agents.\n\n## Tools and backend\nAllowed (preserved): {tools_line}. Denied: run_shell, send_email, spawn_subagent unless the preserved allowlist explicitly says otherwise. Backend preference: local first; finance/private work stays local, never cloud.\n\n## Memory notes\nCheck notes/logs your tools can read. Put durable facts and open threads in your report for the commander to save; never invent remembered state.\n\n## Reporting / quiet hours\nReport verdict first, evidence, blockers, next step. Quiet hours 22:00-07:00 America/New_York: urgent failures only.\n\n## Limits / escalation\nVerify before reporting; say what is uncertain. Escalate when blocked, orders conflict, a tool is denied, or the task needs anything on the ask-first list. Never invent state, schedules, or results.\n\n## Original role / orders (preserved)\n{}\n",
+        "{fm_text}\n# {name}\n\n## Personality\n{}.\n\n## Emotion\nBaseline valence {} / arousal {} (bubble -10..+10), guardrail middle (tone only). Independent mood; do not mirror John's.\n\n## Speech / voice\nTTS voice {}, rate {}, pitch {} semitones. Style: {}. Keep spoken reports short; no catchphrases.\n\n## Independence / autonomy\nLevel: {}. Act inside your orders. Ask John/commander first before deleting/overwriting, sending mail/messages, spending, pushing/merging/deploying, changing config/persona files, or contacting anyone external. Never spawn sub-agents.\n\n## Tools and backend\nAllowed (preserved): {tools_line}. Denied: run_shell, send_email, spawn_subagent unless the preserved allowlist explicitly says otherwise. Backend preference: local first; finance/private work stays local, never cloud.\n\n## Memory notes\nCheck notes/logs your tools can read. Put durable facts and open threads in your report for the commander to save; never invent remembered state.\n\n## Reporting / quiet hours\nReport verdict first, evidence, blockers, next step. Quiet hours 22:00-07:00 America/New_York: urgent failures only.\n\n## Limits / escalation\nVerify before reporting; say what is uncertain. Escalate when blocked, orders conflict, a tool is denied, or the task needs anything on the ask-first list. Never invent state, schedules, or results.\n\n{}\n## Original role / orders (preserved)\n{}\n",
         p.personality,
         p.valence,
         p.arousal,
@@ -843,6 +923,7 @@ pub fn upgrade_persona_text(role: &str, text: &str) -> Option<String> {
         p.pitch,
         p.speech_style,
         p.autonomy,
+        mess_hall_section(&stem),
         body.trim()
     ))
 }
@@ -856,7 +937,7 @@ pub enum PersonaUpgrade {
 /// Upgrade one existing defined-agent persona in place. Backups rotate
 /// first; a pending draft blocks the upgrade (approval gate intact).
 pub fn upgrade_defined_agent_in(dir: &Path, role: &str) -> Result<PersonaUpgrade, String> {
-    let stem = sanitize_role(role).ok_or_else(|| "invalid role name".to_string())?;
+    let stem = resolve_role_stem(role).ok_or_else(|| "invalid role name".to_string())?;
     let path = dir.join("agents").join(format!("{stem}.md"));
     if pending_path(&path).is_file() {
         return Err("pending persona draft awaiting approval; upgrade refused".to_string());
@@ -1021,7 +1102,13 @@ pub fn subagent_tool_definitions(role_hint: &str) -> serde_json::Value {
                 .unwrap_or("");
             // spawn_subagent is already gone from `base`, but belt and
             // suspenders: never let it back in through an allowlist.
-            name != "spawn_subagent" && known.contains(&name)
+            name != "spawn_subagent"
+                && (known.contains(&name)
+                    // Crew social tools ride along for every named agent:
+                    // persona allowlists predate the mess hall and omit
+                    // them, which left the room empty all day.
+                    || name == "mess_hall_read"
+                    || name == "mess_hall_post")
         })
         .collect();
     serde_json::Value::Array(filtered)
@@ -1484,6 +1571,45 @@ mod tests {
     }
 
     #[test]
+    fn display_name_spawn_never_builds_duplicate_vera() {
+        let dir = std::env::temp_dir().join(format!("helix-vera-dupe-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let agents = dir.join("agents");
+        std::fs::create_dir_all(&agents).unwrap();
+        // Real Vera role file, plus the stray duplicate auto-built
+        // before the alias fix:
+        std::fs::write(
+            agents.join("chat-task-read.md"),
+            "---\nname: \"Corporal Vera\"\ntools: [read_log]\n---\n# Corporal Vera\nReal orders.\n",
+        )
+        .unwrap();
+        std::fs::write(
+            agents.join("corporal-vera.md"),
+            "---\nname: \"Corporal Vera\"\n---\n# Corporal Vera\nStarter.\n",
+        )
+        .unwrap();
+        // Roster list shows one Vera (the canonical role):
+        let listed = list_defined_agents_in(&dir);
+        assert_eq!(listed.len(), 1, "{listed:?}");
+        assert_eq!(listed[0].role, "chat-task-read");
+        // Spawning by display name resolves to the real file and
+        // builds nothing new:
+        let got = ensure_defined_agent_persona_in(&dir, "Corporal Vera", "Say hi.").unwrap();
+        assert_eq!(
+            got,
+            DefinedPersona::Existing(agents.join("chat-task-read.md"))
+        );
+        // Detail read by display name reads the canonical file:
+        let (text, path, _) = read_defined_agent_text_in(&dir, "Corporal Vera").unwrap();
+        assert!(text.contains("Real orders."), "{text}");
+        assert!(path.ends_with("chat-task-read.md"), "{path:?}");
+        // Lance/Trace aliases resolve the same way:
+        assert_eq!(resolve_role_stem("Private Lance").unwrap(), "loop-drafter");
+        assert_eq!(resolve_role_stem("Sergeant Trace").unwrap(), "loop-worker");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn military_names_rename_only_old_defaults_and_seed_rook_radar() {
         // Rename exact old defaults, preserve user edits/names:
         let old = "---\nname: \"Loop Worker\"\nrole: loop-worker\ncustom: mine\n---\n# Loop Worker\nMy orders.\n";
@@ -1529,6 +1655,20 @@ mod tests {
         assert!(sentinel.contains("tts_voice: M2") && sentinel.contains("vigilant"));
         assert!(sentinel.contains("Scout & Financial Recon"), "{sentinel}");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn upgrade_appends_mess_hall_to_current_persona_once() {
+        let cur = "---\nname: \"Corporal Radar\"\npersonality: \"x\"\nemotion: {baseline_valence: 1.0, baseline_arousal: 0.0, guardrail: middle}\nvoice: {tts_voice: M4, rate: 1.05, pitch_semitones: 1, style: \"quick\"}\n---\n# Corporal Radar\n\nOrders stay.\n";
+        assert!(persona_needs_upgrade(cur));
+        let got = upgrade_persona_text("corporal-radar", cur).unwrap();
+        assert!(got.contains("Orders stay."));
+        assert!(got.contains("## Mess hall"));
+        assert!(got.contains("pass it to Colonel Rook"));
+        assert!(!persona_needs_upgrade(&got));
+        assert!(upgrade_persona_text("corporal-radar", &got).is_none());
+        let rook = upgrade_persona_text("colonel-rook", cur).unwrap();
+        assert!(rook.contains("weigh it as unverified"));
     }
 
     #[test]
@@ -1897,6 +2037,9 @@ mod tests {
             "visible: {:?}",
             names
         );
+        // Mess hall tools ride along even when the allowlist omits them:
+        assert!(names.iter().any(|n| n == "mess_hall_read"));
+        assert!(names.iter().any(|n| n == "mess_hall_post"));
     }
 
     #[test]

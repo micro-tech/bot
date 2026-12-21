@@ -69,7 +69,13 @@ fn ssh_args<'a>(key: &'a Path, port: &'a str, remote_cmd: Option<&'a str>) -> Ve
         "-o",
         "StrictHostKeyChecking=no",
         "-o",
-        "UserKnownHostsFile=/dev/null",
+        // NUL on Windows: /dev/null is not a device there, ssh treated
+        // it as a relative file and warned about adding the host key.
+        if cfg!(windows) {
+            "UserKnownHostsFile=NUL"
+        } else {
+            "UserKnownHostsFile=/dev/null"
+        },
         "-o",
         "BatchMode=yes",
         "-o",
@@ -144,7 +150,9 @@ async fn ssh_exec_authorized_key_works_and_policy_blocks() {
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
         out.status.success(),
-        "ssh exec failed: {}",
+        "ssh exec failed: status={:?} stdout={} stderr={}",
+        out.status.code(),
+        stdout,
         String::from_utf8_lossy(&out.stderr)
     );
     assert!(

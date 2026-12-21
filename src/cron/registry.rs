@@ -366,6 +366,24 @@ fn default_routines() -> Vec<Routine> {
             max_tool_rounds: Some(10),
             local_only: true,
         },
+        // Sentinel monthly JFrog model-template scan (John, 2026-12-20):
+        // the CPU runs the checker in-process at the start of this
+        // routine (local machine + optional remote command covering the
+        // ASUS) and appends logs/model_template_scan.log; Sentinel reads
+        // it and reports. Local-only like the hourly watch.
+        Routine {
+            id: "sentinel-model-scan".to_string(),
+            name: "Sentinel model-template scan (monthly)".to_string(),
+            schedule: "every 30d".to_string(),
+            enabled: true,
+            last_run_ms: None,
+            next_run_ms: None,
+            agent_role: "sentinel".to_string(),
+            task: "Sentinel monthly model-template scan: read logs/model_template_scan.log (appended in-process at the start of this routine; local machine plus the remote leg when configured). Report the RESULT line for each machine alert-first; any HIT is urgent - name the file and indicator, do not load that model. If the remote leg says not configured, say the second machine was not covered. Read-only.".to_string(),
+            backend: "local_ollama".to_string(),
+            max_tool_rounds: Some(10),
+            local_only: true,
+        },
         // Task 281 (self-improving loop, Phase 1): one nightly cycle.
         // Ships DISABLED — John enables it when Phase 0's ledger has a
         // gap-free week (gate 280). Empty agent_role/task: handled by
@@ -386,9 +404,25 @@ fn default_routines() -> Vec<Routine> {
             max_tool_rounds: None,
             local_only: false,
         },
+        // Mess hall (John, 2026-12-20): crew chat among themselves,
+        // voluntary. Commander spawns two named agents in turn; each
+        // reads the room and posts only if it wants to. Local-only,
+        // in-memory room, no disk log. Disable in routines UI anytime.
+        Routine {
+            id: "mess-hall".to_string(),
+            name: "Mess hall (crew chat)".to_string(),
+            schedule: "every 2h".to_string(),
+            enabled: true,
+            last_run_ms: None,
+            next_run_ms: None,
+            agent_role: String::new(),
+            task: "Mess hall drop-by (handled in-process: Helix spawns two named crew in rotation; each reads the room first, then posts one short line under its own name).".to_string(),
+            backend: "local_ollama".to_string(),
+            max_tool_rounds: Some(15),
+            local_only: true,
+        },
     ]
 }
-
 impl RoutineRegistry {
     /// Load from `path`, seeding John's hartbeat.md jobs when the file is
     /// missing. A file that EXISTS but does not parse is corrupt, not
@@ -983,6 +1017,24 @@ mod registry_tests {
             !routines.iter().any(|r| r.id == "network-capture-log"),
             "no separate network routine seed"
         );
+    }
+
+    #[test]
+    fn seeded_sentinel_model_scan_monthly_local_only() {
+        let routines = default_routines();
+        let s = routines
+            .iter()
+            .find(|r| r.id == "sentinel-model-scan")
+            .expect("sentinel-model-scan seed");
+        assert!(s.enabled);
+        assert_eq!(s.schedule, "every 30d");
+        assert_eq!(
+            parse_schedule(&s.schedule).unwrap(),
+            Schedule::Every { secs: 30 * 86400 }
+        );
+        assert_eq!(s.agent_role, "sentinel");
+        assert!(s.local_only);
+        assert!(s.task.contains("logs/model_template_scan.log"));
     }
 
     #[test]

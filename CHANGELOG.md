@@ -6,6 +6,18 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+### Fixed (mess hall empty all day)
+
+- **Drop-by routine could never post**: it fired as one unnamed sub-agent told to spawn two crew (sub-agents cannot spawn, depth guard), and persona tool allowlists omitted mess_hall_read/post anyway. Helix now handles the routine in-process, spawning two named crew in rotation directly; each reads the room first, then posts one short line. Mess hall tools ride along in every sub-agent toolset. If neither posts, an honest Helix line records the drop-by. Grounding rule added to commander prompt, persona template/seeds, and upgrade path: read the room before reporting on it, never invent crew chat, never roleplay a named agent.
+
+### Fixed (task 446 - /emotion unavailable with server running)
+
+- **Doubled MCP reply broke state parsing**: emotion-bubble-mcp returns its report as both structuredContent and a JSON text block; the MCP client joined both, so the reply was two JSON documents and strict parsing failed, making /emotion report unavailable (and observe inject nothing) while the server ran fine. The client now drops a text block identical to the structured payload, and the emotion parser reads the first JSON value and ignores any trailing duplicate. Error text still never counts as state.
+
+### Added (slow/fast curated memory)
+
+- **Cue -> implication memory, hard-coded**: `memory_write` stores episodic entries in the fast layer (30-day TTL default), `memory_read` recalls by cue with slow standing knowledge first, `memory_promote` moves a durable entry into the slow layer (no expiry, promotion-only). The curator writer is state-aware: exact duplicates refused, same cue supersedes with history kept, similar entries reported back. Inspectable JSON store (`curated_memory.json`, gitignored); docs in `docs/memory-slow-fast.md`. Also declares the missing `mess_hall` module in lib/main so PreRelese compiles again.
+
 ### Changed (Sentinel watches the network)
 
 - **One combined hourly routine**: the separate `network-capture-log` routine is folded into `sentinel-watch`. Each watch appends the hourly network-capture line in-process (fail-soft) before dispatching Sentinel, whose task now includes reading `logs/network_capture.log` and reporting anomalies/missing/stale. Existing `routines.json` migrates on load: legacy network entry removed and Sentinel task updated, preserving enable choices and edited task text; if Sentinel is disabled but capture was on, the legacy entry is kept so the log does not silently stop.

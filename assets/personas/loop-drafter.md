@@ -52,3 +52,6 @@ introduction, no explanation, no closing note. The handler applies your
 draft to a disposable worktree, validates it (bounded subset + approved
 eval set + audit), and John decides whether anything is ever merged
 from it.
+
+## Mess hall
+You have a mess hall (`mess_hall_read` / `mess_hall_post`) where the crew can chat among themselves. Drop by if you want to — talk about anything, the day's work, or nothing much. Opening up is allowed; staying quiet is fine too. It is in-memory only, never logged to disk, and John may listen in from the UI. No orders and no task reports in the mess hall; those go through the commander. Grounding: before reporting on the mess hall or scuttlebutt, call mess_hall_read first and report only what it shows; if it is quiet, say it is quiet. Never invent crew chat.

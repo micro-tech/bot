@@ -1,4 +1,5 @@
 // src/memory/mod.rs
+pub mod curated;
 pub mod episodic;
 pub mod manager;
 pub mod vector;

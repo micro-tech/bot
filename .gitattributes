@@ -2,3 +2,9 @@
 # script copied (not cloned) to the Linux host fails on
 # `set -euo pipefail\r`, killing the nightly backup (M26, task 414).
 *.sh text eol=lf
+# Binary fixtures must never get CRLF conversion on Windows checkout:
+# sample.pdf is plain-text-shaped, so autocrlf rewrote its line endings
+# and broke the xref offsets / stream length (pdf_text_extracts red on
+# Windows CI, task 423).
+tests/fixtures/*.pdf binary
+tests/fixtures/*.xlsx binary

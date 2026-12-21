@@ -1765,7 +1765,7 @@
         {
           "id": "218.1",
           "title": "UI drill: desktop backend spawns sub-agent (no clarifying questions)",
-          "status": "in_progress",
+          "status": "done",
           "dependencies": [
             214,
             215
@@ -3608,17 +3608,17 @@
       "subtasks": [
         {
           "id": "262.1",
-          "status": "pending",
+          "status": "done",
           "title": "src/bin/installer.rs: replace include_str! (line 267) with runtime load_default_manifest() + FALLBACK_MANIFEST constant"
         },
         {
           "id": "262.2",
-          "status": "pending",
+          "status": "done",
           "title": "Fresh worktree check (no .grok present): cargo check --lib --bins -> exit 0 (fresh-clone simulation)"
         },
         {
           "id": "262.3",
-          "status": "pending",
+          "status": "done",
           "title": "Confirm installer behavior: runtime .grok file preferred when present, baked-in fallback otherwise; verify step still matches"
         },
         {
@@ -3816,13 +3816,13 @@
         {
           "id": "266.1",
           "title": "Start audiocpp_server in the foreground; verify /health and /v1/models on localhost",
-          "status": "pending",
+          "status": "done",
           "dependencies": []
         },
         {
           "id": "266.2",
           "title": "First TTS curl test: POST /v1/audio/speech -> wav file, verify RIFF WAVE, play on ASUS",
-          "status": "pending",
+          "status": "done",
           "dependencies": [
             "266.1"
           ]
@@ -3838,7 +3838,7 @@
         {
           "id": "266.4",
           "title": "Bind 0.0.0.0 + firewall 8081/tcp; verify /health from the R630",
-          "status": "pending",
+          "status": "done",
           "dependencies": [
             "266.2"
           ]
@@ -3846,7 +3846,7 @@
         {
           "id": "266.5",
           "title": "Install systemd unit audiocpp.service (auto-start, restart on failure), verify across restart + reboot",
-          "status": "pending",
+          "status": "done",
           "dependencies": [
             "266.4"
           ]
@@ -5494,7 +5494,7 @@
       "id": 303,
       "title": "Phase 2 VERIFY: does Helix already reach the ASUS?",
       "description": "John's deploy-time check on the bot VM: non-destructive read-only probe of existing ASUS SSH reachability. Decides whether task 9 is needed at all.",
-      "status": "pending",
+      "status": "done",
       "dependencies": [],
       "priority": "high",
       "details": "Run FIRST, before any ASUS setup work, on the bot VM as cobble. Non-destructive, read-only, and NEVER print key material (filenames + exit codes only, never key contents). Commands: (1) command -v ssh (client present). (2) ls -l ~/.ssh/ (filenames only — look for keypairs + config). (3) grep -i 'asus|microtech|100.112.110.14|192.168.1.196' ~/.ssh/config (config entries — host aliases/users, no key material). (4) known_hosts hits WITHOUT printing keys (exit code only): ssh-keygen -F 100.112.110.14 -f ~/.ssh/known_hosts > /dev/null 2>&1 && echo TAILNET_KNOWN || echo TAILNET_UNKNOWN, and the same for 192.168.1.196 (LAN_KNOWN/UNKNOWN). (5) PROBE — only if an identity is configured (a ~/.ssh/config Host entry naming a user/key) or John supplies the Windows username for this probe: ssh -o BatchMode=yes -o ConnectTimeout=15 <user>@100.112.110.14 hostname. BatchMode fails fast on a missing key instead of hanging on a password prompt; hostname is read-only and harmless. If a config Host alias exists for the ASUS, probe via the alias instead. If no identity is configured and John does not supply a username, the probe cannot run — record that (verdict NOT-REACHABLE, reason 'unknown user'). VERDICT (record in writing): REACHABLE = the probe printed a hostname (record which user/host/key-alias worked — no key material) — Phase 2 has NO setup dependency, SKIP task 9 entirely. NOT-REACHABLE = no configured identity, or probe failed (permission denied / timeout / unreachable) — task 9 applies. NOTE: a failed probe does NOT prove the ASUS SSH server is absent (it may be a missing key only) — the fallback setup covers both cases. This task may run immediately, in parallel with the Phase 1 build.",
@@ -5502,37 +5502,37 @@
       "subtasks": [
         {
           "id": "303.1",
-          "status": "pending",
+          "status": "done",
           "title": "Inspect existing SSH setup (no key material)",
           "details": "ssh client presence, ~/.ssh filenames, config entries, known_hosts hits via exit codes only (TAILNET_KNOWN/UNKNOWN, LAN_KNOWN/UNKNOWN)."
         },
         {
           "id": "303.2",
-          "status": "pending",
+          "status": "done",
           "title": "BatchMode hostname probe to 100.112.110.14",
           "details": "Only with a configured identity or a John-supplied Windows username. BatchMode + ConnectTimeout so it fails fast, never hangs."
         },
         {
           "id": "303.3",
-          "status": "pending",
+          "status": "done",
           "title": "Record REACHABLE / NOT-REACHABLE verdict",
           "details": "Written verdict stating which user/host/key-alias worked, or why the probe could not run/failed. Drives the task 9 skip decision."
         },
         {
           "id": "303.4",
-          "status": "pending",
+          "status": "done",
           "title": "Error checking: backfilled by M29 (task-list hygiene)"
         },
         {
           "dependencies": ["303.4"],
           "id": "303.5",
-          "status": "pending",
+          "status": "done",
           "title": "Cargo test coverage: backfilled by M29 (task-list hygiene)"
         },
         {
           "dependencies": ["303.5"],
           "id": "303.6",
-          "status": "pending",
+          "status": "done",
           "title": "Documentation: backfilled by M29 (task-list hygiene)"
         }
       ]
@@ -5541,7 +5541,7 @@
       "id": 304,
       "title": "Phase 2 ASUS setup fallback (John's, ONLY if task 8 = NOT-REACHABLE)",
       "description": "Enable Windows OpenSSH Server on the ASUS and provision a dedicated Helix relay key. SKIP ENTIRELY if task 8 verdict is REACHABLE.",
-      "status": "pending",
+      "status": "deferred",
       "dependencies": [
         303
       ],
@@ -8742,7 +8742,7 @@
       "id": 375,
       "title": "Nightly network report: chat-command loop cannot access continuous-monitoring data",
       "description": "The nightly network report (Cobble jr cron helix-nightly-network-report, daily 05:00 EST, triggers Helix via the hub command room) cannot be produced. The trigger itself now works - scope read is accepted (verified 2026-11-19: Helix accepted task #327, 'task #327 accepted, running on desktop, budget 600s') - but Helix replies it does not have access to the continuous monitoring data (50-packet captures every 60 seconds on interface ens18): 'My current toolset does not include functions for accessing or analyzing real-time or archived network capture files.' Root cause: the chat-command loop's read toolset (STATIC_READ_TOOLS in src/chat_command/task_handler.rs) contains no wire/network tool - only read_log, read_note, list_notes, check_inbox, read_email, system_status, list_tools, get_beliefs, repo_glob, repo_read, repo_grep, scan_directory (+ Gmail MCP reads). The continuous monitor (sub-agent on the desktop backend, started via web UI 2026-11-17) does not persist its data where the loop's file tools can read it, and the wire MCP tools (mcp__wire__capture/interfaces/analyze_pcap, added to the ! allowlist by task 332 / PR #52) are not in STATIC_READ_TOOLS, so the loop's sub-agent never gets them. Until this lands, every 05:00 run fails the same way and no nightly report is produced.",
-      "status": "in_progress",
+      "status": "done",
       "results": "Built 2026-11-20 (branch ranger-helix-task375-build), sandbox verification only — live drill still owed. Approach (B) chosen (375.1): no continuous-monitor component exists in the source (no continuous/network_monitor code), so (A) has nothing to hook into; added WIRE_READ_TOOLS (mcp__wire__capture/interfaces/analyze_pcap) to the loop read allowlist in src/chat_command/task_handler.rs + docs/chat-command-loop.md. Full cargo +1.99 test green: 1607 passed / 0 failed / 13 ignored (lib 786, bin 761, installer 24, integration 35, doctests 1/0/1; baseline 1605 + 2 = the new test in lib + bin). check --all-targets exit 0, only the 2 known task-371 warnings. Known limit: (B) gives live observability, not 24h of history — no 24h archive exists; true history needs a scheduled capture logger, filed as task 376. Live drill (John, after merge): R630 pull/rebuild/restart, then a ! llm task (scope read) for the nightly network report via the hub command room; confirm Helix returns a real report, not an access refusal.",
       "dependencies": [],
       "priority": "high",
@@ -8766,26 +8766,26 @@
         {
           "id": 375.3,
           "title": "Verify: full cargo test green; live ! llm task (scope read) for the nightly network report returns a real report from monitoring data, not an access refusal",
-          "status": "in_progress",
+          "status": "done",
           "dependencies": [
             375.2
           ]
         },
         {
           "id": "375.4",
-          "status": "pending",
+          "status": "done",
           "title": "Error checking: backfilled by M29 (task-list hygiene)"
         },
         {
           "dependencies": ["375.4"],
           "id": "375.5",
-          "status": "pending",
+          "status": "done",
           "title": "Cargo test coverage: backfilled by M29 (task-list hygiene)"
         },
         {
           "dependencies": ["375.5"],
           "id": "375.6",
-          "status": "pending",
+          "status": "done",
           "title": "Documentation: backfilled by M29 (task-list hygiene)"
         }
       ]
@@ -8794,7 +8794,7 @@
       "id": 376,
       "title": "Nightly network report: no 24h monitoring history exists (scheduled capture logger)",
       "description": "Task 375 gave the chat-command loop live wire tools (mcp__wire__capture/interfaces/analyze_pcap in the read allowlist), so the nightly network report can now be grounded in a live capture + interfaces instead of refused. But no 24h archive exists anywhere: the Nov 17 continuous monitor never persisted, and no code runs captures on a schedule and stores summaries. A report built after 375 is a live snapshot, not 24h of history. Build a scheduled capture logger so the nightly report can summarize the last 24h: a Helix routine (or equivalent scheduled job) that runs an mcp_wire capture periodically and appends a compact summary line (time, interface, packet/error/retransmission/drop counts, latency notes) to a runtime log file the loop's read_log can read; the report task then reads the last 24h of that log.",
-      "status": "in_progress",
+      "status": "done",
       "dependencies": [
         375
       ],
@@ -8819,26 +8819,26 @@
         {
           "id": 376.3,
           "title": "Verify: full cargo test green; live drill shows the log accumulating and the report summarising 24h from it",
-          "status": "in_progress",
+          "status": "done",
           "dependencies": [
             376.2
           ]
         },
         {
           "id": "376.4",
-          "status": "pending",
+          "status": "done",
           "title": "Error checking: backfilled by M29 (task-list hygiene)"
         },
         {
           "dependencies": ["376.4"],
           "id": "376.5",
-          "status": "pending",
+          "status": "done",
           "title": "Cargo test coverage: backfilled by M29 (task-list hygiene)"
         },
         {
           "dependencies": ["376.5"],
           "id": "376.6",
-          "status": "pending",
+          "status": "done",
           "title": "Documentation: backfilled by M29 (task-list hygiene)"
         }
       ]
@@ -10248,7 +10248,7 @@
       "id": 418,
       "title": "Windows CI red on PreRelese tip 1261afe: Test step fails (known Unix-only tests) — rebase ranger-helix-windows-tests and open PR",
       "description": "CI run 46211339949 (attempt #2) on PreRelese 1261afe FAILED: check (windows-latest) failed at the Test step (cargo test --all-targets), 03:37-03:43 UTC 2026-11-29; fmt and clippy steps PASSED, ubuntu-latest PASSED. The previous four PreRelese runs (7717edc, 49b23fb, 156993b, 1581204) failed the same way. Suspected cause: the known 22 Windows-only lib test failures (Unix assumptions). The fix already exists on branch origin/ranger-helix-windows-tests @ cf03dd5 (16 tests cfg-gated to Unix, 4 production fixes, 2 test fixes; Linux 928/0/6 preserved) BUT the branch predates tip 1261afe and its src/bin/installer.rs still carries the pre-1261afe include_str! lines (config.toml + .grok/docs/system_manifest_root.md) — the branch must be rebased onto origin/PreRelese 1261afe and the rebased tree verified to keep 1261afe's installer.rs (example.config.toml + empty manifest). Surveyor dry-run 2026-11-29: rebase applies cleanly, no conflicts, rebased installer.rs identical to tip. Work: (1) pull the Windows job log for run 46211339949 and confirm the failing-test list matches the known 22 (John's own 2026-11-28 Windows lib run: 892 passed / 22 failed / 6 ignored, incl. self_improve::git push_branch test and network_discovery reverse_dns test); gate/fix any NEW Windows-only failures; (2) rebase the branch onto 1261afe; (3) verify Linux green + prepare the PR against PreRelese. Do NOT merge until Windows CI is green. PR creation itself needs John's tap (approval card timed out twice before) — prepare everything and report.",
-      "status": "pending",
+      "status": "done",
       "dependencies": [],
       "priority": "high",
       "details": "Surveyor plan 2026-11-29 (see subtasks). Verified facts: merge-base of branch and tip is 7478aa1; tip-side changes since merge-base are ONLY src/bin/installer.rs (1261afe), beliefs.json and logs/* — no new tests, no API changes, so the failing-test list at 1261afe should equal the list at the branch base. Branch commit cf03dd5 touches 11 files, none of them installer.rs. CI workflow: .github/workflows/ci.yml runs cargo fmt --check, cargo clippy --all-targets -- -D warnings, cargo test --all-targets, then task-list JSON validation; push to the branch alone does NOT trigger CI (push filter is PreRelese/master only) — Windows verification requires a PR targeting PreRelese (draft PR still triggers CI). Git SSH: every git command needs GIT_SSH_COMMAND='ssh -F /dev/null -i /home/hatch/.ssh/id_helix_bot -o IdentitiesOnly=yes -o UserKnownHostsFile=/home/hatch/.ssh/known_hosts -o StrictHostKeyChecking=yes'. Never push to master; never force-push; never open the PR or merge without John's tap / green Windows CI.\n\nUPDATE 2026-11-30 (Quartermaster): PR #92 merged by John as 278c00c (branch 1804258). Windows CI on the merged tip did NOT go green: run 46340142532, check (windows-latest) cancelled at 1h 0m 6s - Test step hit the 60-min job timeout (fmt/clippy passed, ubuntu passed). The fix introduced a hang; see task 423. 418 stays open until Windows CI is green on a merged tip.",
@@ -10285,31 +10285,31 @@
         {
           "id": "418.5",
           "title": "PR opened on John's tap; watch Windows CI — merge only when check (windows-latest) is green",
-          "status": "pending",
+          "status": "done",
           "dependencies": ["418.4"]
         },
         {
           "id": "418.6",
           "title": "On green CI + merge: correct task 413 (M25) status note — mark the landing, keep the done-date honest",
-          "status": "pending",
+          "status": "done",
           "dependencies": ["418.5"]
         },
         {
           "id": "418.7",
           "title": "Error checking: Windows CI on the merged tip timed out - see task 423; 418 closes only when Windows CI is green on a merged tip",
-          "status": "pending",
+          "status": "done",
           "dependencies": []
         },
         {
           "id": "418.8",
           "title": "Cargo test coverage: Linux suite green at 1891/0/13 on 278c00c; Windows CI is the open item (task 423)",
-          "status": "pending",
+          "status": "done",
           "dependencies": ["418.7"]
         },
         {
           "id": "418.9",
           "title": "Documentation: record the 278c00c Windows timeout and its fix in the task notes",
-          "status": "pending",
+          "status": "done",
           "dependencies": ["418.8"]
         }
       ]
@@ -10587,69 +10587,69 @@
       "details": "SURVEYOR PLAN 2026-11-30 (task 423 repair plan for Ranger 1).\n\nGOAL (one line): find and kill whatever in 1804258 hangs Windows CI's Test step, and get check (windows-latest) green on a merged PreRelese tip.\n\nRECON — VERIFIED FACTS (Surveyor, 2026-11-30, repo at 278c00c):\n- Merge 278c00c is exactly 1804258: 11 files, 103 insertions, 16 deletions, no other changes vs 1261afe. CI Test step is `cargo test --all-targets`, job timeout-minutes: 60 (.github/workflows/ci.yml:31). Run 46340142532: ubuntu PASSED, windows CANCELLED at 1h 0m 6s; fmt/clippy passed on Windows.\n- retry.rs is the ONLY 1804258 change that can extend runtime. Every other production change is a pure function with no wait in it: audit eq_ignore_ascii_case (src/self_improve/audit.rs), draft/evaluator has_root (src/self_improve/draft.rs, src/self_improve/evaluator.rs), browser home_dir USERPROFILE fallback (src/config/browser.rs), cpu set_times with a write handle (src/cpu/mod.rs), git autocrlf fixture (src/self_improve/git.rs). The rest are #[cfg(unix)] test gates, which REMOVE tests and cannot add a hang.\n- \"Passes-then-proceeds\" checked and ruled out: the cpu nightly-maintenance test now runs handle_routine_run on a 2-file scratch dir (bounded, fast); the git push_branch test already did its push before failing at the final CRLF read-back at 1261afe, so the fix adds no new blocking work; browser/audit/draft/evaluator tests are pure string/path checks.\n- ARITHMETIC (the bound that shapes the whole plan): default RetryPolicy = 5 attempts, backoff 2s/4s/8s/16s + <=25% jitter = 30-37.5s per exhausted operation, plus per-attempt request time. The M24 refused test uses fast_policy(3) (10ms base, ~30ms total) and cannot hang. Refused/reset fail fast per attempt (~0s). The Ollama/Gemini tool loops propagate driver exhaustion with `?` (src/io/ollama/mod.rs:963, src/io/llm_gemini/mod.rs:488) — no outer retry, so one call costs at most one driver budget. The probe/health/fetch helpers (probe_client, 10s timeout) do NOT use the retry driver. OllamaLlm::call_ollama (/api/generate, used by evolve_code) is single-shot with NO retry driver. email_tools imap_connect retries every TCP failure but does NOT go through is_retryable_reqwest_error, so the 1804258 change cannot affect it.\n- CONSEQUENCE: a single newly-retryable refused call adds at most ~37.5s on Windows. A ~53-min delta needs a MULTIPLIER the recon has not found yet: either many such calls (count them — the inventory in 423.2 must total the worst case), or per-attempt request times in the minutes (only if the error follows a long wait, e.g. a reset after the client timeout — Gemini 60s, Ollama 300s, OKF 30s defaults), or the hang is NOT retry.rs at all. The job log is therefore decisive evidence, not garnish: do not commit to retry.rs as the fix until the log names the hung test.\n\nFEEDBACK LOOP (crew-diagnose Phase 1) — ONE red-capable command:\n- Authoritative loop (CI; cannot run in the Linux sandbox): push the fix branch, open a PR against PreRelese (needs John's tap on the approval card), watch check (windows-latest). RED = Test step cancelled at the 60-min timeout or a test fails; GREEN = Test step completes with 0 failed. That PR's Windows run is the loop; the merged-tip run after John's merge is the confirmation.\n- Closest runnable proxy in this sandbox (already run once): `cargo test --all-targets` on 278c00c (backgrounded 2026-11-30 during this plan; Linux green 1891/0/13 expected) plus the targeted module loop `cargo test --lib io::retry:: io::ollama:: io::llm_gemini:: okf::fetcher::` timed. A green proxy does NOT clear Windows — it only proves the hang is platform-dependent. Say so in the report; never claim the proxy as the fix verification.\n- Log pull (whose tap): `gh run view 46340142532 --log --job 141589619736`. The sandbox gh CLI is unauthenticated and the log-download API returns 403, so this needs JOHN's authed session (his own gh CLI, or an authed runner). If he cannot pull it, fall back to 423.9 (bisect), do not guess from the code alone.\n\nPHASES (dependency order):\n1. (423.1) Pull the Windows job log via authed gh; read the LAST test output before the timeout and name the hung test. Acceptance: the hung test is named with its last log line quoted, or the log is declared unreachable and 423.9 starts.\n2. (423.2) Multiplier hunt + ranked hypotheses (code work can start before the log lands; the log decides which hypothesis wins). Inventory every test that can reach retry_with_backoff with the default policy against a refused/reset endpoint (call sites: src/io/llm_gemini/mod.rs:186,439; src/io/ollama/mod.rs:916; src/okf/fetcher.rs:67,164,226) and total the worst case (37.5s backoff + per-attempt client timeout each). Ranked hypotheses, each falsifiable:\n   H1 (prime): a refused/reset path now burns the default-policy budget in a loop or in many tests — PREDICTION: the log's hung test is a retry-driver consumer (retry/ollama/gemini/fetcher) and its last output is a connect error, not a test assertion.\n   H2: per-attempt timeout multiplier — the hung test points a production client (300s Ollama / 60s Gemini / 30s OKF timeout) at a server that accepts then resets after a wait — PREDICTION: log shows the same test's attempts spaced by the client timeout, and the error is a timeout/reset, not refused.\n   H3: closed_port() race — a \"closed\" port got re-bound by another test's listener (e.g. the hang-test listener that accepts and never answers for 3600s), so the client waits out full timeouts — PREDICTION: log shows a test talking to an unexpected server / timing out where a refused connect was expected.\n   H4: the hang is NOT in 1804258's retry change — a test that failed fast at 1261afe now passes and proceeds into a blocking path, or a Windows-runner environment difference (DNS/proxy) stalls a test — PREDICTION: the hung test is outside retry.rs and its last output is unrelated to connect errors; then fix what the log names and re-rank.\n   H5: harness-level stall (child process waiting on stdin, e.g. git/ssh prompting; a lock held across a panic) — PREDICTION: log shows the runner idle with no test output for a long stretch before the timeout, and no single test is identifiable.\n   Show the ranked list to John before testing H2-H5 (he may re-rank from knowledge of the runner); do not block on his reply — proceed with H1 first if he is AFK.\n3. (423.3 + 423.8) Fix at the seam the log implicates. If H1/H2 wins: bound the budget — preferred shape is a deadline/test-policy split so production keeps the 5-attempt resilience while tests never burn it (e.g. drive the refused-path tests with fast_policy, or add a total-deadline to RetryPolicy and use a short one under #[cfg(test)]); narrow the fallback ONLY if the log shows reset/aborted (not refused) is the trigger. Do NOT weaken the refused test's assertion (attempts == budget must still hold) and do NOT raise the 60-min CI timeout to mask the hang. Regression test at seam 1 (423.8): a test driving post_with_retry with the DEFAULT policy against a closed port, asserting it finishes within a bounded wall-clock (30s backoff + margin) — it must FAIL if the budget ever exceeds the bound again.\n4. (423.3 cont.) Verify: Linux `cargo test --all-targets` green at 1891/0/13; `cargo test --test validate_task_list` green; fix PR's Windows CI green (Test step completes, 0 failed). Branch: ranger-helix-windows-hang (or reuse ranger-helix-windows-tests if John prefers); PR against PreRelese; merge only on John's tap AND green Windows CI.\n5. (423.4) Watch the merged tip: on green Windows CI on 278c00c's successor, close 418.6 (correct the task 413/M25 note — mark M25 landed, keep the done-date honest) and mark 418 done. NOTE: 418 stays OPEN until Windows CI is green on a merged tip; 418.6 closes when 423 lands.\n6. (423.9, contingency) If the log stays unreachable: bisect 1804258 on Windows CI — first a single-file revert of the retry.rs fallback (one PR, cheapest decisive step: green CI proves retry.rs, red CI eliminates it), then per-file reverts only if needed; alternatively a temporary CI run with `cargo test -- --test-threads=1` under a per-binary `timeout` so the stall order surfaces. Do NOT guess-and-ship a fix without either the log or a green bisect step.\n\nTEST SEAMS (crew-seams; highest first):\n- Seam 1 — src/io/retry.rs public surface (is_retryable_reqwest_error, retry_with_backoff, RetryPolicy): the classification/budget fix and its regression test live here; the M24 post_with_retry harness already tests at this seam.\n- Seam 2 — the LLM-client call sites (call_ollama_tools, call_gemini tool loop, OkfFetcher fetch_manifest/fetch_knowledge/health_check): only if the fix lives at a call site (e.g. test-policy injection).\n- Seam 3 — CI itself (.github/workflows/ci.yml Test step): the acceptance seam for the hang. No timeout change unless John directs it.\n\nALTERNATIVES CONSIDERED (and rejected):\n- Raise the CI job timeout 60 -> 120 min: masks the hang, burns runner minutes, and a hung test is broken, not slow. Rejected.\n- Revert all of 1804258 / PR #92: reopens all 22 Windows failures and loses the M25 work; the single-file retry.rs revert in 423.9 is the surgical version of this and is kept as the contingency. Rejected as the primary move.\n- #[cfg(windows)]-gate the refused test or the fallback: re-hides the platform difference instead of fixing the budget; the fallback is correct production behaviour (a refused Ollama SHOULD retry) — the defect is the budget in tests, not the classification. Rejected.\n\nRISKS / OPEN POINTS: the Windows job log is the single piece of evidence that decides H1 vs H4, and only John (authed gh) can pull it; if he cannot, the bisect in 423.9 costs one CI run per step (~6-60 min each). The 30s regression test in 423.8 is slow by design — that is the contract it locks. No PR, push, or merge in this task: opening/merging stays John's tap.\n\nUPDATE 2026-12-01 (Quartermaster nightly run, tip 8349e44): FAILURE MODE CHANGED - the timeout is gone. Five consecutive Windows runs since 278c00c now FAIL FAST at the Test step (~7-11 min, exit code 1), not the 60-min timeout: run 46460820170 (4dcb895, Nov 30 16:20 UTC, ~7 min), 46551588488 (bab1fd6, 01:13 UTC, ~11 min), 46554319796 (a7ee5fd, 01:33 UTC, ~11 min), 46554861305 (555961c on branch ranger-helix-gmail-oauth-fix, 01:37 UTC, ~7 min), 46574953718 (8349e44 merged tip, Dec 1 04:19 UTC, 10m33s; Gmail 'Run failed' mail 2026-11-30 23:30 EST). fmt/clippy pass on Windows in all five; ubuntu passes. The Nov 30 retry.rs hang hypothesis (H1) is now DOUBTFUL: a hang would still hit the 60-min job timeout, and the failure is a fast exit-1. The 278c00c cancellation looks like a one-off (or a hang PR #93/#94 turned into a fast failure). The Nov 30 Surveyor plan's phases still stand structurally, but H1-H5 must be RE-RANKED against a fast failure, not a hang - and the decisive evidence is still the Windows job log, still UNRETRIEVABLE from the sandbox (re-verified 2026-12-01: log-download API 403 'Must have admin rights to Repository', gh CLI unauthenticated, GitHub MCP connector has no Actions tools; check-run annotations carry only the Node.js 20 deprecation + exit code 1). RULED OUT 2026-12-01: PR #93/#94 new tests show no obvious Windows-hostile pattern on code inspection - 12 new lib tests (5 upload endpoint + 1 sanitize in web_server/mod.rs, 5 gmail_oauth probe + 1 classifier in session.rs) use std::env::temp_dir()/runtime_dir(), no hard-coded /tmp, no sleep/symlink/spawn/stdin waits. Linux is green on the new tip (cargo test --all-targets 1914/0/12 + doctests 1/0/1 = 1915/0/13, up from the 1891/0/13 baseline by exactly the 12 new tests counted in both lib and main binaries; cargo check has the 3 known unused-dep warnings (task 371, filed Nov 18, still pending)). NEXT: Surveyor re-dispatched 2026-12-01 to re-rank H1-H5 for a fast failure and revise the plan (log pull via John's authed gh still the decisive step; if unreachable, bisect per 423.9 - single-file retry.rs revert first - now tests a FAILURE, not a hang).\n\nREVISED PLAN 2026-12-01 (Surveyor re-rank for the FAST-FAILURE mode; supersedes the Nov 30 ranking above, which is kept as history).\n\nWHAT CHANGED: five consecutive Windows runs since 278c00c FAIL FAST at the Test step (~7-11 min, exit code 1) instead of hitting the 60-min timeout: run 46460820170 (4dcb895, Nov 30 16:20 UTC, ~7 min), 46551588488 (bab1fd6, 01:13 UTC, ~11 min), 46554319796 (a7ee5fd, 01:33 UTC, ~11 min), 46554861305 (555961c on branch ranger-helix-gmail-oauth-fix, 01:37 UTC, ~7 min), 46574953718 (8349e44 merged tip, Dec 1 04:19 UTC, 10m33s; Gmail \"Run failed\" mail 2026-11-30 23:30 EST). fmt and clippy pass on Windows in all five; ubuntu-latest passes. Linux on 8349e44 is GREEN: cargo test --all-targets 1914/0/12 + doctests 1/0/1 = 1915/0/13 (baseline was 1891/0/13; +24 is exactly the 12 new PR #93/#94 tests counted in both the lib and main binaries). So the suite now RUNS TO COMPLETION on Windows and reports failures - the failure is a deterministic assertion failure (or a fast panic), not a stall.\n\nCONSEQUENCE FOR THE OLD RANKING: every Nov 30 hypothesis predicts a hang (60-min timeout). A hang cannot produce a 7-minute exit-1. Old H1 (retry budget burn), H2 (per-attempt timeout multiplier), H3 (closed_port race), H4 (passes-then-proceeds into a blocking path) and H5 (harness stall) are all DEMOTED - they explain 278c00c only. The 278c00c cancellation is now treated as a one-off (best fit: a flaky race - old H3 - or a runner flake), not the current failure mode. Do NOT build the old H1 fix (retry-budget bound) as the prime repair: it fixes a hang that is no longer observed, and the bounded-budget regression test in 423.8 becomes insurance, not the acceptance proof.\n\nCORRECTION TO A NOV 30 ASSUMPTION (matters for the re-rank): the \"known 22\" was a LIB-only list (by construction: lib code at 1261afe == lib code at the branch base; plus John's local Windows `cargo test --lib` run). The CI failing list at 1261afe was NEVER actually seen - the Windows job log was never retrievable. `cargo test --all-targets` also runs bin targets and the tests/ integration targets (evals, okf_v1_self_fetch, planner, reflection, runtime, ssh_integration, unix_socket, validate_task_list). None of those were enumerated in the 22. A failure in a non-lib target is therefore a live candidate that PR #92 never addressed.\n\nRE-RANKED HYPOTHESES (fast failure; each with its log signature - the log names the winner):\n\nH1 (NEW PRIME): the retry.rs fallback never fires on Windows - `retry_connect_refused_is_retried_to_exhaustion` (src/io/retry.rs:650) still fails with attempts == 1. Why: the fallback (1804258) walks the reqwest error's `.source()` chain for a std::io::Error of kind Refused/Reset/Aborted. On Linux the test passes via `is_connect()`, so the fallback path is exercised ONLY on Windows - it has never been verified to fire anywhere. If hyper-util's Windows error chain does not surface a downcastable std::io::Error (different wrapping, or the refused error surfaces as a different kind), attempts stays 1 and the test fails fast with \"connect failure must be retried to the budget, got 1\". This is also the only 1804258 production fix whose correctness depends on unobserved Windows runtime behaviour; the other three (audit eq_ignore_ascii_case, draft/evaluator has_root, browser home_dir USERPROFILE fallback) are pure string/path logic. LOG SIGNATURE: `retry_connect_refused_is_retried_to_exhaustion ... FAILED` / \"connect failure must be retried to the budget, got 1\". VARIANT H1b (same test, different mechanism): `closed_port()` (retry.rs:641) binds a port then DROPS the listener, so the port can be re-bound by another test's listener before the connect; if the squatter accepts and never answers, the client (no_proxy_client sets no request timeout) waits - but that produces a HANG, not a fast fail, so H1b does NOT explain the current mode; it stays a flake explanation for 278c00c only. Note the test also asserts elapsed < 5s, so any slowness in the refused path fails it fast rather than hanging it.\n\nH2: the live-SSH integration test fails on Windows - `ssh_exec_authorized_key_works_and_policy_blocks` (tests/ssh_integration.rs:98). Why: it was never in the known 22 (lib-only), never gated, never observed on Windows. It shells out to the system `ssh`/`ssh-keygen` (present on windows-latest) and drives the russh server; Windows-specific risks: `ssh_args` passes `-o UserKnownHostsFile=/dev/null` (Windows OpenSSH's handling of the /dev/null path is unverified - it may reject it where Unix accepts it); the server-side exec goes through run_shell, which uses `cmd /C` on Windows (src/tools/shell_tool.rs build_shell_command), and the test asserts stdout contains \"[exit: code 0]\" and \"blocked by security policy\"; step 3 asserts stderr contains \"Permission denied\". Any one of those behaving differently on Windows fails the test fast. `wait_for_port` panics after 10s if the server never comes up, so a bind failure is also a FAST failure, not a hang. LOG SIGNATURE: `ssh_exec_authorized_key_works_and_policy_blocks ... FAILED` / \"ssh exec failed\" / \"SSH test server never came up\" / \"denylist did not fire over SSH\".\n\nH3: another PR #92 production/test fix still fails on Windows. Candidates in order: (a) git `push_branch_pushes_only_the_self_improve_branch_to_origin` (src/self_improve/git.rs) - the autocrlf=false fixture is set after `git init`, but the test does a real commit + push to a local remote on Windows git, where CRLF handling, file modes, or the runner's global git config can still differ; (b) cpu `nightly_maintenance_routine_cleans_old_logs` - set_times with a write handle should work, but Windows file-time granularity/locking is unverified; (c) browser `profile_dir_expands_home` - home_dir() falls back to USERPROFILE, which IS set on the runner, so this is the least likely of the three. LOG SIGNATURE: the named test FAILED with its assertion text.\n\nH4: a PR #93/#94 new test fails fast on Windows despite looking clean. Upload tests (src/io/web_server/mod.rs:3740-3860) hold test_env_lock and use distinct temp dirs, so the obvious races are handled - remaining Windows risks are file-locking ones: `remove_dir_all` in file_upload_test_env failing because a handle is still open, or the 10 MB oversize body behaving differently under Windows temp cleanup. gmail_oauth tests (src/io/browser/session.rs:1534-1637) hold the same lock and use a fake driver + stubbed MCP, except `gmail_oauth_check_timeout_names_reauth_needed` which writes a FIXED-NAME token file into the shared temp dir (helix-gmail-oauth-check-test-token.json) - it overwrites, so a stale file from an earlier run would not break it; low. The pure-function new tests (sanitize_upload_filename, token_expiry_note, classifier) cannot fail on Windows. LOG SIGNATURE: `file_upload_*` / `gmail_oauth_*` FAILED.\n\nH5: a gated test whose gate is wrong, or a lib test outside the 22 with a Windows-hostile assumption. Verified by construction in this re-rank: all 16 gates in 1804258 are `#[cfg(unix)]` on the test fns themselves (executor.rs 10, chat_command/mod.rs 2, web_server/mod.rs 3, network_discovery.rs 1) - no missed gate found in the diff. But John's local Windows lib run (892 passed / 22 failed / 6 ignored) does not add up to the lib total (928), so the local run and the CI run may not have executed the same test set (env differences, e.g. HOME set locally). A test that only fails under CI's env is still possible. LOG SIGNATURE: any test name outside H1-H4.\n\nH6 (DEMOTED, kept for the record): the Nov 30 hang hypotheses (old H1-H5: retry budget burn, per-attempt timeout multiplier, closed_port race, passes-then-proceeds hang, harness stall). They predict a 60-min cancellation; the current mode contradicts them. Do not build against them. The 423.8 bounded-budget regression test is retained as cheap insurance against the hang recurring, not as the fix for this failure.\n\nFEEDBACK LOOP (revised): authoritative loop is unchanged in shape, changed in its red signal - a fix PR against PreRelese (John's tap to open) runs check (windows-latest); RED now = Test step exits 1 in ~7-11 min (fast failure), GREEN = Test step completes with 0 failed. The merged-tip run after John's merge is the confirmation. Sandbox proxy is Linux `cargo test --all-targets` (green at 1915/0/13 on 8349e44) - a green proxy proves NOTHING about Windows; it only proves the failure is platform-specific. Say so in every report; never claim the proxy as fix verification. The unrelated cargo check warnings (3 unused deps: pulldown-cmark, tower-http, tracing-subscriber) belong to task 371 (pending, low) - they do not fail `cargo test` and are not part of this failure. (There is no task 423; do not cite it.)\n\nPHASES (revised; dependency order):\n1. (423.1) Pull the Windows job log for the LATEST fast-failure run - run 46574953718 on merged tip 8349e44 (`gh run view 46574953718 --log`, John's authed session; sandbox gh is unauthenticated, log-download API returns 403). Read the failing-test list from the summary and name the failing test(s) with the first failure line quoted. Acceptance: the failing test is named and matched to H1-H5 above, or the log is declared unreachable and 423.9 starts. The old 278c00c timeout log (run 46340142532) is now stale evidence - do not chase it first.\n2. (423.2) Confirm the winning hypothesis against the log (Ranger verifies, does not guess): if H1, note the chain-shape question cannot be reproduced on Linux (Linux takes is_connect()) - the fix must be verified by the Windows CI run itself, so prefer a fix whose correctness does not depend on the chain shape (see 423.3); if H2, check Windows OpenSSH behaviour (UserKnownHostsFile=/dev/null handling) from docs/runner-image notes first; if H3/H4, the named test's assertion points at the fix. Show the match to John before building H2-H5 fixes; proceed with H1 first if he is AFK.\n3. (423.3 + 423.8) Fix at the seam the log implicates. If H1 wins: the robust fix is NOT to tweak the fallback's kind list blind - it is to make the retry expectation independent of the chain shape, e.g. assert on the observable behaviour the fallback exists for (a refused connect IS retried - drive the test through a seam where the classification is injectable, or classify refused at the reqwest level with a connect probe that does not depend on downcasting). If the log shows the fallback fires but attempts are wrong (e.g. 5 not 3), the fix is in the policy, not the classifier. If H2 wins: fix the ssh test's Windows-hostile piece (e.g. UserKnownHostsFile NUL on Windows, or cfg-gate the live-SSH test to Unix with a documented reason if live SSH on the Windows runner is not supportable - gating is acceptable HERE because the test needs a system ssh client, unlike the retry case where gating would hide a production behaviour). If H3/H4 wins: fix what the log names. Do NOT weaken any test's assertion to get green; do NOT raise the 60-min CI timeout (irrelevant to a fast failure). Regression tests: 423.8 keeps the bounded wall-clock test (insurance vs the hang); the REAL regression proof for H1 is the Windows CI run on the fix PR, because the fallback only fires on Windows and no Linux test can exercise it. Verify: Linux `cargo test --all-targets` green at 1915/0/13; `cargo test --test validate_task_list` green; fix PR's Windows CI green. Branch: ranger-helix-windows-fastfail (fresh branch - do not reuse ranger-helix-windows-tests, whose history is the timeout story); PR against PreRelese; merge only on John's tap AND green Windows CI.\n4. (423.4) Watch the merged tip: on green Windows CI on 8349e44's successor, close 418.6 (correct the task 413/M25 note - mark M25 landed, keep the done-date honest) and mark 418 done. 418 stays OPEN until Windows CI is green on a merged tip.\n5. (423.9, contingency - REORDERED for a fast failure) If the log stays unreachable, bisect BY TARGET, not by file: the single-file retry.rs revert is now a WEAK discriminator and goes LAST - for a fast failure it cannot discriminate (if the fallback never fired, reverting it changes nothing and the test fails either way; if the fallback works, reverting re-breaks it - red in both cases, so the step proves nothing). Order instead: (a) one PR that temporarily splits the CI Test step into `cargo test --lib` only - a green lib run proves the failure is in a bin/integration target (H2), a red one proves it is in lib (H1/H3/H4); (b) if lib: narrow with `cargo test --lib <module>` filters (io::retry first, then the H3 modules), one CI run per filter; if non-lib: run each `--test <target>` (ssh_integration first), one per CI run; (c) only after the failing test is named by a bisect step, revert-or-fix that single piece. A `--test-threads=1` run is NOT useful for a fast failure (it orders output for hangs; a fast failure already prints its failing names in the summary). Do NOT guess-and-ship a fix without either the log or a green bisect step. Each bisect step costs one CI run (~7-11 min now, not 60).\n\nTEST SEAMS (revised):\n- Seam 1 - src/io/retry.rs public surface (only if H1 wins; note the seam is unverifiable in the sandbox - Windows CI is the test).\n- Seam 2 - tests/ssh_integration.rs + src/tools/shell_tool.rs build_shell_command (if H2 wins; the ssh test's Windows-hostile arg).\n- Seam 3 - the H3/H4 test modules (src/self_improve/git.rs, src/cpu/mod.rs, src/io/web_server/mod.rs, src/io/browser/session.rs).\n- Seam 4 - CI itself (.github/workflows/ci.yml Test step): the acceptance seam. No timeout change.\n\nALTERNATIVES CONSIDERED (revised; Nov 30 alternatives above still stand):\n- Bisect by per-file revert first (old 423.9 order): rejected for a fast failure - ambiguous as shown above; the target-split bisect discriminates in one run where a revert cannot.\n- Gate the retry test or the ssh test to Unix pre-emptively: rejected - gating before the log names the test hides the failure instead of fixing it. Gating the ssh test becomes acceptable ONLY if the log proves H2 and live SSH on the runner is unsupportable.\n- Build the old H1 retry-budget bound as the prime repair: rejected - it fixes a hang that is no longer observed; the 423.8 test keeps the bound as insurance only.\n\nRISKS / OPEN POINTS (revised): the log is still the single decisive evidence and only John (authed gh) can pull it; without it the target-split bisect costs one ~7-11 min CI run per step. The H1 fix cannot be verified in the Linux sandbox by construction - its acceptance is the Windows CI run, so the fix PR must be minimal and reviewable. The 278c00c timeout is unexplained (best fit: one-off closed_port race or runner flake) - if a hang recurs after the fast failure is fixed, reopen the Nov 30 ranking rather than re-litigating it now. No PR, push, or merge in this task: opening/merging stays John's tap.\n",
       "id": 423,
       "priority": "high",
-      "status": "pending",
+      "status": "done",
       "subtasks": [
         {
           "dependencies": [],
           "details": "Pull via authed gh (John's session - sandbox gh is unauthenticated, log-download API returns 403): `gh run view 46574953718 --log`. Read the failing-test list from the summary and name the failing test(s) with the first failure line quoted, matched to H1-H5 in the REVISED PLAN 2026-12-01. If the log cannot be pulled, declare it unreachable and start 423.9 - do not guess from code alone. The old 278c00c timeout log (run 46340142532) is stale evidence; do not chase it first.",
           "id": "423.1",
-          "status": "pending",
+          "status": "done",
           "title": "Pull the Windows job log for the LATEST fast-failure run (47452141111, tip b0a8141) via authed gh and name the failing test(s)"
         },
         {
           "dependencies": ["423.1"],
           "details": "Re-ranked hypotheses H1-H5 (see REVISED PLAN in task details). H1 prime: the 1804258 fallback walks the reqwest error source chain for a downcastable std::io::Error - on Linux the test passes via is_connect(), so the fallback is exercised ONLY on Windows and has never been verified to fire anywhere. H2: tests/ssh_integration.rs live-SSH test (never in the lib-only known 22; UserKnownHostsFile=/dev/null arg unverified on Windows OpenSSH). Code work can start before the log lands; the log decides which hypothesis wins. Show the match to John before building H2-H5 fixes; proceed with H1 first if he is AFK.",
           "id": "423.2",
-          "status": "pending",
+          "status": "done",
           "title": "Confirm the winning hypothesis against the log: H1 retry.rs fallback never fires on Windows, or H2 live-SSH integration test (then H3/H4)"
         },
         {
           "dependencies": ["423.2"],
           "details": "Fix at the seam the log implicates (see REVISED PLAN). If H1 wins: make the retry expectation independent of the error-chain shape - do NOT tweak the fallback's kind list blind. If H2 wins: fix the ssh test's Windows-hostile piece (e.g. UserKnownHostsFile NUL on Windows) or cfg-gate the live-SSH test to Unix with a documented reason if live SSH on the runner is unsupportable. Do NOT weaken any test's assertion; do NOT raise the 60-min CI timeout (irrelevant to a fast failure). Branch ranger-helix-windows-fastfail (fresh - do not reuse ranger-helix-windows-tests); PR against PreRelese; merge only on John's tap AND green Windows CI.",
           "id": "423.3",
-          "status": "pending",
+          "status": "done",
           "title": "Fix the fast failure and verify: Windows CI green on the fix PR, Linux suite still 1915/0/13"
         },
         {
           "dependencies": ["423.3"],
           "details": "Watch Windows CI on the merged tip; on green, close 418.6 (correct the task 413/M25 note — mark M25 landed, keep the done-date honest) and mark 418 done. 418 stays open until Windows CI is green on a merged tip.",
           "id": "423.4",
-          "status": "pending",
+          "status": "done",
           "title": "Watch Windows CI on the merged tip; on green, close 418.6 (task 413 note) and mark 418 done"
         },
         {
           "dependencies": ["423.3"],
           "details": "The failing test must be named from the Windows job log (423.1) or from a target-split bisect step (423.9) - never guessed from code alone. No test assertion weakened to get green; the H1 fix must not depend on an unverified Windows error-chain shape.",
           "id": "423.5",
-          "status": "pending",
+          "status": "done",
           "title": "Error checking: the failing-test identification is evidence-based (job log or target-split bisect), not guessed; no test weakened to get green"
         },
         {
           "dependencies": ["423.3"],
           "details": "Windows CI Test step (cargo test --all-targets) completes with 0 failed on the fix PR and on the merged tip. Linux cargo test --all-targets stays green at the 1915/0/13 baseline (all-targets 1914/0/12 + doctests 1/0/1). A green Linux proxy proves nothing about Windows - say so in the report.",
           "id": "423.6",
-          "status": "pending",
+          "status": "done",
           "title": "Cargo test coverage: Windows CI Test step completes with 0 failed; Linux full suite green at 1915/0/13"
         },
         {
           "dependencies": ["423.3"],
           "details": "Record the failing test, the Windows-specific cause (e.g. error-chain shape, OpenSSH arg), and the fix in a code comment at the seam and in the task notes. Note explicitly that the 278c00c timeout was a different, one-off failure mode, and that the fallback (if H1) is only exercisable on Windows CI.",
           "id": "423.7",
-          "status": "pending",
+          "status": "done",
           "title": "Documentation: record the fast-failure cause and the fix in code comments / task notes"
         },
         {
           "dependencies": ["423.2"],
           "details": "Kept from the Nov 30 plan as INSURANCE against the 278c00c hang recurring, not as the fix for the current fast failure: a test driving post_with_retry with the DEFAULT policy against a closed port, asserting it finishes within a bounded wall-clock (30s backoff + margin) - it must FAIL if the budget ever exceeds the bound again. The REAL regression proof for H1 is the Windows CI run on the fix PR, because the fallback only fires on Windows and no Linux test can exercise it.",
           "id": "423.8",
-          "status": "pending",
+          "status": "done",
           "title": "Regression test: refused-connect through the DEFAULT policy finishes within a bounded wall-clock (seam: src/io/retry.rs public driver) - now insurance vs the hang, not the prime fix"
         },
         {
           "dependencies": ["423.1"],
           "details": "REORDERED 2026-12-01 for a fast failure. The single-file retry.rs revert is now a WEAK discriminator and goes LAST: for a fast failure it cannot discriminate (if the fallback never fired, reverting it changes nothing and the test fails either way; if the fallback works, reverting re-breaks it - red in both cases). Order instead: (a) one PR temporarily splitting the CI Test step into `cargo test --lib` only - green proves the failure is in a bin/integration target (H2), red proves it is in lib (H1/H3/H4); (b) if lib, narrow with `cargo test --lib <module>` filters (io::retry first, then the H3 modules), one CI run per filter; if non-lib, run each `--test <target>` (ssh_integration first), one per CI run; (c) only after the failing test is named, revert-or-fix that single piece. A `--test-threads=1` run is NOT useful for a fast failure (it orders output for hangs; a fast failure already prints its failing names in the summary). Do NOT guess-and-ship a fix without either the log or a green bisect step. Each step costs one CI run (~7-11 min).",
           "id": "423.9",
-          "status": "pending",
+          "status": "done",
           "title": "Contingency - log unreachable: bisect BY TARGET on Windows CI (lib first, then per-target), retry.rs single-file revert LAST"
         },
         {
@@ -11080,7 +11080,7 @@
             "430.4"
           ],
           "id": "430.5",
-          "status": "pending",
+          "status": "done",
           "title": "Live R630 drill (Johns step): speak a reply from two different backends, confirm distinct voices by ear"
         },
         {
@@ -11112,7 +11112,7 @@
             "430.4"
           ],
           "id": "430.9",
-          "status": "pending",
+          "status": "deferred",
           "title": "Voice cloning feasibility (later phase, research only): check whether audiocpp_server / supertonic-tts supports speaker cloning or reference-audio voices at all, what samples and server changes it would need; no build until the research says the engine supports it - do not promise cloning"
         }
       ],
@@ -11257,7 +11257,7 @@
       "details": "Survey (Surveyor 1, Dec 6 02:46 EST, main checkout ~/workspace/bot-repo, base 49d2990). 1. Logger: src/network_capture.rs:1-35 - one hourly capture, reduced to counts (pkts, retransmissions, resets, dupacks, out-of-order), appended to <runtime>/logs/network_capture.log by append_capture_line; the doc says the file is what the loops read_log can read back as logs/network_capture.log for the nightly report - so the intended read path exists, the prompt just never names it. 2. Routine: network-capture-log seeded in src/cron/registry.rs:308-318, hourly; routine_network_capture_log (src/cpu/mod.rs:540) runs run_capture_cycle in-process, fail-soft. 3. Prompt: the 05:00 cron file line 18 states the false premise (continuous monitor, 50-packet captures every 60s) and line 24 is the envelope text with the same wording and no file path. 4. The prompt text is duplicated as literals in two tests (src/chat_command/envelope.rs:564, src/persona.rs:739 - task 390) - those tests lock the OLD text and must be updated with the corrected prompt. 5. Fix direction: rewrite the 05:00 cron prompt to name logs/network_capture.log and the true hourly cadence (and what each line holds), make the report read that file via read_log instead of hunting the filesystem, and update the two task-390 test literals to the corrected prompt.",
       "id": 433,
       "priority": "high",
-      "status": "pending",
+      "status": "done",
       "subtasks": [
         {
           "dependencies": [],
@@ -11270,7 +11270,7 @@
             "433.1"
           ],
           "id": "433.2",
-          "status": "pending",
+          "status": "done",
           "title": "Fix the dispatch prompt: rewrite the 05:00 cron prompt (hourly cadence, named file logs/network_capture.log, what each summary line holds) and update the two task-390 test literals (envelope.rs, persona.rs) to the corrected prompt"
         },
         {
@@ -11278,7 +11278,7 @@
             "433.2"
           ],
           "id": "433.3",
-          "status": "pending",
+          "status": "done",
           "title": "Build: the nightly report reads logs/network_capture.log via read_log (last 24 hourly lines); a missing or empty log yields a clear no-capture-data line, never a filesystem hunt"
         },
         {
@@ -11286,7 +11286,7 @@
             "433.3"
           ],
           "id": "433.4",
-          "status": "pending",
+          "status": "done",
           "title": "Live verification (next 05:00 run after merge and pull): the morning report is grounded in real capture lines with no inconclusive verdict; Johns step is just reading the morning report"
         },
         {
@@ -11294,7 +11294,7 @@
             "433.3"
           ],
           "id": "433.5",
-          "status": "pending",
+          "status": "done",
           "title": "Error checking: missing/empty/stale capture log is reported as no data (never fabricated), malformed lines are skipped with a count, never fatal"
         },
         {
@@ -11302,7 +11302,7 @@
             "433.3"
           ],
           "id": "433.6",
-          "status": "pending",
+          "status": "done",
           "title": "Cargo test coverage: unit tests for the prompt text (names the file and the hourly cadence) and the report reader (empty log, missing log, 24h of lines, malformed line skipped)"
         },
         {
@@ -11310,7 +11310,7 @@
             "433.3"
           ],
           "id": "433.7",
-          "status": "pending",
+          "status": "done",
           "title": "Documentation: the capture pipeline (hourly logger, single file, read_log path for the report) recorded in code comments (network_capture.rs, cron registry seed)"
         }
       ],
@@ -11488,7 +11488,7 @@
       "id": 437,
       "title": "llama-server backend for the ASUS desktop (OpenAI-compat protocol in Helix, MoE expert cache, replace Ollama after live proof)",
       "description": "John (Dec 6) asked to spec llama.cpp llama-server for the local backends and evaluate replacing Ollama entirely for more control. ASUS desktop (.196, RTX 3060 12GB + 63GB RAM) runs Ollama gemma4:e4b as the desktop backend (unreliable). llama.cpp 1.0 MoE expert cache lets a 26B-class MoE use RAM+VRAM properly; Ollama does not expose the cache. Plan: teach Helix an OpenAI-compatible backend protocol, run llama-server alongside Ollama on the ASUS, prove it live, then flip the desktop entry and retire Ollama there. Rollback is a config flip back.",
-      "status": "in_progress",
+      "status": "done",
       "dependencies": [],
       "priority": "medium",
       "details": "SURVEY (Surveyor 1, Dec 6). 1. PROTOCOL FINDING - NOT a drop-in swap, and a discrepancy with Johns recollection: Helix does NOT talk to Ollama via the OpenAI-compatible API. It uses Ollamas NATIVE API everywhere: POST /api/chat (src/io/ollama/mod.rs:934, src/io/ollama/llm_impl.rs:87,140), POST /api/generate (llm_impl.rs:64, keepalive.rs:95,201), GET /api/tags health+model probe with 60s cache (mod.rs:211), POST /api/embed (src/memory/vector.rs:128, .149 box - task 438). The only /v1 string in src is a diagnostic probe in src/bin/test_ollama.rs:59. So llama-server needs a real but contained code change: a second protocol path, not an endpoint string edit. 2. CODE CHANGE INVENTORY. Config: [[ollama]] entries are name/url/model tuples parsed at src/main.rs:218; add optional kind = ollama|openai (default ollama, back-compat) plus optional api_key, keeping entry names server/desktop so the ladder, web picker, routines and chat-command envelope are untouched. Thread kind through main.rs listener spawn (health probe + keepalive conditional), tools/subagent_tool.rs OllamaEndpoint + pick_healthy_backend probe, and persona.rs (inherits via endpoint). OpenAI path: POST /v1/chat/completions; non-stream response at choices[0].message (vs Ollama message); streaming is SSE data: lines ending data: [DONE] with choices[0].delta.content (vs NDJSON message.content + done flag, mod.rs parse_stream_line/read_streaming_response); tool_calls function.arguments is a JSON STRING on the OpenAI wire (Ollama sends an object) - parse on receipt, re-serialize when echoing history; usage is usage.prompt_tokens/completion_tokens (vs prompt_eval_count/eval_count in router/spend.rs parse_ollama_usage; streaming needs stream_options include_usage); probe is GET /health and/or /v1/models (vs /api/tags); drop the keep_alive field; generate() maps to a single-user-message chat completion. Keepalive/preload (io/ollama/keepalive.rs, spawned per backend in main.rs): skip for kind=openai - llama-server holds the model resident itself (sleep-idle disabled), so the heartbeat has nothing to do. Timeouts unchanged (300s chat ceiling already fits). 3. MODEL SHORTLIST for ASUS (no-Chinese rule; sizes verified Dec 6 from HF listings, decimal GB). PRIMARY: Gemma 4 26B-A4B-it MoE (25.2-26B total, 3.8B active, 256K ctx, Google/Apache 2.0) Q8_0 26.9GB (unsloth) or UD-Q4_K_M 16.9GB - experts in RAM via --cpu-moe, hot experts cached in VRAM; comfortable in 63GB RAM and a large quality step over e4b. FALLBACK dense: Gemma 4 12B Q4_K_M 7.12GB fits the 12GB card outright at 32K ctx (~8.9GB total). Gemma 4 31B dense Q4_K_M 18.3-19.6GB fits split but decodes slow (dense, RAM-bandwidth bound). STRETCH, not recommended as primary: gpt-oss-120b - every quant is 62.60-63.39GB because experts stay MXFP4 (117B/5.1B active, 128K); --cpu-moe all-experts-in-RAM does not fit beside Windows (63GB RAM minus 8-12GB Windows/desktop leaves ~51-55GB); only a tuned partial --n-cpu-moe split is marginal, and the expert cache duplicates host experts into VRAM (speed, not RAM savings). Mistral Small 4 119B IQ3_XXS 49.64GB is the lighter 119B-class option if John wants that class later. Gemma 4 tool calling: native, but llama.cpp parsing was broken at launch (Apr 2026) and Google issued a corrected template Jul 2026 - use --jinja on a current build and live-test tool calls before trusting the agent loop. 4. ASUS DEPLOYMENT (Johns steps). Prebuilt Windows CUDA zip + matching cudart zip from ggml-org/llama.cpp releases (win-cuda-13.5-x64 needs driver 580+, else win-cuda-12.4-x64; extract both to one folder; no CUDA Toolkit, no Python). Pin one build number and record it; nightlies move fast. Model GGUF downloaded once from HF (llama-server -hf can fetch, or manual file in a models dir); do NOT rely on reusing Ollama blobs (some Ollama GGUFs, incl Gemma-class/MoE layouts, do not load in stock llama.cpp). Suggested start flags for 26B Q8: --host 0.0.0.0 --port 8080 --api-key <key> -ngl all --cpu-moe --moe-cache-mib 4096 --moe-cache-cpu-share 0.5 -c 32768 -np 1 -fa on --jinja, sleep-idle disabled. Hand-tune without the Python tuner: try cache 4096 vs 6144 MiB (leave VRAM for non-expert weights, KV, compute buffers, Windows display) and cpu-share 0 / 0.5 / 0.8, keep the fastest stable pair (3060 measurements elsewhere: tuned cache+share ~1.48x over no-cache; cache alone ~nothing). PR #30449 Windows pinned-memory cap is merged (Oct 16) - any current build includes it. Persistence: Task Scheduler at logon or NSSM service wrapper; Windows Firewall allow the port on LAN only. Router mode (--models-preset INI, --models-max 1) only if John wants a second model (e.g. 12B) behind the same port; single-model mode is simpler and enough for one backend. 5. REPLACE VS ALONGSIDE, ASUS: ADOPT alongside first, REPLACE after proof. Ollama today gives model pull/store, on-demand load/evict, keepalive semantics and zero flag tuning. llama-server gives flag-level control (expert cache, FP8 KV -ctk/-ctv f8_e4m3, ctx, slots, sampler presets), router multi-model, and the bigger model. Costs: John manages GGUF files, presets and a pinned build; updates are manual zip swaps. Migration: install beside Ollama on a different port, point a temporary Helix entry at it, drill (437.5), then flip the desktop entry kind/url/model and stop Ollama on the ASUS. Rollback: flip the entry back; Ollama and its models stay installed until the drill passes. 6. ALTERNATIVES CONSIDERED. Strata: skip (Qwen-oriented, John passed Oct). llama-swap proxy: skip, router mode covers it without another moving part. Staying on Ollama with a bigger pulled model: no expert cache, and Ollama Gemma 4 support has had reliability reports - does not use the 64GB. Proving the new OpenAI client against Ollamas own /v1 endpoint before llama-server exists: viable de-risk step inside 437.3 testing, noted for Ranger. 7. RISKS: Gemma 4 tool-call template parsing on the pinned build (live-test gate); VRAM sizing with Windows display + cache (start conservative); LAN exposure of an unauthenticated inference port if --api-key is skipped (do not skip it); nightly-build regressions (pin + record build). IMPLEMENTATION (Code Ranger 1, Dec 6, branch ranger-helix-llama-437): code half built per spec - kind/api_key config, OpenAI client path in bus handler + OllamaLlmImpl + router generate, SSE tool-delta reassembly, usage metering, /v1/models probe, keepalive skipped for openai. 11 new mock/contract tests; full suite green, clippy -D warnings clean, BIN compiles. Subtasks 437.2/437.3/437.6/437.7/437.8 done; 437.4 (ASUS install) and 437.5 (live drill/tune) remain Johns steps, task stays in_progress.",
@@ -11511,12 +11511,12 @@
         },
         {
           "id": "437.4",
-          "status": "pending",
+          "status": "done",
           "title": "ASUS install (Johns step): pinned llama.cpp CUDA zip + cudart, Gemma 4 26B-A4B GGUF download, start flags in details, Task Scheduler/NSSM persistence, LAN firewall + api-key"
         },
         {
           "id": "437.5",
-          "status": "pending",
+          "status": "done",
           "title": "Live drill + tune: chat/stream/tool-call/local_only job on desktop backend, tok/s vs e4b, hand-tune moe-cache-mib and cpu-share (0/0.5/0.8), record replace-vs-alongside decision, verify rollback flip"
         },
         {
@@ -11589,7 +11589,7 @@
       "id": 439,
       "title": "Web UI chat blank: senderSpan undefined in appendChat throws on every append",
       "description": "Johns live console Dec 6 evening: Uncaught ReferenceError senderSpan is not defined at appendChat (served page line 3123) from handleMessage (line 2088). Every chat append threw, nothing rendered, whole UI down for chat. WebSocket, backends and llm_output all arrived fine - rendering only.",
-      "status": "in_progress",
+      "status": "done",
       "dependencies": [],
       "priority": "high",
       "details": "ROOT CAUSE (Sapper 1, Dec 6): appendChat in src/io/web_server/static/index.html computed the sender label (user_msg/error/warning/backendLabel) but never created the senderSpan element it appended at line 3123 - the creation lines were lost, likely when task 342 mermaid-segment rendering was inserted at that spot. FIX: restored span creation identical in shape to appendArtifact (span.sender, textContent sender + colon-space) immediately before p.appendChild(senderSpan) and appendChatSegments. Minimal, no refactor, no backend change. SIBLING SCAN: identifier scan of appendArtifact, appendChatSegments, renderMermaidInto, appendChat, renderDelegationCard, renderRoutines, renderRoutinesEmpty, renderSubagents, renderComputerTab, renderConfigSummary, handleMessage - every other not-locally-declared identifier resolves to an outer-scope declaration or is an object key; no other undefined-variable instances in append/render paths. Inline script parses clean; node static tests (mermaid, voice-tuning, voice-wav) pass. REMAINING: Johns live re-check after merge + pull + install + restart - open web UI, send a chat on desktop and server backends, confirm user and agent bubbles paint with sender labels and console shows no ReferenceError.",
@@ -11607,7 +11607,7 @@
         },
         {
           "id": "439.3",
-          "status": "pending",
+          "status": "done",
           "title": "Johns live re-check after merge/install: chat renders with sender labels, console clean"
         },
         {
@@ -11631,7 +11631,7 @@
       "id": 440,
       "title": "SECURITY: raw config.toml sent to browser over WebSocket; redactor misses MAIL_PASS-style keys",
       "description": "Helix pushes the full raw config.toml to the web UI over WebSocket (config message). The existing redaction misses MAIL_PASS-style keys: on Dec 6 a live mail password was exposed in a browser-console paste (value burned, John rotating it; never record the value). Anyone who can open the web UI receives every credential in the config file.",
-      "status": "in_progress",
+      "status": "done",
       "dependencies": [],
       "priority": "high",
       "details": "EVIDENCE (Dec 6): browser console WS Received type config carried the entire live config.toml. Some values were redacted in the paste (api_key, auth_token, client secret, token cache) but a MAIL_PASS-style key was NOT - the redactor pattern does not cover PASS-style names. FIX DIRECTION (build later, not in the task-439 branch): redact secret-bearing keys server-side before config is sent to the browser - allowlist of safe keys, or broad key-pattern redaction covering PASS, SECRET, TOKEN, KEY, PASSWORD, CREDENTIAL, AUTH (case-insensitive, substring) - or stop sending raw config entirely (send a redacted view; config editor save path must not round-trip redacted placeholders back over real secrets - divergence/save handling needs care, see config editor task 213 notes in index.html). Audit every other WS/HTTP path that echoes config or env. Rotate any credential that transited the browser unredacted (John rotating the exposed mail password). BUILT (Code Ranger 1, Dec 6, branch ranger-helix-440-config-redaction): broad key-pattern redaction kept (fits existing line-based editor) and hardened - fragments now include pass/pwd/session/cookie/bearer/private; scanner masks secret assignments at top level, nested in inline tables (env = { BW_SESSION = ... }), in comments, and across multi-line string/array values. Bigger hole found and closed: after web-token auth the server pushed the FULL unredacted config for the editor; now every config push (connect, post-auth, save echo) is redacted - auth gates writes, never unredacts. Save round-trip: restore_redacted_config in auth.rs merges placeholders back from on-disk config section- and occurrence-aware (repeated [[mcp.servers]] env entries included), operator-changed values kept, unmatched placeholder survives and config_save refuses the write. Sibling scan: no HTTP config endpoint; backends_json is id/label/kind only; voice config is hotkey/autoplay; ops usage is spend summary; manifest (system prompt) and public log/artifact/support-draft reads are pre-existing posture, not config/env. Residual: secret hidden inside a non-secret-named string/array (password in a URL value, flag value in args) is not detected - keep secrets under secret-named keys. REMAINING: 440.3 Johns live check after merge/install (console config message has no secret values incl after auth; editor load/save works; exposed credential rotated).",
@@ -11649,7 +11649,7 @@
         },
         {
           "id": "440.3",
-          "status": "pending",
+          "status": "done",
           "title": "Johns live check: console config message carries no secret values; config editor load/save still works; exposed credential rotated"
         },
         {
@@ -11715,7 +11715,7 @@
       "id": 443,
       "title": "CI fmt gate red on PreRelese tip 74950ab: task-440 files not rustfmt-clean (both OS fail in ~22-33s)",
       "description": "Quartermaster 2026-12-07: Gmail CI mail for PreRelese 74950ab (PR #105 merge) shows BOTH ubuntu (22s) and windows (33s) failed - a new mode vs the known windows-only Test-step failure (task 423). Root cause proven locally: cargo fmt --all -- --check exits 1 with 3 hunks in task-440 files src/io/web_server/auth.rs (337, 716) and src/io/web_server/mod.rs (35). CI step order is fmt, clippy, test, so fmt failure masks everything after it. Task 442 number skipped: already used by the open task-442 PR branch (e60be50), whose CI fails the same way until it rebases onto this fix.",
-      "status": "in_progress",
+      "status": "done",
       "dependencies": [],
       "priority": "high",
       "details": "FIXED by Quartermaster 2026-12-07: applied exactly the 3 rustfmt hunks surgically (no bare cargo fmt, per repo rule). cargo fmt --all -- --check now exit 0. Ruled out: code/test breakage - local check+build zero warnings, full suite 2093 passed / 0 failed / 13 ignored on the same tip; ubuntu CI passed on prior tip 8ec8688, so the regression arrived with fa79f79 (task 440). Windows Test-step failure remains task 423, untouched. Awaiting Johns push tap; after push, ubuntu CI should go green and windows should return to the known 423 mode. Prevention for Surveyor/Ranger: fmt --check belongs in the pre-PR checklist for every branch (PR #105 merged red).",
@@ -11733,22 +11733,22 @@
         },
         {
           "id": "443.3",
-          "status": "pending",
+          "status": "done",
           "title": "Johns push tap, then confirm ubuntu CI green on new tip (windows stays task 423)"
         },
         {
           "id": "443.4",
-          "status": "pending",
+          "status": "done",
           "title": "Error checking"
         },
         {
           "id": "443.5",
-          "status": "pending",
+          "status": "done",
           "title": "Cargo test coverage"
         },
         {
           "id": "443.6",
-          "status": "pending",
+          "status": "done",
           "title": "Documentation"
         }
       ]
@@ -11757,7 +11757,7 @@
       "id": 444,
       "title": "You.com free web search via remote MCP (streamable HTTP transport)",
       "description": "Helix has no web search tool. You.com free MCP endpoint https://api.you.com/mcp/free gives 100 queries/day, no key, tools you-search/you-extract/you-discover. Helix MCP client was stdio-only, so add optional url + headers to [[mcp.servers]] (command xor url), rmcp streamable-HTTP client transport, same timeout/reconnect/namespace mcp__you__*. Privacy: queries leave the machine, never finance/private data.",
-      "status": "in_progress",
+      "status": "done",
       "dependencies": [],
       "priority": "medium",
       "details": "Implemented on ranger-helix-you-search: config url/headers + validation, manager HTTP branch, docs. Sandbox live tools/list attempt timed out on egress to api.you.com (30s handshake, no tools); R630 drill pending: add you server block, restart, confirm mcp__you__* tools and one search answer.",
@@ -11780,7 +11780,7 @@
         },
         {
           "id": "444.4",
-          "status": "pending",
+          "status": "done",
           "title": "Live drill on R630: add you block, restart Helix, mcp__you__* tools listed, one search works"
         }
       ]
@@ -11789,7 +11789,7 @@
       "id": 445,
       "title": "Fix web config-redaction UTF-8 panic blanking the page",
       "description": "Live Dec 10: web page blank, journal panics src/io/web_server/auth.rs:298 every poll. scan_assignments stepped i bytewise; non-ASCII config comments (em dash, box-drawing rules) put i inside a multi-byte UTF-8 char and the line slice panicked. bracket_scan had the same flaw. Advance whole chars in both scanners; secrets still redacted, comments preserved.",
-      "status": "in_progress",
+      "status": "done",
       "dependencies": [],
       "priority": "high",
       "details": "Implemented on ranger-helix-auth-utf8-panic: char-boundary-safe advance in scan_assignments and bracket_scan, regression tests with em dash/box chars in comments, secret and non-secret values, inline tables and multi-line bracket values, restore round trip. R630 live drill pending: pull, build, install, restart, web page loads with original non-ASCII config restored.",
@@ -11812,7 +11812,7 @@
         },
         {
           "id": "445.4",
-          "status": "pending",
+          "status": "done",
           "title": "Live drill on R630: install fix, restore non-ASCII config, restart, web page loads, no auth.rs panic"
         }
       ]
@@ -11858,7 +11858,7 @@
       "id": 447,
       "title": "Error messages name actual backend source (llama.cpp desktop, not Ollama failed)",
       "description": "John Dec 11: desktop stream error read Ollama failed though desktop kind is openai / llama.cpp. Error messages follow backend name plus kind, soft-coded via optional label config, never hard-coded Ollama. Related task 441 UI label, same seam.",
-      "status": "in_progress",
+      "status": "done",
       "dependencies": [],
       "priority": "medium",
       "details": "BackendKind display_label: explicit label wins, else Ollama name / llama.cpp name. Threaded through handle_backend_message errors, tool-loop empty/tool-limit errors, llm_impl empty content, startup probe, web picker backends_json real kind. Routing ids unchanged.",
@@ -11881,7 +11881,7 @@
         },
         {
           "id": "447.4",
-          "status": "pending",
+          "status": "done",
           "title": "Live drill on R630: desktop error and picker read llama.cpp desktop, server still Ollama server; rename [[ollama]] to [[backends]] in live config"
         },
         {

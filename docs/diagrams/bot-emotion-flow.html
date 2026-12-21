@@ -77,7 +77,7 @@
     <div class="diagram-container">
       <svg viewBox="0 0 960 560" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="bot-emotion-flow-title bot-emotion-flow-desc">
         <title id="bot-emotion-flow-title">Helix — emotion bubble</title>
-        <desc id="bot-emotion-flow-desc">Flowchart of the Helix emotion-bubble pre-process hook (task 446, PR #111): every user prompt, from web /ws chat or the CPU user_input path, passes through observe_and_inject in src/emotion.rs before the LLM runs; when [emotion] is enabled it calls emotion_observe on the configured emotion-bubble-mcp stdio server, whose local analyzer returns bubble state (valence, arousal, sector, tone hint); Helix prepends a tone block to the prompt per the guardrail (off injects nothing, middle tone only, on adds a behavior nudge), and the enriched prompt goes to the LLM backends. Disabled, timed out, or failed, the prompt proceeds unchanged — chat never blocks on mood. The /emotion slash command shows live state.</desc>
+        <desc id="bot-emotion-flow-desc">Flowchart of the Helix emotion-bubble pre-process hook (task 446, PR #111): every user prompt, from web /ws chat or the CPU user_input path, passes through observe_and_inject in src/emotion.rs before the LLM runs; when [emotion] is enabled it calls emotion_observe on the configured emotion-bubble-mcp stdio server, whose local analyzer returns bubble state (valence, arousal, sector, tone hint); Helix prepends a tone block to the prompt per the guardrail (off injects nothing, middle tone only, on adds a behavior nudge), and the enriched prompt goes to the LLM backends. Disabled, timed out, or failed, the prompt proceeds unchanged — chat never blocks on mood. The /emotion slash command is a system command, never a model prompt: it shows live bubble state, or reports unavailable plus the config hint when no valid state came back — it never invents a mood (PR #139). Slash commands also survive a Helix addressing prefix (PR #143).</desc>
         <defs>
           <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
           <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
@@ -158,7 +158,7 @@
 
         <!-- Callouts -->
         <text x="480" y="340" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Instrument Serif', serif" text-anchor="middle">Fail-soft — disabled, timed out, or a garbage reply: the prompt proceeds unchanged; chat never blocks on mood.</text>
-        <text x="480" y="364" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Instrument Serif', serif" text-anchor="middle">Tone only — mood never changes facts or task logic. /emotion shows live state; the agent.md rule is the soft backup.</text>
+        <text x="480" y="364" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Instrument Serif', serif" text-anchor="middle">Tone only — mood never changes facts or task logic. /emotion reports real state or unavailable, never invented.</text>
 
         <!-- Legend strip -->
         <line x1="40" y1="500" x2="920" y2="500" stroke="rgba(45,49,66,0.10)" stroke-width="0.8"/>
