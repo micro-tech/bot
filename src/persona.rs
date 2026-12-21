@@ -96,18 +96,99 @@ pub fn sanitize_role(role: &str) -> Option<String> {
     }
 }
 
-/// Built-in roles whose display name differs from the role stem.
-/// Spawning by display name ("Corporal Vera") must resolve to the real
-/// role file (chat-task-read.md, with its tools allowlist), never
-/// auto-build a second persona (corporal-vera.md) beside it — that is
-/// how the roster grew two Veras.
+/// One crew member: canonical role, display name, specialty, and the
+/// title/specialty aliases that route to them. This registry is the
+/// single source the seeds mirror in frontmatter (`specialty:` /
+/// `aliases:` lines in assets/personas/*.md, checked by test so the
+/// two cannot drift): work addressed by specialty or title goes to
+/// the crew member who owns it, never to a newly invented specialist
+/// agent. John, 2026-12-21: Intelligence Specialist should have been
+/// assigned to Sentinel — spawning it auto-built a duplicate persona
+/// beside sentinel.md, the same failure as the second Corporal Vera.
+pub struct CrewSpecialty {
+    pub role: &'static str,
+    pub display_name: &'static str,
+    pub specialty: &'static str,
+    /// Sanitized stems (display name plus specialty/title aliases).
+    pub aliases: &'static [&'static str],
+}
+
+pub const CREW_SPECIALTIES: &[CrewSpecialty] = &[
+    CrewSpecialty {
+        role: "colonel-rook",
+        display_name: "Colonel Rook",
+        specialty: "command, readiness, crew coordination, audit and oversight",
+        aliases: &["command", "readiness", "crew-coordination", "oversight"],
+    },
+    CrewSpecialty {
+        role: "corporal-radar",
+        display_name: "Corporal Radar",
+        specialty: "signals, scuttlebutt, report synthesis and dispatch",
+        aliases: &["signals", "scuttlebutt", "report-synthesis"],
+    },
+    CrewSpecialty {
+        role: "chat-task-read",
+        display_name: "Corporal Vera",
+        specialty: "chat task reading, accuracy, evidence-first read-only work",
+        aliases: &["corporal-vera", "accuracy", "task-reader"],
+    },
+    CrewSpecialty {
+        role: "sentinel",
+        display_name: "Sentinel",
+        specialty: "security watch, intelligence, network, canary, and financial recon",
+        aliases: &[
+            "intelligence-specialist",
+            "intelligence",
+            "security-watch",
+            "scout-financial-recon",
+            "financial-recon",
+            "network-watch",
+            "canary-watch",
+        ],
+    },
+    CrewSpecialty {
+        role: "loop-drafter",
+        display_name: "Private Lance",
+        specialty: "code drafting for the self-improve loop",
+        aliases: &["private-lance", "code-drafting", "code-drafter"],
+    },
+    CrewSpecialty {
+        role: "loop-worker",
+        display_name: "Sergeant Trace",
+        specialty: "self-improve loop work, investigation, execution tracing",
+        aliases: &["sergeant-trace", "loop-work", "execution-tracing"],
+    },
+];
+
+/// Crew entry owning a canonical role stem, if any.
+pub fn crew_specialty(role: &str) -> Option<&'static CrewSpecialty> {
+    CREW_SPECIALTIES.iter().find(|c| c.role == role)
+}
+
+/// Specialty text for a canonical role stem, if crew.
+pub fn specialty_for_role(role: &str) -> Option<&'static str> {
+    crew_specialty(role).map(|c| c.specialty)
+}
+
+/// Resolve a stem by canonical role, display name, or specialty/title
+/// alias to the canonical role stem. Spawning by any of those must
+/// land on the real role file (chat-task-read.md, with its tools
+/// allowlist), never auto-build a second persona beside it.
 pub fn canonical_role_stem(stem: &str) -> &str {
-    match stem {
-        "corporal-vera" => "chat-task-read",
-        "private-lance" => "loop-drafter",
-        "sergeant-trace" => "loop-worker",
-        other => other,
+    for crew in CREW_SPECIALTIES {
+        if stem == crew.role || crew.aliases.contains(&stem) {
+            return crew.role;
+        }
     }
+    stem
+}
+
+/// Canonical display name for a crew role stem. Used so a stray alias
+/// persona file or an old-default name line never puts a second
+/// identity on the roster (Intelligence Specialist shows as
+/// Sentinel, Loop Drafter as Private Lance).
+pub fn canonical_display_name(stem: &str) -> Option<&'static str> {
+    crew_specialty(stem).map(|c| c.display_name)
 }
 
 /// Sanitize + resolve a display-name alias to its canonical role stem.
@@ -222,6 +303,31 @@ fn parse_tools_key(fm_lines: &[&str]) -> Option<Vec<String>> {
 pub struct DefinedAgent {
     pub role: String,
     pub name: String,
+    /// Frontmatter `specialty:` if declared, else the crew registry
+    /// specialty for the canonical role, else empty.
+    pub specialty: String,
+}
+
+/// One frontmatter scalar value (`key: value`, quotes stripped).
+/// None when absent or no frontmatter fence.
+pub fn frontmatter_value(text: &str, key: &str) -> Option<String> {
+    let mut lines = text.lines();
+    if lines.next().map(str::trim) != Some("---") {
+        return None;
+    }
+    for line in lines {
+        let t = line.trim();
+        if t == "---" {
+            return None;
+        }
+        if let Some(rest) = t.strip_prefix(key).and_then(|r| r.strip_prefix(':')) {
+            let v = rest.trim().trim_matches('"').trim_matches('\'').trim();
+            if !v.is_empty() {
+                return Some(v.to_string());
+            }
+        }
+    }
+    None
 }
 
 /// Display name for a persona file: frontmatter `name:`, else the first
@@ -273,7 +379,10 @@ pub fn list_defined_agents_in(dir: &Path) -> Vec<DefinedAgent> {
     let Ok(entries) = std::fs::read_dir(&agents_dir) else {
         return Vec::new();
     };
-    let mut out: Vec<DefinedAgent> = Vec::new();
+    // Collect first, canonical files before alias files, so dedupe by
+    // canonical identity keeps the real role file no matter what
+    // order the directory hands entries back in.
+    let mut files: Vec<(String, PathBuf)> = Vec::new();
     for entry in entries.flatten() {
         let path = entry.path();
         if !path.is_file() || path.extension().and_then(|x| x.to_str()) != Some("md") {
@@ -285,19 +394,37 @@ pub fn list_defined_agents_in(dir: &Path) -> Vec<DefinedAgent> {
         if role.starts_with('.') || role.eq_ignore_ascii_case("readme") {
             continue;
         }
-        // A display-name alias file (corporal-vera.md) beside its
-        // canonical role file (chat-task-read.md) is a duplicate of
-        // the same agent: hide it so the roster shows one Vera even
-        // before the stray file is deleted. If only the alias file
-        // exists it still lists — it is the only copy.
-        let canonical = canonical_role_stem(role);
-        if canonical != role && agents_dir.join(format!("{canonical}.md")).is_file() {
+        files.push((role.to_string(), path));
+    }
+    files.sort_by_key(|(role, _)| canonical_role_stem(role) != role.as_str());
+    let mut out: Vec<DefinedAgent> = Vec::new();
+    for (role, path) in files {
+        // A display-name/title alias file (corporal-vera.md,
+        // intelligence-specialist.md) is the same agent as its
+        // canonical role file: never a second roster row. Beside the
+        // canonical file it is hidden; alone it still lists, but
+        // under the canonical role and display name — it is the only
+        // copy, yet Intelligence Specialist is Sentinel, not a
+        // seventh crew member.
+        let canonical = canonical_role_stem(&role).to_string();
+        if out.iter().any(|a| a.role == canonical) {
             continue;
         }
         let text = std::fs::read_to_string(&path).unwrap_or_default();
+        let name = if canonical != role {
+            canonical_display_name(&canonical)
+                .map(str::to_string)
+                .unwrap_or_else(|| defined_agent_name(&role, &text))
+        } else {
+            defined_agent_name(&role, &text)
+        };
+        let specialty = frontmatter_value(&text, "specialty")
+            .or_else(|| specialty_for_role(&canonical).map(str::to_string))
+            .unwrap_or_default();
         out.push(DefinedAgent {
-            name: defined_agent_name(role, &text),
-            role: role.to_string(),
+            name,
+            role: canonical,
+            specialty,
         });
     }
     out.sort_by(|a, b| {
@@ -573,8 +700,15 @@ fn starter_persona_text(display_name: &str, role: &str, orders: &str) -> String 
         .take(300)
         .collect();
     let first_orders = first_orders.trim().replace("---", "- - -");
+    // Specialty routing data: crew stems carry their registry
+    // specialty/aliases; a genuinely new named agent declares a
+    // general specialty until John edits it.
+    let (specialty, aliases) = match crew_specialty(canonical_role_stem(role)) {
+        Some(crew) => (crew.specialty.to_string(), crew.aliases.join(", ")),
+        None => ("general sub-agent work".to_string(), String::new()),
+    };
     format!(
-        "---\nname: \"{name_yaml}\"\nrole: {role}\nbackend: local_ollama\n\
+        "---\nname: \"{name_yaml}\"\nrole: {role}\nspecialty: \"{specialty}\"\naliases: [{aliases}]\nbackend: local_ollama\n\
          personality: \"{}\"\n\
          emotion: {{baseline_valence: {}, baseline_arousal: {}, guardrail: middle}}\n\
          voice: {{tts_voice: {}, rate: {}, pitch_semitones: {}, style: \"{}\"}}\n\
@@ -628,11 +762,18 @@ pub fn ensure_defined_agent_persona_in(
     if NON_NAMED_ROLES.contains(&role.as_str()) {
         return Ok(DefinedPersona::Skipped);
     }
-    // Display name of a built-in role (Corporal Vera -> chat-task-read):
-    // never auto-build corporal-vera.md beside the real role file.
+    // Display name / job title of a built-in role (Corporal Vera ->
+    // chat-task-read, Intelligence Specialist -> sentinel): never
+    // auto-build an alias persona beside the real role file.
     let canonical = canonical_role_stem(&role);
     if canonical != role {
         let live = dir.join("agents").join(format!("{canonical}.md"));
+        if !live.is_file() {
+            // A shipped canonical (sentinel) seeds itself so an
+            // alias spawn still lands on a real persona file;
+            // loop/chat-task canonicals seed from their own paths.
+            ensure_shipped_personas_in(dir);
+        }
         return Ok(if live.is_file() {
             DefinedPersona::Existing(live)
         } else {
@@ -754,7 +895,7 @@ pub fn persona_needs_upgrade(text: &str) -> bool {
         .next()
         .unwrap_or("")
         .to_string();
-    !["personality:", "emotion:", "voice:"]
+    !["personality:", "emotion:", "voice:", "specialty:"]
         .iter()
         .all(|k| fm.lines().any(|l| l.trim_start().starts_with(k)))
         || !text.contains("## Mess hall")
@@ -805,11 +946,50 @@ fn upgrade_profile(role: &str) -> StarterProfile {
 /// existing frontmatter (including the exact `tools:` allowlist) and the
 /// original body/orders verbatim under a preserved-orders heading.
 /// Returns None when already current.
+/// Insert crew `specialty:` / `aliases:` frontmatter lines into an
+/// existing fenced persona, preserving every other line verbatim.
+/// None when not crew, already declared, or no fence to insert into
+/// (the old-format upgrade path adds them with the rest).
+fn insert_specialty_frontmatter(stem: &str, text: &str) -> Option<String> {
+    let crew = crew_specialty(stem)?;
+    if frontmatter_value(text, "specialty").is_some() {
+        return None;
+    }
+    let normalized = text.replace("\r\n", "\n");
+    let mut lines: Vec<String> = normalized.lines().map(str::to_string).collect();
+    if lines.first().map(|l| l.trim()) != Some("---") {
+        return None;
+    }
+    let close = lines
+        .iter()
+        .skip(1)
+        .position(|l| l.trim() == "---")
+        .map(|i| i + 1)?;
+    lines.insert(close, format!("aliases: [{}]", crew.aliases.join(", ")));
+    lines.insert(close, format!("specialty: \"{}\"", crew.specialty));
+    Some(lines.join("\n") + if text.ends_with('\n') { "\n" } else { "" })
+}
+
 pub fn upgrade_persona_text(role: &str, text: &str) -> Option<String> {
     if !persona_needs_upgrade(text) {
         return None;
     }
     let stem = resolve_role_stem(role)?;
+    // Specialty lines ride along with any upgrade, inserted into the
+    // existing frontmatter; everything else is preserved.
+    let with_specialty;
+    let text = match insert_specialty_frontmatter(&stem, text) {
+        Some(t) => {
+            with_specialty = t;
+            &with_specialty
+        }
+        None => text,
+    };
+    // Specialty was the only thing missing: the inserted text is the
+    // whole upgrade, body and frontmatter otherwise verbatim.
+    if !persona_needs_upgrade(text) {
+        return Some(text.to_string());
+    }
     // Current-template persona missing only the mess-hall section:
     // append it, preserving everything else verbatim.
     let fm = text
@@ -874,6 +1054,22 @@ pub fn upgrade_persona_text(role: &str, text: &str) -> Option<String> {
             format!(
                 "voice: {{tts_voice: {}, rate: {}, pitch_semitones: {}, style: \"{}\"}}",
                 p.voice, p.rate, p.pitch, p.speech_style
+            ),
+        ),
+        (
+            "specialty:".into(),
+            format!(
+                "specialty: \"{}\"",
+                specialty_for_role(&stem).unwrap_or("general sub-agent work")
+            ),
+        ),
+        (
+            "aliases:".into(),
+            format!(
+                "aliases: [{}]",
+                crew_specialty(&stem)
+                    .map(|c| c.aliases.join(", "))
+                    .unwrap_or_default()
             ),
         ),
         ("autonomy:".into(), format!("autonomy: {}", p.autonomy)),
@@ -1478,15 +1674,18 @@ mod tests {
             vec![
                 DefinedAgent {
                     role: "colonel-rook".into(),
-                    name: "Colonel Rook".into()
+                    name: "Colonel Rook".into(),
+                    specialty: specialty_for_role("colonel-rook").unwrap().into()
                 },
                 DefinedAgent {
                     role: "corporal_radar".into(),
-                    name: "Corporal Radar".into()
+                    name: "Corporal Radar".into(),
+                    specialty: "".into()
                 },
                 DefinedAgent {
                     role: "sentinel".into(),
-                    name: "Sentinel".into()
+                    name: "Sentinel".into(),
+                    specialty: specialty_for_role("sentinel").unwrap().into()
                 },
             ]
         );
@@ -1549,7 +1748,8 @@ mod tests {
             list_defined_agents_in(&dir),
             vec![DefinedAgent {
                 role: "colonel-rook".into(),
-                name: "Colonel Rook".into()
+                name: "Colonel Rook".into(),
+                specialty: specialty_for_role("colonel-rook").unwrap().into()
             }]
         );
         // Second spawn: existing file untouched.
@@ -1623,6 +1823,180 @@ mod tests {
         assert_eq!(resolve_role_stem("Private Lance").unwrap(), "loop-drafter");
         assert_eq!(resolve_role_stem("Sergeant Trace").unwrap(), "loop-worker");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn intelligence_specialist_is_sentinel_never_a_separate_agent() {
+        // GIVEN a runtime dir where Helix already auto-built the
+        // stray intelligence-specialist.md beside sentinel.md:
+        let dir = std::env::temp_dir().join(format!(
+            "helix-intel-specialist-test-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let agents = dir.join("agents");
+        std::fs::create_dir_all(&agents).unwrap();
+        std::fs::write(
+            agents.join("sentinel.md"),
+            "---\nname: \"Sentinel\"\ntools: [read_log]\n---\n# Sentinel\nWatch.\n",
+        )
+        .unwrap();
+        std::fs::write(
+            agents.join("intelligence-specialist.md"),
+            "---\nname: \"Intelligence Specialist\"\n---\n# Intelligence Specialist\nStarter.\n",
+        )
+        .unwrap();
+        std::fs::write(
+            agents.join("private-lance.md"),
+            "---\nname: \"Private Lance\"\n---\n# Private Lance\nStarter.\n",
+        )
+        .unwrap();
+        std::fs::write(
+            agents.join("loop-drafter.md"),
+            "---\nname: \"Loop Drafter\"\n---\n# Loop Drafter\nReal orders.\n",
+        )
+        .unwrap();
+        // WHEN listed, THEN one row per person, canonical role/name:
+        let listed = list_defined_agents_in(&dir);
+        assert_eq!(listed.len(), 2, "{listed:?}");
+        assert!(
+            listed
+                .iter()
+                .any(|a| a.role == "sentinel" && a.name == "Sentinel"),
+            "{listed:?}"
+        );
+        assert!(
+            listed.iter().any(|a| a.role == "loop-drafter"),
+            "{listed:?}"
+        );
+        // Spawning by title resolves to sentinel and builds nothing:
+        assert_eq!(
+            resolve_role_stem("Intelligence Specialist").unwrap(),
+            "sentinel"
+        );
+        assert_eq!(
+            resolve_role_stem("Scout & Financial Recon").unwrap(),
+            "sentinel"
+        );
+        let got =
+            ensure_defined_agent_persona_in(&dir, "Intelligence Specialist", "Watch.").unwrap();
+        assert_eq!(got, DefinedPersona::Existing(agents.join("sentinel.md")));
+        let (text, path, _) = read_defined_agent_text_in(&dir, "Intelligence Specialist").unwrap();
+        assert!(text.contains("Watch."), "{text}");
+        assert!(path.ends_with("sentinel.md"), "{path:?}");
+        // Alias file alone still folds into the canonical row:
+        std::fs::remove_file(agents.join("sentinel.md")).unwrap();
+        let listed = list_defined_agents_in(&dir);
+        assert!(
+            listed
+                .iter()
+                .any(|a| a.role == "sentinel" && a.name == "Sentinel"),
+            "{listed:?}"
+        );
+        assert_eq!(listed.len(), 2, "{listed:?}");
+        // Alias spawn with no canonical file seeds shipped sentinel,
+        // never intelligence-specialist.md:
+        std::fs::remove_file(agents.join("intelligence-specialist.md")).unwrap();
+        let got =
+            ensure_defined_agent_persona_in(&dir, "Intelligence Specialist", "Watch.").unwrap();
+        assert_eq!(got, DefinedPersona::Existing(agents.join("sentinel.md")));
+        assert!(agents.join("sentinel.md").is_file());
+        assert!(!agents.join("intelligence-specialist.md").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn specialty_aliases_route_to_owning_crew_member() {
+        // One specialty/title per crew member routes to its owner;
+        // canonical stem and display name resolve the same way.
+        for (hint, want) in [
+            ("command", "colonel-rook"),
+            ("readiness", "colonel-rook"),
+            ("Colonel Rook", "colonel-rook"),
+            ("scuttlebutt", "corporal-radar"),
+            ("report synthesis", "corporal-radar"),
+            ("accuracy", "chat-task-read"),
+            ("task reader", "chat-task-read"),
+            ("Intelligence Specialist", "sentinel"),
+            ("intelligence", "sentinel"),
+            ("security watch", "sentinel"),
+            ("financial recon", "sentinel"),
+            ("code drafting", "loop-drafter"),
+            ("execution tracing", "loop-worker"),
+            ("loop work", "loop-worker"),
+        ] {
+            assert_eq!(resolve_role_stem(hint).unwrap(), want, "hint {hint}");
+        }
+        // Specialty spawn never auto-builds an alias persona file:
+        let dir =
+            std::env::temp_dir().join(format!("helix-specialty-route-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for hint in ["Intelligence Specialist", "security watch", "scuttlebutt"] {
+            let got = ensure_defined_agent_persona_in(&dir, hint, "Work.").unwrap();
+            assert!(
+                matches!(got, DefinedPersona::Existing(_)),
+                "{hint}: {got:?}"
+            );
+        }
+        let agents = dir.join("agents");
+        for alias in [
+            "intelligence-specialist.md",
+            "security-watch.md",
+            "scuttlebutt.md",
+        ] {
+            assert!(!agents.join(alias).exists(), "{alias} must not exist");
+        }
+        assert!(agents.join("sentinel.md").is_file());
+        assert!(agents.join("corporal-radar.md").is_file());
+        // Seeds mirror the registry specialty/aliases (no drift):
+        for (role, seed) in SHIPPED_PERSONAS {
+            let crew = crew_specialty(role).unwrap();
+            assert_eq!(
+                frontmatter_value(seed, "specialty").as_deref(),
+                Some(crew.specialty),
+                "{role} seed specialty"
+            );
+            for alias in crew.aliases {
+                assert!(seed.contains(alias), "{role} seed missing alias {alias}");
+            }
+        }
+        for (role, seed) in [
+            (
+                "loop-drafter",
+                crate::self_improve::draft::LOOP_DRAFTER_PERSONA,
+            ),
+            (
+                "loop-worker",
+                crate::self_improve::worker::LOOP_WORKER_PERSONA,
+            ),
+        ] {
+            let crew = crew_specialty(role).unwrap();
+            assert_eq!(
+                frontmatter_value(seed, "specialty").as_deref(),
+                Some(crew.specialty),
+                "{role} seed specialty"
+            );
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn upgrade_adds_specialty_once_preserving_persona() {
+        // Current-template Sentinel missing only specialty/aliases:
+        let cur = "---\nname: \"Sentinel\"\nrole: sentinel\npersonality: \"vigilant\"\nemotion: {baseline_valence: 1.0, baseline_arousal: 2.0, guardrail: middle}\nvoice: {tts_voice: M2, rate: 0.98, pitch_semitones: -1, style: \"short\"}\ntools: [read_log]\n---\n# Sentinel\n\nMy watch orders stay.\n\n## Mess hall\ncall mess_hall_read first. Drive: bring a topic.\n";
+        assert!(persona_needs_upgrade(cur));
+        let got = upgrade_persona_text("sentinel", cur).unwrap();
+        assert!(
+            got.contains("specialty: \"security watch, intelligence"),
+            "{got}"
+        );
+        assert!(got.contains("intelligence-specialist"), "{got}");
+        assert!(got.contains("My watch orders stay."), "{got}");
+        assert!(got.contains("tools: [read_log]"), "{got}");
+        assert!(!persona_needs_upgrade(&got));
+        // Idempotent: no second specialty line, no further upgrade.
+        assert_eq!(got.matches("specialty:").count(), 1);
+        assert!(upgrade_persona_text("sentinel", &got).is_none());
     }
 
     #[test]

@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+### Fixed (agent roster alias duplicates; Intelligence Specialist is Sentinel)
+
+- **Root cause**: the web UI re-unioned the already-merged server roster with raw registry records keyed by display name, recreating duplicates (Corporal Vera twice, Private Lance beside Loop Drafter, Sergeant Trace beside Loop Worker) and double-counting runs. The UI now renders the server roster as-is; records only flip working status/last task live, keyed by canonical role.
+- **Canonical registry identity**: spawn records named by display name or job title land on the canonical role (Corporal Vera → chat-task-read, Private Lance → loop-drafter, Sergeant Trace → loop-worker, Intelligence Specialist → sentinel), including persisted records folded on load. Spawn hints stay display names so mess-hall drop-by keeps its tools (canonical chat-task/loop hints trip toolsets that omit mess_hall_post).
+- **Intelligence Specialist = Sentinel**: title aliases (Intelligence Specialist, Scout & Financial Recon) resolve to sentinel everywhere — auto-build never creates intelligence-specialist.md (shipped sentinel seeds instead), a stray alias persona file is hidden/merged into the Sentinel row, detail/history merge, and the commander prompt names the crew identity. Stray alias files are never deleted by code; renaming them to .bak-dupe by hand is optional cleanup.
+- **Crew specialties + routing**: each crew member carries a specialty and title aliases in persona frontmatter (seeds, auto-build, and Upgrade persona all write them; one central registry in persona.rs, seeds checked against it). Colonel Rook: command/readiness/crew coordination. Corporal Radar: signals/scuttlebutt/report synthesis. Corporal Vera: chat task reading/accuracy. Sentinel: security watch/intelligence/network/canary/financial recon. Private Lance: code drafting. Sergeant Trace: loop work/execution tracing. Spawning by specialty or title (intelligence, security watch, scuttlebutt, code drafting, …) routes to the owning crew member and never auto-builds a duplicate; roster rows and agent detail carry the specialty, and the commander prompt routes by specialty instead of inventing specialists.
+
 ### Added (MemDirector policy over slow/fast memory; mess hall topics/drive)
 
 - **Six-tuple memory policy**: writing/conflict/topic/retrieval/fusion/answering as explicit config (`src/memory/policy.rs`), heuristic-routed per write/read (temporal -> prefer-latest, exact -> exact-label lexical, list -> keep-both, long -> summary-only), overridable via a `policy` tool arg, echoed in every memory tool result. No trained router, no new LLM.

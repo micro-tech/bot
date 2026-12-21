@@ -729,7 +729,10 @@ fn agent_status_snapshot(state: &AppState) -> String {
 /// Merge persona-defined agents with registry-only roles into one roster.
 /// Each entry carries status, has_persona, history_count and last_task so
 /// the left pane needs no separate running/history window.
-fn merge_agent_roster(persona_agents: &[(String, String)], subagents: &[Value]) -> Vec<Value> {
+fn merge_agent_roster(
+    persona_agents: &[(String, String, String)],
+    subagents: &[Value],
+) -> Vec<Value> {
     use std::collections::BTreeMap;
     #[derive(Default)]
     struct Entry {
@@ -739,13 +742,14 @@ fn merge_agent_roster(persona_agents: &[(String, String)], subagents: &[Value]) 
         history_count: usize,
         last_task: String,
         last_started: u64,
+        specialty: String,
     }
     let mut map: BTreeMap<String, Entry> = BTreeMap::new();
     // Alias normalized persona name -> persona stem, so a registry run
     // spawned as Corporal Vera merges into chat-task-read instead of
     // showing a second Vera row.
     let mut alias: std::collections::HashMap<String, String> = std::collections::HashMap::new();
-    for (role, name) in persona_agents {
+    for (role, name, specialty) in persona_agents {
         if let Some(raw_stem) = crate::persona::sanitize_role(role) {
             // Display-name alias file (corporal-vera.md) beside its
             // canonical role (chat-task-read) is the same agent:
@@ -754,11 +758,39 @@ fn merge_agent_roster(persona_agents: &[(String, String)], subagents: &[Value]) 
             if let Some(norm_name) = crate::persona::sanitize_role(name) {
                 alias.entry(norm_name).or_insert_with(|| stem.clone());
             }
+            // Display name and old-default name both alias to the
+            // canonical stem, whatever the persona file calls itself
+            // (Private Lance and Loop Drafter are one row).
+            if let Some(display) = crate::persona::canonical_display_name(&stem)
+                && let Some(norm) = crate::persona::sanitize_role(display)
+            {
+                alias.entry(norm).or_insert_with(|| stem.clone());
+            }
+            if let Some((old, _)) = crate::persona::canonical_agent_name(&stem)
+                && let Some(norm) = crate::persona::sanitize_role(old)
+            {
+                alias.entry(norm).or_insert_with(|| stem.clone());
+            }
             alias.entry(raw_stem).or_insert_with(|| stem.clone());
             alias.entry(stem.clone()).or_insert_with(|| stem.clone());
-            let e = map.entry(stem).or_default();
+            let e = map.entry(stem.clone()).or_default();
             if e.name.is_empty() {
-                e.name = name.clone();
+                // Old-default or alias titles display under the
+                // canonical name; a user-chosen name is kept.
+                let old_default = crate::persona::canonical_agent_name(&stem)
+                    .map(|(old, _)| old)
+                    .filter(|old| *old == name.as_str());
+                let alias_title = crate::persona::sanitize_role(name)
+                    .is_some_and(|n| crate::persona::canonical_role_stem(&n) == stem && n != stem);
+                e.name = match (old_default, alias_title) {
+                    (Some(_), _) | (_, true) => crate::persona::canonical_display_name(&stem)
+                        .map(str::to_string)
+                        .unwrap_or_else(|| name.clone()),
+                    _ => name.clone(),
+                };
+            }
+            if e.specialty.is_empty() && !specialty.is_empty() {
+                e.specialty = specialty.clone();
             }
             e.has_persona = true;
         }
@@ -776,16 +808,19 @@ fn merge_agent_roster(persona_agents: &[(String, String)], subagents: &[Value]) 
             .unwrap_or_else(|| crate::persona::canonical_role_stem(&raw_stem).to_string());
         let e = map.entry(stem.clone()).or_default();
         if e.name.is_empty() {
-            e.name = stem
-                .split(['-', '_'])
-                .map(|w| {
-                    let mut c = w.chars();
-                    c.next()
-                        .map(|f| f.to_uppercase().collect::<String>() + c.as_str())
-                        .unwrap_or_default()
-                })
-                .collect::<Vec<_>>()
-                .join(" ");
+            e.name = crate::persona::canonical_display_name(&stem)
+                .map(str::to_string)
+                .unwrap_or_else(|| {
+                    stem.split(['-', '_'])
+                        .map(|w| {
+                            let mut c = w.chars();
+                            c.next()
+                                .map(|f| f.to_uppercase().collect::<String>() + c.as_str())
+                                .unwrap_or_default()
+                        })
+                        .collect::<Vec<_>>()
+                        .join(" ")
+                });
         }
         e.history_count += 1;
         if s["status"] == "working" {
@@ -806,6 +841,11 @@ fn merge_agent_roster(persona_agents: &[(String, String)], subagents: &[Value]) 
                 "has_persona": e.has_persona,
                 "history_count": e.history_count,
                 "last_task": e.last_task,
+                "specialty": if e.specialty.is_empty() {
+                    crate::persona::specialty_for_role(&role).unwrap_or("")
+                } else {
+                    &e.specialty
+                },
             })
         })
         .collect();
@@ -843,9 +883,9 @@ fn build_agent_status(
     // One agent roster: persona files UNION roles seen in the registry
     // (quartermaster, builder, ...). History lives in each agent detail,
     // so there is no separate running-list window in the UI.
-    let persona_agents: Vec<(String, String)> = crate::persona::list_defined_agents()
+    let persona_agents: Vec<(String, String, String)> = crate::persona::list_defined_agents()
         .into_iter()
-        .map(|a| (a.role, a.name))
+        .map(|a| (a.role, a.name, a.specialty))
         .collect();
     let defined_agents = merge_agent_roster(&persona_agents, &subagents);
     json!({
@@ -2536,36 +2576,57 @@ async fn agent_detail(AxumPath(role): AxumPath<String>) -> impl IntoResponse {
 fn agent_detail_value(role: &str) -> Result<Value, String> {
     let requested =
         crate::persona::sanitize_role(role).ok_or_else(|| "invalid role name".to_string())?;
-    // Resolve display-name alias (corporal-vera) to persona stem
-    // (chat-task-read) so detail/history merge into one agent.
+    // Resolve display-name/title alias (corporal-vera,
+    // intelligence-specialist) to the canonical persona stem
+    // (chat-task-read, sentinel) so detail/history merge into one
+    // agent.
+    let canonical_requested = crate::persona::canonical_role_stem(&requested).to_string();
     let defined = crate::persona::list_defined_agents();
     let matched = defined.iter().find(|a| {
-        crate::persona::sanitize_role(&a.role).as_deref() == Some(requested.as_str())
+        let a_stem = crate::persona::sanitize_role(&a.role)
+            .map(|s| crate::persona::canonical_role_stem(&s).to_string());
+        a_stem.as_deref() == Some(canonical_requested.as_str())
             || crate::persona::sanitize_role(&a.name).as_deref() == Some(requested.as_str())
     });
     let stem = matched
         .and_then(|a| crate::persona::sanitize_role(&a.role))
-        .unwrap_or_else(|| requested.clone());
+        .map(|s| crate::persona::canonical_role_stem(&s).to_string())
+        .unwrap_or_else(|| canonical_requested.clone());
     let persona = crate::persona::read_defined_agent_text(&stem);
     let has_persona = persona.is_ok();
     let (persona_text, path, pending_draft) = persona.unwrap_or_default();
-    let name = matched.map(|a| a.name.clone()).unwrap_or_else(|| {
-        stem.split(['-', '_'])
-            .map(|w| {
-                let mut c = w.chars();
-                c.next()
-                    .map(|f| f.to_uppercase().collect::<String>() + c.as_str())
-                    .unwrap_or_default()
-            })
-            .collect::<Vec<_>>()
-            .join(" ")
-    });
+    let name = matched
+        .map(|a| a.name.clone())
+        .filter(|n| {
+            // Alias/old-default titles display canonical.
+            crate::persona::sanitize_role(n)
+                .is_none_or(|s| crate::persona::canonical_role_stem(&s) == s)
+                && crate::persona::canonical_agent_name(&stem)
+                    .is_none_or(|(old, _)| old != n.as_str())
+        })
+        .or_else(|| crate::persona::canonical_display_name(&stem).map(str::to_string))
+        .unwrap_or_else(|| {
+            stem.split(['-', '_'])
+                .map(|w| {
+                    let mut c = w.chars();
+                    c.next()
+                        .map(|f| f.to_uppercase().collect::<String>() + c.as_str())
+                        .unwrap_or_default()
+                })
+                .collect::<Vec<_>>()
+                .join(" ")
+        });
     let name_stem = crate::persona::sanitize_role(&name);
     let history: Vec<Value> = crate::agents::subagent_registry::snapshot()
         .iter()
         .filter(|r| {
-            let hint = crate::persona::sanitize_role(&r.role_hint);
-            hint.as_deref() == Some(stem.as_str()) || hint == name_stem
+            // Canonicalize each record hint so alias runs and
+            // canonical runs are one history.
+            let hint = crate::persona::sanitize_role(&r.role_hint)
+                .map(|s| crate::persona::canonical_role_stem(&s).to_string());
+            hint.as_deref() == Some(stem.as_str())
+                || hint == name_stem
+                || crate::persona::sanitize_role(&r.role_hint) == name_stem
         })
         .map(crate::agents::subagent_registry::record_to_json)
         .collect();
@@ -2587,6 +2648,10 @@ fn agent_detail_value(role: &str) -> Result<Value, String> {
         "persona_text": persona_text,
         "pending_draft": pending_draft,
         "has_persona": has_persona,
+        "specialty": crate::persona::frontmatter_value(&persona_text, "specialty")
+            .or_else(|| matched.map(|a| a.specialty.clone()).filter(|s| !s.is_empty()))
+            .or_else(|| crate::persona::specialty_for_role(&stem).map(str::to_string))
+            .unwrap_or_default(),
         "needs_upgrade": has_persona && crate::persona::persona_needs_upgrade(&persona_text),
         "current": current,
         "history": history,
@@ -4970,7 +5035,11 @@ mod tests {
 
     #[test]
     fn roster_merges_persona_and_registry_only_agents() {
-        let persona = vec![("loop-worker".to_string(), "Sergeant Trace".to_string())];
+        let persona = vec![(
+            "loop-worker".to_string(),
+            "Sergeant Trace".to_string(),
+            "".to_string(),
+        )];
         let subs = vec![
             json!({"role_hint":"quartermaster","status":"done","task_summary":"Check the Gmail inbox","started_at_ms":10}),
             json!({"role_hint":"quartermaster","status":"working","task_summary":"Check the Gmail inbox again","started_at_ms":20}),
@@ -4996,7 +5065,11 @@ mod tests {
 
     #[test]
     fn roster_dedupes_registry_display_name_into_persona() {
-        let persona = vec![("chat-task-read".to_string(), "Corporal Vera".to_string())];
+        let persona = vec![(
+            "chat-task-read".to_string(),
+            "Corporal Vera".to_string(),
+            "".to_string(),
+        )];
         let subs = vec![
             json!({"role_hint":"Corporal Vera","status":"done","task_summary":"say hello","started_at_ms":10}),
             json!({"role_hint":"chat-task-read","status":"working","task_summary":"read task","started_at_ms":20}),
@@ -5012,13 +5085,125 @@ mod tests {
         // Stray duplicate persona file (corporal-vera.md beside
         // chat-task-read.md) still yields one Vera row:
         let persona = vec![
-            ("chat-task-read".to_string(), "Corporal Vera".to_string()),
-            ("corporal-vera".to_string(), "Corporal Vera".to_string()),
+            (
+                "chat-task-read".to_string(),
+                "Corporal Vera".to_string(),
+                "".to_string(),
+            ),
+            (
+                "corporal-vera".to_string(),
+                "Corporal Vera".to_string(),
+                "".to_string(),
+            ),
         ];
         let roster = merge_agent_roster(&persona, &subs);
         assert_eq!(roster.len(), 1, "{roster:?}");
         assert_eq!(roster[0]["role"], "chat-task-read");
         assert_eq!(roster[0]["history_count"], 2);
+    }
+
+    #[test]
+    fn roster_one_row_per_crew_member_despite_aliases() {
+        // John's 2026-12-21 roster: Vera twice, Lance beside Loop
+        // Drafter, Trace beside Loop Worker, Intelligence Specialist
+        // beside Sentinel. Persona files (old-default names plus
+        // stray alias files) UNION alias registry runs must merge to
+        // one row per person with counts/task text folded in.
+        let persona = vec![
+            (
+                "colonel-rook".to_string(),
+                "Colonel Rook".to_string(),
+                "".to_string(),
+            ),
+            (
+                "chat-task-read".to_string(),
+                "Corporal Vera".to_string(),
+                "".to_string(),
+            ),
+            (
+                "corporal-vera".to_string(),
+                "Corporal Vera".to_string(),
+                "".to_string(),
+            ),
+            (
+                "corporal-radar".to_string(),
+                "Corporal Radar".to_string(),
+                "".to_string(),
+            ),
+            (
+                "sentinel".to_string(),
+                "Sentinel".to_string(),
+                "".to_string(),
+            ),
+            (
+                "intelligence-specialist".to_string(),
+                "Intelligence Specialist".to_string(),
+                "".to_string(),
+            ),
+            (
+                "loop-drafter".to_string(),
+                "Loop Drafter".to_string(),
+                "".to_string(),
+            ),
+            (
+                "private-lance".to_string(),
+                "Private Lance".to_string(),
+                "".to_string(),
+            ),
+            (
+                "loop-worker".to_string(),
+                "Loop Worker".to_string(),
+                "".to_string(),
+            ),
+            (
+                "sergeant-trace".to_string(),
+                "Sergeant Trace".to_string(),
+                "".to_string(),
+            ),
+        ];
+        let subs = vec![
+            json!({"role_hint":"Corporal Vera","status":"done","task_summary":"mess hall drop-by","started_at_ms":10}),
+            json!({"role_hint":"chat-task-read","status":"done","task_summary":"read task","started_at_ms":20}),
+            json!({"role_hint":"Private Lance","status":"done","task_summary":"mess hall drop-by","started_at_ms":30}),
+            json!({"role_hint":"Sergeant Trace","status":"working","task_summary":"mess hall drop-by","started_at_ms":40}),
+            json!({"role_hint":"Intelligence Specialist","status":"done","task_summary":"watch","started_at_ms":50}),
+            json!({"role_hint":"sentinel","status":"done","task_summary":"sentinel watch","started_at_ms":60}),
+        ];
+        let roster = merge_agent_roster(&persona, &subs);
+        assert_eq!(roster.len(), 6, "{roster:?}");
+        let by_role = |role: &str| roster.iter().find(|a| a["role"] == role).unwrap().clone();
+        assert_eq!(by_role("chat-task-read")["name"], "Corporal Vera");
+        assert_eq!(by_role("chat-task-read")["history_count"], 2);
+        assert_eq!(by_role("chat-task-read")["last_task"], "read task");
+        assert_eq!(by_role("loop-drafter")["name"], "Private Lance");
+        assert_eq!(by_role("loop-drafter")["history_count"], 1);
+        assert_eq!(by_role("loop-worker")["name"], "Sergeant Trace");
+        assert_eq!(by_role("loop-worker")["status"], "working");
+        assert_eq!(by_role("sentinel")["name"], "Sentinel");
+        assert_eq!(by_role("sentinel")["history_count"], 2);
+        assert_eq!(by_role("sentinel")["last_task"], "sentinel watch");
+        assert!(roster.iter().all(|a| a["has_persona"] == true));
+        // Every crew row carries its specialty:
+        for role in [
+            "colonel-rook",
+            "chat-task-read",
+            "corporal-radar",
+            "sentinel",
+            "loop-drafter",
+            "loop-worker",
+        ] {
+            assert_eq!(
+                by_role(role)["specialty"],
+                crate::persona::specialty_for_role(role).unwrap(),
+                "{role} specialty"
+            );
+        }
+        assert!(
+            by_role("sentinel")["specialty"]
+                .as_str()
+                .unwrap()
+                .contains("intelligence")
+        );
     }
 
     #[test]

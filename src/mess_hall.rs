@@ -67,6 +67,15 @@ pub const CREW: [&str; 6] = [
     "Sergeant Trace",
 ];
 
+/// Canonical role id behind a crew display name. Drop-by spawns keep
+/// the display name as spawn hint (a canonical chat-task-read /
+/// loop-worker hint would lose mess-hall tools to the scope-enforced
+/// and fail-closed loop toolsets); the registry canonicalizes the
+/// record to this id, so runs land on the one roster row per person.
+pub fn crew_role_id(name: &str) -> String {
+    crate::persona::resolve_role_stem(name).unwrap_or_else(|| name.to_string())
+}
+
 pub fn crew_pair(slot: u64) -> (&'static str, &'static str) {
     let i = (slot as usize * 2) % CREW.len();
     (CREW[i], CREW[(i + 1) % CREW.len()])
@@ -183,5 +192,19 @@ mod tests {
         assert_eq!(topic_for_slot(TOPICS.len() as u64), topic_for_slot(0));
         let drives: std::collections::HashSet<_> = CREW.iter().map(|n| drive_for(n)).collect();
         assert_eq!(drives.len(), CREW.len());
+        // Every crew display name maps to its canonical role id, so
+        // drop-by registry records land on the one roster row:
+        let ids: Vec<String> = CREW.iter().map(|n| crew_role_id(n)).collect();
+        assert_eq!(
+            ids,
+            vec![
+                "colonel-rook",
+                "chat-task-read",
+                "corporal-radar",
+                "sentinel",
+                "loop-drafter",
+                "loop-worker",
+            ]
+        );
     }
 }
