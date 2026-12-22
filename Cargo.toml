@@ -6,13 +6,13 @@ rust-version = "1.99.0"
 
 [dependencies]
 log = "0.4.35"
-libc = "0.2.191"
+libc = "0.2.192"
 env_logger = "0.11.13"
 subtle = "2.6.1"
 #serenity = { git = "https://github.com/serenity-rs/serenity", branch = "current", features = ["full"] }
 
 
-tokio = { version = "1.54.2", features = [
+tokio = { version = "1.55.0", features = [
     "macros",
     "rt-multi-thread",
     "time",
@@ -37,7 +37,7 @@ serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 toml = "1.2.1"
 dotenv = "0.15"
-tracing = "0.1.44"
+tracing = "0.1.45"
 #reqwest = { version = "0.12", features = ["json", "blocking", "rustls-tls"] }
 
 reqwest = { version = "0.13.5", default-features = false, features = ["json", "blocking", "multipart", "rustls-no-provider"] }
@@ -54,10 +54,10 @@ uuid = { version = "1.29.3", features = ["v4", "serde"] }
 # We keep default-features = false + explicit ring via runtime install to avoid aws-lc-rs conflict.
 
 
-regex = "1.13.1"
-notify = "8.2.1"
+regex = "1.13.2"
+notify = "9.0.1"
 
-lettre = { version = "0.11.23", default-features = false, features = ["builder", "smtp-transport", "rustls-tls"] }
+lettre = { version = "0.11.26", default-features = false, features = ["builder", "smtp-transport", "rustls-tls"] }
 
 # IMAP for email tools. We avoid "default" features if possible to reduce openssl pull.
 # If imap still pulls openssl on your system, you may need to set OPENSSL_NO_VENDOR=1
@@ -69,10 +69,10 @@ native-tls = "0.2.18"
 
 # === File display (task 422) ===
 # Spreadsheet reading for display_file (.xlsx first sheet to a table).
-calamine = "0.39"
+calamine = "0.40.0"
 # PDF text extraction for display_file (minimum viable PDF rendering).
 pdf-extract = "0.12"
-similar = "3.2.1"
+similar = "3.3.0"
 sqlx = { version = "0.9.1", features = [
     "runtime-tokio",
     "sqlite",
@@ -95,7 +95,7 @@ url = "2.5"
 # Lets Helix connect to external MCP servers (stdio subprocesses like the
 # standalone google-mcp, or remote streamable HTTP like You.com search).
 # Pinned to the same rmcp version the google-mcp server was built with.
-rmcp = { version = "3.13.0", features = ["transport-child-process", "transport-streamable-http-client-reqwest", "client"] }
+rmcp = { version = "3.16.0", features = ["transport-child-process", "transport-streamable-http-client-reqwest", "client"] }
 http = "1"
 
 # === SSH / Remote Project Scanner support (Task 171) ===
@@ -114,7 +114,7 @@ http = "1"
 # Do NOT use vendored-openssl unless you have Perl installed.
 ssh2 = { version = "0.9.7", optional = true }
 
-russh = { version = "0.66.1", default-features = false, features = ["aws-lc-rs"] }
+russh = { version = "0.66.2", default-features = false, features = ["aws-lc-rs"] }
 rand_core = "0.10.1"
 getrandom = "0.4.4"
 
