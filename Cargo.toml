@@ -1,6 +1,6 @@
 [package]
 name = "helix"
-version = "1.0.3-pre"
+version = "1.0.4-pre"
 edition = "2024"
 rust-version = "1.99.0"
 
