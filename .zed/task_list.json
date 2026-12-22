@@ -12062,6 +12062,38 @@
                       "title": "Documentation: docs/memory-slow-fast.md and CHANGELOG entry"
                 }
           ]
+    },
+    {
+          "id": 456,
+          "title": "Web UI Update button runs install.sh with sudo password prompt; Restart button merged away",
+          "description": "John 2026-12-21: the Update and Restart buttons were useless headless (interactive sudo / polkit, no terminal to answer). Make Update run his ./install.sh and request the password; install.sh already restarts helix at the end, so the separate Restart button and /ops/restart endpoint are removed and merged into one Update / Restart button.",
+          "status": "in_progress",
+          "dependencies": [],
+          "priority": "medium",
+          "details": "UI password modal (real password field, cleared after use, HTTPS-only ask); POST /ops/update takes the password in the JSON body behind the web token, refuses plain HTTP, shape-checks, validates via sudo -S -v on stdin, finds install.sh at repo ./install.sh then ~/install.sh (task 435 local script), refuses without systemd-run cgroup escape, pipes the password on stdin to the detached job. Wrapper reads one line, exports a sudo function feeding sudo -S to every install.sh sudo call (sudo -n keep-alive passes through), unsets after. Password never logged, never on disk, never in argv; while the job runs it sits in the job shell environment (same-user /proc readable) - stated in code. Live R630 drill pending Johns merge/install.",
+          "testStrategy": "cargo fmt --check, clippy --all-targets -D warnings, targeted ops tests incl fake-sudo end-to-end wrapper run, task-list validator, bins compile. Live drill (John): merge, install once by hand, then Update / Restart button, type sudo password, watch ops log run install.sh through restart.",
+          "subtasks": [
+                {
+                      "id": "456.1",
+                      "status": "done",
+                      "title": "Error checking: password shape, TLS refusal, missing install.sh, wrong password validated before launch"
+                },
+                {
+                      "id": "456.2",
+                      "status": "done",
+                      "title": "Cargo test coverage: wrapper script, find_install_script, sudo check mapping, fake-sudo end-to-end, HTTP contracts"
+                },
+                {
+                      "id": "456.3",
+                      "status": "done",
+                      "title": "Documentation: CHANGELOG entry and in-code security tradeoff notes"
+                },
+                {
+                      "id": "456.4",
+                      "status": "pending",
+                      "title": "Live R630 drill (Johns step): Update / Restart button runs install.sh with typed sudo password through the restart"
+                }
+          ]
     }
 
   ]
