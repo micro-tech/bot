@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+### Changed (Rust toolchain 1.100.1)
+
+- **Rust pin**: rust-toolchain.toml channel 1.100 to 1.100.1 (released 2026-11-27) and CI toolchain 1.100.0 to 1.100.1, so local, R630, and CI builds all use the same patch release. Cargo rust-version (MSRV) stays 1.99.0.
+
 ### Changed (version bump)
 
 - **Version bump**: Cargo.toml 1.0.2-pre to 1.0.4-pre (Cargo.lock updated); UI bundle version 2026-11-18-v2.3.1 to 2026-12-21-v2.3.3 in the two hardcoded spots (HTML comment + brand span). Cargo version flows to a2a_handler.rs / unix_socket.rs via CARGO_PKG_VERSION automatically.
