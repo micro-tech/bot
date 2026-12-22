@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ### Changed (cleanup: archive old reviews, drop tracked backups)
 
-- Moved the four root code/harness review files to docs/archive/reviews/ (content unchanged) and removed three tracked .zed task-list .bak files; .gitignore now covers *.bak and *.bak-* so backups stay out of the tree. Prep for eventual PreRelese to master release; hartbeat.md and push.sh stay (both referenced/live).
+- Moved the four root code/harness review files to docs/archive/reviews/ (content unchanged) and removed three tracked .zed task-list .bak files; .gitignore now covers *.bak and *.bak-* so backups stay out of the tree. Prep for eventual PreRelese to master release; hartbeat.md and push.sh stay (both referenced/live). Also removed the stale .doc/markmap tree (28 files, untouched since Oct, no code/CI/build references and no generator) with its two duplicate build-markmaps scripts and the markmap rule file; the live nightly diagrams in docs/diagrams stay.
 
 ### Fixed (agent roster alias duplicates; Intelligence Specialist is Sentinel)
 
