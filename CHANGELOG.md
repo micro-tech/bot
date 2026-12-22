@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+### Changed (version bump)
+
+- **Version bump**: Cargo.toml 1.0.2-pre to 1.0.3-pre (Cargo.lock updated); UI bundle version 2026-11-18-v2.3.1 to 2026-12-21-v2.3.2 in the two hardcoded spots (HTML comment + brand span). Cargo version flows to a2a_handler.rs / unix_socket.rs via CARGO_PKG_VERSION automatically.
+
 ### Changed (web UI Update button runs install.sh with sudo password; Restart merged away)
 
 - **One button**: Update and Restart are merged into **Update / Restart**. It runs John's own `./install.sh` (found at the checkout's `install.sh`, else `~/install.sh` where it lives on the R630) — pull, config-safe build, installer, and the final `systemctl restart helix` are all install.sh's job, so the separate Restart button and the `/ops/restart` endpoint are removed. No more reimplemented pull/build/installer sequence in the web server, and no more buttons that die at a headless sudo/polkit prompt.
