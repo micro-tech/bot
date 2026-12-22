@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+### Changed (cleanup: archive old reviews, drop tracked backups)
+
+- Moved the four root code/harness review files to docs/archive/reviews/ (content unchanged) and removed three tracked .zed task-list .bak files; .gitignore now covers *.bak and *.bak-* so backups stay out of the tree. Prep for eventual PreRelese to master release; hartbeat.md and push.sh stay (both referenced/live).
+
 ### Fixed (agent roster alias duplicates; Intelligence Specialist is Sentinel)
 
 - **Root cause**: the web UI re-unioned the already-merged server roster with raw registry records keyed by display name, recreating duplicates (Corporal Vera twice, Private Lance beside Loop Drafter, Sergeant Trace beside Loop Worker) and double-counting runs. The UI now renders the server roster as-is; records only flip working status/last task live, keyed by canonical role.

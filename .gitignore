@@ -95,3 +95,7 @@ canary/
 
 # Slow/fast curated memory runtime store
 curated_memory.json
+
+# Editor/task-list backups
+*.bak
+*.bak-*
