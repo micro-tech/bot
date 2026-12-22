@@ -6,6 +6,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+### Changed (web UI Update button runs install.sh with sudo password; Restart merged away)
+
+- **One button**: Update and Restart are merged into **Update / Restart**. It runs John's own `./install.sh` (found at the checkout's `install.sh`, else `~/install.sh` where it lives on the R630) — pull, config-safe build, installer, and the final `systemctl restart helix` are all install.sh's job, so the separate Restart button and the `/ops/restart` endpoint are removed. No more reimplemented pull/build/installer sequence in the web server, and no more buttons that die at a headless sudo/polkit prompt.
+- **Password prompt**: clicking the button opens a real password field (not `prompt()`). The sudo password is sent in the POST body over HTTPS only — the UI will not ask on a plain-HTTP page and the backend refuses the password on a plain-HTTP listener — behind the existing web-token gate. It is validated up front (`sudo -S -v`, fed on stdin) so a wrong password fails in the UI instead of mid-build, then piped on stdin to the detached job; the job's wrapper feeds it via `sudo -S` to every sudo call install.sh makes (the `sudo -n` keep-alive tick passes through untouched), so the run never depends on the sudo timestamp surviving the build. The password is never logged, never written to disk, and never in argv; while the job runs it lives in the job shell's environment (readable via `/proc` by the same user — the stated tradeoff of feeding sudo inside install.sh) and is unset when the job ends. Without `systemd-run` cgroup escape the endpoint refuses rather than letting install.sh's restart kill the updater mid-install.
+
 ### Changed (cleanup: archive old reviews, drop tracked backups)
 
 - Moved the four root code/harness review files to docs/archive/reviews/ (content unchanged) and removed three tracked .zed task-list .bak files; .gitignore now covers *.bak and *.bak-* so backups stay out of the tree. Prep for eventual PreRelese to master release; hartbeat.md and push.sh stay (both referenced/live). Also removed the stale .doc/markmap tree (28 files, untouched since Oct, no code/CI/build references and no generator) with its two duplicate build-markmaps scripts and the markmap rule file; the live nightly diagrams in docs/diagrams stay.

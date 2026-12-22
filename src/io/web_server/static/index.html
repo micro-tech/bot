@@ -369,7 +369,7 @@
             #conn-dot.red {
                 background: var(--danger);
             }
-            /* ── Ops buttons (tasks 228, 229) ─────────────────────── */
+            /* ── Ops button + sudo password modal (tasks 228, 456) ── */
             .ops-btn {
                 font-size: 0.8em;
                 padding: 4px 10px;
@@ -428,6 +428,45 @@
                 padding: 4px 12px;
                 font-size: 0.78em;
                 color: var(--muted);
+            }
+            #ops-password-modal {
+                display: none;
+                position: fixed;
+                inset: 0;
+                background: rgba(0, 0, 0, 0.55);
+                z-index: 1000;
+                align-items: center;
+                justify-content: center;
+            }
+            #ops-password-form {
+                background: var(--panel);
+                border: 1px solid var(--border);
+                border-radius: 12px;
+                padding: 18px;
+                max-width: 420px;
+                width: calc(100% - 48px);
+                display: flex;
+                flex-direction: column;
+                gap: 10px;
+            }
+            #ops-password-form p {
+                margin: 0;
+                font-size: 0.88em;
+                color: var(--muted);
+            }
+            #ops-password-input {
+                width: 100%;
+                box-sizing: border-box;
+                padding: 8px;
+                border-radius: 8px;
+                border: 1px solid var(--border);
+                background: var(--panel-alt);
+                color: inherit;
+            }
+            #ops-password-actions {
+                display: flex;
+                gap: 8px;
+                justify-content: flex-end;
             }
             #ops-log {
                 margin: 0;
@@ -1140,16 +1179,9 @@
                     <button
                         class="ops-btn"
                         onclick="opsUpdate()"
-                        title="git pull + cargo build --release + installer"
+                        title="run ./install.sh on the R630: git pull, build, install, restart Helix"
                     >
-                        Update
-                    </button>
-                    <button
-                        class="ops-btn"
-                        onclick="opsRestart()"
-                        title="restart the helix backend service"
-                    >
-                        Restart
+                        Update / Restart
                     </button>
                     <button
                         class="ops-btn"
@@ -1176,6 +1208,41 @@
                         </button>
                     </div>
                     <pre id="ops-log"></pre>
+                </div>
+                <!-- Sudo password prompt for Update (task 456). The password
+                     goes to Helix over HTTPS in the /ops/update body only;
+                     it is never stored in the browser or logged. -->
+                <div id="ops-password-modal">
+                    <form id="ops-password-form" autocomplete="off">
+                        <strong>Update Helix</strong>
+                        <p>
+                            Runs <code>./install.sh</code> on the R630: git
+                            pull, build, install, and restart Helix at the
+                            end. Enter your sudo password — it is sent over
+                            HTTPS to Helix only, never stored or logged.
+                        </p>
+                        <label>
+                            Sudo password
+                            <input
+                                id="ops-password-input"
+                                type="password"
+                                autocomplete="off"
+                                required
+                            />
+                        </label>
+                        <div id="ops-password-actions">
+                            <button
+                                type="button"
+                                class="ops-btn"
+                                id="ops-password-cancel"
+                            >
+                                Cancel
+                            </button>
+                            <button type="submit" class="ops-btn">
+                                Run install.sh
+                            </button>
+                        </div>
+                    </form>
                 </div>
                 <!-- Browser 2FA (tasks 350/355): one-shot screenshot + click/type/key
                      for the Google sign-in 2FA challenge on the headless Firefox.
@@ -1808,21 +1875,75 @@
                 if (st) st.textContent = text;
             }
 
+            // Sudo password prompt (task 456): a real password field, not
+            // prompt() which echoes in plain text. Resolves the typed
+            // password, or null on cancel/Escape. The input is cleared
+            // either way so the password never lingers in the DOM.
+            function opsAskPassword() {
+                return new Promise((resolve) => {
+                    const modal =
+                        document.getElementById("ops-password-modal");
+                    const form =
+                        document.getElementById("ops-password-form");
+                    const input =
+                        document.getElementById("ops-password-input");
+                    const cancel =
+                        document.getElementById("ops-password-cancel");
+                    const done = (value) => {
+                        input.value = "";
+                        modal.style.display = "none";
+                        form.onsubmit = null;
+                        cancel.onclick = null;
+                        document.removeEventListener("keydown", onKey);
+                        resolve(value);
+                    };
+                    const onKey = (e) => {
+                        if (e.key === "Escape") done(null);
+                    };
+                    form.onsubmit = (e) => {
+                        e.preventDefault();
+                        done(input.value || null);
+                    };
+                    cancel.onclick = () => done(null);
+                    document.addEventListener("keydown", onKey);
+                    modal.style.display = "flex";
+                    input.focus();
+                });
+            }
+
+            // One button for update + restart (task 456): install.sh
+            // pulls, builds, installs, and restarts Helix itself, so the
+            // old separate Restart button is gone. The sudo password is
+            // asked here and sent in the POST body over HTTPS; the
+            // backend refuses it on a plain-HTTP listener, and we refuse
+            // to even ask on a non-HTTPS page (localhost excepted).
             async function opsUpdate() {
-                if (
-                    !confirm(
-                        "Update Helix now?\n\nRuns: git pull && cargo build --release && cargo run --bin installer.\nThe backend will restart when the installer finishes.",
-                    )
-                )
+                const local = ["localhost", "127.0.0.1", "[::1]"].includes(
+                    location.hostname,
+                );
+                if (location.protocol !== "https:" && !local) {
+                    alert(
+                        "Update needs HTTPS: the sudo password must not cross the network in clear. Open Helix over https:// and try again.",
+                    );
                     return;
+                }
+                let password = await opsAskPassword();
+                if (!password) return;
                 opsUpdating = true;
                 opsSetStatus("starting update…");
                 try {
-                    const r = await opsFetch("/ops/update", { method: "POST" });
+                    const r = await opsFetch("/ops/update", {
+                        method: "POST",
+                        headers: { "Content-Type": "application/json" },
+                        body: JSON.stringify({ password }),
+                    });
+                    password = null;
                     const j = await r.json();
                     if (!r.ok) {
                         opsShowLog(
-                            "update failed to start: " + (j.error || r.status),
+                            "update failed to start: " +
+                                (j.error || r.status) +
+                                (j.hint ? "\n" + j.hint : ""),
                         );
                         opsUpdating = false;
                         opsSetStatus("");
@@ -1831,10 +1952,15 @@
                     opsShowLog(
                         (j.status === "already_running"
                             ? "update already running (pid " + j.pid + ")…"
-                            : "update started (" + j.via + ")…") + "\n",
+                            : "update started (" +
+                              j.via +
+                              ") running " +
+                              (j.script || "install.sh") +
+                              "…") + "\n",
                     );
                     setTimeout(pollOpsStatus, 2000);
                 } catch (e) {
+                    password = null;
                     opsShowLog("update error: " + e.message);
                     opsUpdating = false;
                     opsSetStatus("");
@@ -1847,7 +1973,7 @@
                     const r = await opsFetch("/ops/update/status");
                     j = await r.json();
                 } catch (e) {
-                    // Backend unreachable — the installer likely stopped it.
+                    // Backend unreachable — install.sh likely restarted it.
                     // The WS onclose handler is already reconnecting; onopen
                     // re-polls when the backend comes back.
                     opsSetStatus("backend restarting…");
@@ -1861,38 +1987,6 @@
                 }
                 opsUpdating = false;
                 opsSetStatus("update finished — see log");
-            }
-
-            async function opsRestart() {
-                if (!confirm("Restart the Helix backend now?")) return;
-                try {
-                    const r = await opsFetch("/ops/restart", {
-                        method: "POST",
-                    });
-                    const j = await r.json();
-                    if (!r.ok) {
-                        alert(
-                            "restart failed: " +
-                                (j.error || r.status) +
-                                "\n" +
-                                (j.detail || "") +
-                                "\n" +
-                                (j.hint || ""),
-                        );
-                        return;
-                    }
-                    // Deliberate restarting state; the existing WS
-                    // onclose→reconnect cycle takes over from here.
-                    opsSetStatus("restarting…");
-                    const dot = document.getElementById("conn-dot");
-                    if (dot) {
-                        dot.classList.remove("green");
-                        dot.classList.add("red");
-                        dot.title = "restarting…";
-                    }
-                } catch (e) {
-                    alert("restart error: " + e.message);
-                }
             }
 
             // ── BROWSER 2FA (tasks 350/355) ─────────────────────────────
