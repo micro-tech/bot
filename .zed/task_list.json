@@ -12094,6 +12094,33 @@
                       "title": "Live R630 drill (Johns step): Update / Restart button runs install.sh with typed sudo password through the restart"
                 }
           ]
+    },
+    {
+          "id": 457,
+          "title": "CI red on PreRelese cdf0e90: commander prompt 1296 chars breaks <1200 tightness assert",
+          "description": "Quartermaster 2026-12-23: pulled PreRelese cdf0e90 (PR #161 mess hall merged). Quota probe OK. cargo check --all-targets and cargo build exit 0, warning-free. cargo test --no-fail-fast: lib 1140 passed 1 failed 7 ignored, bin 1106/1/7, all other suites and doc (1/0/1) green. Sole failure both targets: tools::subagent_tool::tests::commander_prompt_is_short_and_mentions_tool panicked src/tools/subagent_tool.rs:925 keep it tight for small local models (1296 chars) vs assert len < 1200. Isolated exact rerun: FAILED 0/1, deterministic, not a flake (task 454 flake did not recur tonight). Cause: commit 7aef98b (2026-12-21, roster alias duplicates; crew specialties route to owner) added the crew identity/specialties roster sentence to COMMANDER_SYSTEM_PROMPT, pushing it over the limit; PR #161 (24d5226, mess_hall.rs only) did not touch it. Matches Gmail CI: PR run 24d5226 and final PreRelese cdf0e90 both failed windows-latest AND ubuntu-latest on 2026-12-22 evening. Ruled out: quota (probe OK 256 MiB), build/warnings (clean), mess-hall change, task 423 windows-only CI (this fails both OSes and locally), task 454 race (different test, deterministic isolated). Surveyor 1 dispatched 2026-12-23 to plan repair for Ranger 1.",
+          "status": "pending",
+          "dependencies": [],
+          "priority": "high",
+          "details": "Decide with evidence, do not just bump the number blindly: either trim COMMANDER_SYSTEM_PROMPT back under 1200 chars keeping the crew-specialty routing (compress roster wording elsewhere in the prompt), or raise the assert with a stated reason the roster earns the extra ~100 chars on small local models. Preferred starting point: shorten the roster sentence (names + one-word specialties) and/or cut redundancy elsewhere so the original tightness bar holds. Keep spawn_subagent mention and specialty routing intact; check any other test asserting prompt contents (commander_system_message_respects_gate etc).",
+          "testStrategy": "Isolated: cargo test --lib -- --exact tools::subagent_tool::tests::commander_prompt_is_short_and_mentions_tool green. Full: cargo test --no-fail-fast green lib+bin+doc; cargo check --all-targets warning-free. CI green on both windows-latest and ubuntu-latest for the fix PR / PreRelese tip.",
+          "subtasks": [
+                {
+                      "id": "457.1",
+                      "status": "pending",
+                      "title": "Error checking: prompt still routes by specialty and mentions spawn_subagent after trim (or assert raise justified in code)"
+                },
+                {
+                      "id": "457.2",
+                      "status": "pending",
+                      "title": "Cargo test coverage: isolated commander prompt test + full cargo test --no-fail-fast green"
+                },
+                {
+                      "id": "457.3",
+                      "status": "pending",
+                      "title": "Documentation: CHANGELOG entry and task close-out; CI both OSes green"
+                }
+          ]
     }
 ,
     {
