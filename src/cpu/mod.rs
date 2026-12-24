@@ -748,13 +748,88 @@ where
                 break;
             }
         }
-        let proposals =
+        let mut proposals =
             proposals.unwrap_or_else(|| crate::reasoning::cycle::fallback_hypotheses(&signals));
+        // PGR checkpoint (task 476): answer probability vs path
+        // probability decides stop / continue / switch before any
+        // assignment spends crew tokens. Stop assigns only the
+        // recognized top candidate; Switch escalates once to the
+        // hard LOCAL backend (or deterministic fallback when already
+        // hard); Continue keeps the normal cap. No LoRA, no logits.
+        let prompt_tokens_est = (signals.iter().map(|s| s.text.len()).sum::<usize>() / 4) as u64;
+        let mut proposal_cap = effort.max_proposals().min(3 - open.min(3));
+        if cfg.pgr_enabled() {
+            crate::reasoning::pgr::sort_by_belief(&mut proposals);
+            let outcomes = self
+                .reasoning
+                .as_ref()
+                .unwrap()
+                .get_state()
+                .await
+                .recent_outcomes;
+            let remaining = prompt_tokens_est * proposal_cap.saturating_sub(1) as u64;
+            let check = crate::reasoning::pgr::checkpoint(
+                &proposals,
+                signals.len(),
+                open,
+                &outcomes,
+                remaining,
+                cfg.pgr_thresholds(),
+            );
+            log_to_file(&format!(
+                "reasoning PGR: {:?} answer {:.2} path {:.2} saved_est {} ({})",
+                check.decision,
+                check.answer_probability,
+                check.path_probability,
+                check.tokens_saved_est,
+                check.reason
+            ));
+            self.reasoning.as_ref().unwrap().record_pgr(&check).await;
+            match check.decision {
+                crate::reasoning::pgr::PgrDecision::Stop => proposal_cap = 1,
+                crate::reasoning::pgr::PgrDecision::Continue => {}
+                crate::reasoning::pgr::PgrDecision::Switch => {
+                    if effort == crate::reasoning::cycle::Effort::Simple
+                        && cfg.hard_backend() != backend
+                    {
+                        let spec = crate::tools::subagent_tool::SpawnSpec {
+                            task: crate::reasoning::cycle::hypothesis_prompt(
+                                &cfg.default_goal(),
+                                &signals,
+                            ),
+                            backend: cfg.hard_backend(),
+                            role_hint: "Colonel Rook".to_string(),
+                            timeout_secs: 180,
+                            max_tool_rounds: Some(
+                                crate::reasoning::cycle::Effort::Hard.max_tool_rounds(),
+                            ),
+                            local_only: true,
+                        };
+                        let reply = crate::tools::subagent_tool::dispatch_spawn(&spec).await;
+                        if let Some(escalated) =
+                            crate::reasoning::cycle::parse_llm_hypotheses(&reply)
+                        {
+                            proposals = escalated;
+                            crate::reasoning::pgr::sort_by_belief(&mut proposals);
+                            proposal_cap = crate::reasoning::cycle::Effort::Hard
+                                .max_proposals()
+                                .min(3 - open.min(3));
+                            log_to_file("reasoning PGR: switch escalated to hard local backend");
+                        }
+                    } else {
+                        proposals = crate::reasoning::cycle::fallback_hypotheses(&signals);
+                        log_to_file("reasoning PGR: switch to deterministic fallback path");
+                    }
+                }
+            }
+        }
+        self.reasoning
+            .as_ref()
+            .unwrap()
+            .record_cycle_cost(now, prompt_tokens_est)
+            .await;
         // 5. Track + assign each as a real Rook assignment (#161).
-        for proposal in proposals
-            .iter()
-            .take(effort.max_proposals().min(3 - open.min(3)))
-        {
+        for proposal in proposals.iter().take(proposal_cap) {
             let engine = self.reasoning.as_ref().unwrap();
             let hyp_id = engine.propose_proposal(proposal).await;
             if let Some(signal) = signals.first() {
@@ -2067,6 +2142,7 @@ where
                 "type": "llm_output",
                 "correlation_id": correlation_id,
                 "msg": text,
+                "stats": payload["stats"].clone(),
             })
             .to_string(),
             timestamp: now_ms(),

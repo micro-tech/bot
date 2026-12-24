@@ -12236,19 +12236,19 @@
           ]
     }
     ,{
-          "id": 476,
-          "title": "Filing Cabinet phase 1 local secure + gateway stubs",
-          "description": "Rook order 2026-12-24: dual-path local secure storage + off-site Google/OneDrive gateway. Phase 1 local real, gateways fail-closed stubs, no secrets in config.",
+          "id": 477,
+          "title": "Mess-hall speak-aloud button",
+          "description": "John 2026-12-24: button on web UI to turn mess-hall speak aloud on/off, saved, per-agent voice, queue.",
           "status": "in_progress",
           "dependencies": [],
-          "priority": "high",
-          "details": "Branch ranger-filing-cabinet. Live drill pending Johns install; phase 2 OAuth transport separate.",
-          "testStrategy": "cargo fmt --check, clippy --all-targets -D warnings, targeted tests, validator, bins compile.",
+          "priority": "medium",
+          "details": "Branch sapper-messhall-speak. Live drill pending install.",
+          "testStrategy": "node messhall-speak.test.js, fmt, validator, bins.",
           "subtasks": [
-                {"id": "476.1", "status": "done", "title": "Error checking: traversal/size/tamper/disabled fail-closed guards"},
-                {"id": "476.2", "status": "done", "title": "Cargo test coverage: targeted unit tests for this task"},
-                {"id": "476.3", "status": "done", "title": "Documentation: CHANGELOG entry and module docs"},
-                {"id": "476.4", "status": "pending", "title": "Live drill (Johns step): install and verify on R630"}
+                {"id": "477.1", "status": "done", "title": "Error checking: new posts only, silent fail, serial queue"},
+                {"id": "477.2", "status": "done", "title": "Cargo test coverage: node pure-helper tests plus validator"},
+                {"id": "477.3", "status": "done", "title": "Documentation: CHANGELOG entry"},
+                {"id": "477.4", "status": "pending", "title": "Live drill (Johns step): install, toggle on, hear crew"}
           ]
     }
   ]
