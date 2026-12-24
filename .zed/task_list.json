@@ -12062,7 +12062,136 @@
                       "title": "Documentation: docs/memory-slow-fast.md and CHANGELOG entry"
                 }
           ]
+    },
+    {
+          "id": 456,
+          "title": "Web UI Update button runs install.sh with sudo password prompt; Restart button merged away",
+          "description": "John 2026-12-21: the Update and Restart buttons were useless headless (interactive sudo / polkit, no terminal to answer). Make Update run his ./install.sh and request the password; install.sh already restarts helix at the end, so the separate Restart button and /ops/restart endpoint are removed and merged into one Update / Restart button.",
+          "status": "in_progress",
+          "dependencies": [],
+          "priority": "medium",
+          "details": "UI password modal (real password field, cleared after use, HTTPS-only ask); POST /ops/update takes the password in the JSON body behind the web token, refuses plain HTTP, shape-checks, validates via sudo -S -v on stdin, finds install.sh at repo ./install.sh then ~/install.sh (task 435 local script), refuses without systemd-run cgroup escape, pipes the password on stdin to the detached job. Wrapper reads one line, exports a sudo function feeding sudo -S to every install.sh sudo call (sudo -n keep-alive passes through), unsets after. Password never logged, never on disk, never in argv; while the job runs it sits in the job shell environment (same-user /proc readable) - stated in code. Live R630 drill pending Johns merge/install.",
+          "testStrategy": "cargo fmt --check, clippy --all-targets -D warnings, targeted ops tests incl fake-sudo end-to-end wrapper run, task-list validator, bins compile. Live drill (John): merge, install once by hand, then Update / Restart button, type sudo password, watch ops log run install.sh through restart.",
+          "subtasks": [
+                {
+                      "id": "456.1",
+                      "status": "done",
+                      "title": "Error checking: password shape, TLS refusal, missing install.sh, wrong password validated before launch"
+                },
+                {
+                      "id": "456.2",
+                      "status": "done",
+                      "title": "Cargo test coverage: wrapper script, find_install_script, sudo check mapping, fake-sudo end-to-end, HTTP contracts"
+                },
+                {
+                      "id": "456.3",
+                      "status": "done",
+                      "title": "Documentation: CHANGELOG entry and in-code security tradeoff notes"
+                },
+                {
+                      "id": "456.4",
+                      "status": "pending",
+                      "title": "Live R630 drill (Johns step): Update / Restart button runs install.sh with typed sudo password through the restart"
+                }
+          ]
+    }
+,
+    {
+          "id": 465,
+          "title": "Problem DAG: checker-gated decomposition with Rook assignments",
+          "description": "Best-of-three Dec 23: subgoal nodes with dependencies, parent closes only when dependencies done with evidence, parallel-ready detection, blind review, replan on failure, checkpoint persistence, caps.",
+          "status": "in_progress",
+          "dependencies": [],
+          "priority": "high",
+          "details": "src/problem_dag.rs standalone off PreRelese, reuses mess_hall ASSIGN/REPORT tracking, prediction field per node, atomic JSON checkpoint.",
+          "testStrategy": "cargo test problem_dag, fmt, clippy --all-targets -D warnings, validator, bins. Live drill pending Johns install.",
+          "subtasks": [
+                {"id": "465.1", "status": "done", "title": "Error checking: cycle, unknown dep, duplicate id, node cap, evidence gate"},
+                {"id": "465.2", "status": "done", "title": "Cargo test coverage: ready parallel, parent gate, assign/replan, checkpoint, blind review"},
+                {"id": "465.3", "status": "done", "title": "Documentation: module header and CHANGELOG entry"},
+                {"id": "465.4", "status": "pending", "title": "Live drill (Johns step): run one real problem DAG through Rook assignments after install"}
+          ]
+    },
+    {
+          "id": 466,
+          "title": "Reliability compare and context audit",
+          "description": "Same-task success vs failure trajectory diff, capable-vs-reliable flag, context-present-at-bad-decision audit for MemDirector, predict-then-test prediction check.",
+          "status": "in_progress",
+          "dependencies": [465],
+          "priority": "high",
+          "details": "src/reliability.rs standalone; trajectories from exec log records; suspect context audit note; prediction_held check.",
+          "testStrategy": "cargo test reliability, fmt, clippy --all-targets -D warnings, validator, bins.",
+          "subtasks": [
+                {"id": "466.1", "status": "done", "title": "Error checking: empty runs, missing prediction, clean context returns no note"},
+                {"id": "466.2", "status": "done", "title": "Cargo test coverage: capable-unreliable diff, reliable threshold, prediction held"},
+                {"id": "466.3", "status": "done", "title": "Documentation: module header and CHANGELOG entry"},
+                {"id": "466.4", "status": "pending", "title": "Live drill (Johns step): compare one repeated task after install"}
+          ]
     }
 
+    ,{
+          "id": 460,
+          "title": "Retire hy_evo, NodeResult neutral home",
+          "description": "Audit: hy_evo dead, zero callers, population never seeded. Move NodeResult to src/node_result.rs, delete module/cpu field/workflow executor/Ollama reflection impl.",
+          "status": "in_progress",
+          "dependencies": [],
+          "priority": "high",
+          "details": "Learning A+B best-of-three build, branch ranger-learning-ab. Live drill pending Johns install; routine not enabled.",
+          "testStrategy": "cargo fmt --check, clippy --all-targets -D warnings, targeted tests, validator, bins compile.",
+          "subtasks": [
+                {"id": "460.1", "status": "done", "title": "Error checking: fail-closed gates, inconclusive replay never trusts"},
+                {"id": "460.2", "status": "done", "title": "Cargo test coverage: targeted unit tests for this task"},
+                {"id": "460.3", "status": "done", "title": "Documentation: CHANGELOG entry and module docs"},
+                {"id": "460.4", "status": "pending", "title": "Live drill (Johns step): install and verify on R630"}
+          ]
+    }
+    ,{
+          "id": 461,
+          "title": "Self-improve config honesty and local pin",
+          "description": "Delete dead cadence/max_worktrees/triage_backend, enforce phase arms 1/2/3, draft_backend local default, local_only true.",
+          "status": "in_progress",
+          "dependencies": [],
+          "priority": "high",
+          "details": "Learning A+B best-of-three build, branch ranger-learning-ab. Live drill pending Johns install; routine not enabled.",
+          "testStrategy": "cargo fmt --check, clippy --all-targets -D warnings, targeted tests, validator, bins compile.",
+          "subtasks": [
+                {"id": "461.1", "status": "done", "title": "Error checking: fail-closed gates, inconclusive replay never trusts"},
+                {"id": "461.2", "status": "done", "title": "Cargo test coverage: targeted unit tests for this task"},
+                {"id": "461.3", "status": "done", "title": "Documentation: CHANGELOG entry and module docs"},
+                {"id": "461.4", "status": "pending", "title": "Live drill (Johns step): install and verify on R630"}
+          ]
+    }
+    ,{
+          "id": 462,
+          "title": "Learning intake tips rubrics Anchor",
+          "description": "Trajectory tips/rubrics from exec_log and assignment outcomes, lessons through MemDirector, Anchor replay gate before trusted.",
+          "status": "in_progress",
+          "dependencies": [],
+          "priority": "high",
+          "details": "Learning A+B best-of-three build, branch ranger-learning-ab. Live drill pending Johns install; routine not enabled.",
+          "testStrategy": "cargo fmt --check, clippy --all-targets -D warnings, targeted tests, validator, bins compile.",
+          "subtasks": [
+                {"id": "462.1", "status": "done", "title": "Error checking: fail-closed gates, inconclusive replay never trusts"},
+                {"id": "462.2", "status": "done", "title": "Cargo test coverage: targeted unit tests for this task"},
+                {"id": "462.3", "status": "done", "title": "Documentation: CHANGELOG entry and module docs"},
+                {"id": "462.4", "status": "pending", "title": "Live drill (Johns step): install and verify on R630"}
+          ]
+    }
+    ,{
+          "id": 463,
+          "title": "GUARD and Rook promotion",
+          "description": "Newly-broken vs never-solved split, lesson proposal mess-hall post, Rook promotion assignment, stability check. Routine stays disabled; 464 drill is Johns tap.",
+          "status": "in_progress",
+          "dependencies": [],
+          "priority": "high",
+          "details": "Learning A+B best-of-three build, branch ranger-learning-ab. Live drill pending Johns install; routine not enabled.",
+          "testStrategy": "cargo fmt --check, clippy --all-targets -D warnings, targeted tests, validator, bins compile.",
+          "subtasks": [
+                {"id": "463.1", "status": "done", "title": "Error checking: fail-closed gates, inconclusive replay never trusts"},
+                {"id": "463.2", "status": "done", "title": "Cargo test coverage: targeted unit tests for this task"},
+                {"id": "463.3", "status": "done", "title": "Documentation: CHANGELOG entry and module docs"},
+                {"id": "463.4", "status": "pending", "title": "Live drill (Johns step): install and verify on R630"}
+          ]
+    }
   ]
 }

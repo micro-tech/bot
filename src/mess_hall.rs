@@ -11,6 +11,12 @@ use std::sync::{Mutex, OnceLock};
 
 pub const CAP: usize = 200;
 pub const MAX_TEXT: usize = 2000;
+/// Posts on one seed topic before Radar rotates to the next seed.
+pub const TOPIC_POST_LIMIT: usize = 8;
+/// Recent posts checked for near-duplicates.
+pub const REPEAT_WINDOW: usize = 20;
+/// Posts an assignment may stay open before it escalates to Rook.
+pub const ASSIGNMENT_ESCALATE_AFTER: usize = 8;
 
 #[derive(Debug, Clone, Serialize)]
 pub struct MessMessage {
@@ -20,9 +26,125 @@ pub struct MessMessage {
     pub text: String,
 }
 
-fn room() -> &'static Mutex<VecDeque<MessMessage>> {
-    static ROOM: OnceLock<Mutex<VecDeque<MessMessage>>> = OnceLock::new();
-    ROOM.get_or_init(|| Mutex::new(VecDeque::new()))
+/// A concrete check Colonel Rook assigned to a named owner. Only for
+/// checks the crew themselves raised in chat; voluntary spirit kept.
+#[derive(Debug, Clone, Serialize)]
+pub struct Assignment {
+    pub id: u64,
+    pub owner: String,
+    pub task: String,
+    pub opened_at_post: u64,
+    pub escalated: bool,
+}
+
+#[derive(Default)]
+struct Room {
+    messages: VecDeque<MessMessage>,
+    topic_idx: usize,
+    topic_posts: usize,
+    assignments: Vec<Assignment>,
+    next_assignment: u64,
+}
+
+fn room() -> &'static Mutex<Room> {
+    static ROOM: OnceLock<Mutex<Room>> = OnceLock::new();
+    ROOM.get_or_init(|| Mutex::new(Room::default()))
+}
+
+fn push(guard: &mut Room, from: &str, text: String) -> MessMessage {
+    let id = guard.messages.back().map(|m| m.id + 1).unwrap_or(1);
+    let msg = MessMessage {
+        id,
+        at_ms: crate::utils::now_ms(),
+        from: from.chars().take(80).collect(),
+        text,
+    };
+    guard.messages.push_back(msg.clone());
+    while guard.messages.len() > CAP {
+        guard.messages.pop_front();
+    }
+    msg
+}
+
+/// Normalized word set for similarity: lowercase alphanumerics only.
+fn word_set(text: &str) -> std::collections::HashSet<String> {
+    text.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// Jaccard similarity of word sets, 0.0..=1.0.
+pub fn similarity(a: &str, b: &str) -> f64 {
+    let (a, b) = (word_set(a), word_set(b));
+    if a.is_empty() || b.is_empty() {
+        return 0.0;
+    }
+    let inter = a.intersection(&b).count() as f64;
+    let union = a.union(&b).count() as f64;
+    inter / union
+}
+
+const PROMISE_PHRASES: [&str; 10] = [
+    "i will check",
+    "i'll check",
+    "i can check",
+    "let me check",
+    "i will look",
+    "i'll look",
+    "i will verify",
+    "i'll verify",
+    "should i check",
+    "we need to check",
+];
+
+/// Promise-only post: announces a future check with no evidence in
+/// the same post (no digit, no past-tense result, no cannot).
+pub fn is_promise_only(text: &str) -> bool {
+    let lower = text.to_lowercase();
+    if !PROMISE_PHRASES.iter().any(|p| lower.contains(p)) {
+        return false;
+    }
+    let has_evidence = text.chars().any(|c| c.is_ascii_digit())
+        || ["checked", "found", "cannot", "can't", "unable", "result"]
+            .iter()
+            .any(|w| lower.contains(w));
+    !has_evidence
+}
+
+/// Parse a Rook assignment: ASSIGN @Owner Name: deliverable
+pub fn parse_assignment(from: &str, text: &str) -> Option<(String, String)> {
+    if from != "Colonel Rook" {
+        return None;
+    }
+    let rest = text.trim().strip_prefix("ASSIGN @")?;
+    let (owner, task) = rest.split_once(':')?;
+    let (owner, task) = (owner.trim(), task.trim());
+    if owner.is_empty() || task.is_empty() {
+        return None;
+    }
+    Some((owner.to_string(), task.to_string()))
+}
+
+/// Parse an owner report: REPORT #<id>: evidence / cannot ...
+pub fn parse_report(text: &str) -> Option<u64> {
+    let rest = text.trim().strip_prefix("REPORT #")?;
+    let digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+    digits.parse().ok()
+}
+
+pub fn open_assignments() -> Vec<Assignment> {
+    room()
+        .lock()
+        .unwrap_or_else(|p| p.into_inner())
+        .assignments
+        .clone()
+}
+
+pub fn current_topic() -> &'static str {
+    let guard = room().lock().unwrap_or_else(|p| p.into_inner());
+    TOPICS[guard.topic_idx % TOPICS.len()]
 }
 
 pub fn post(from: &str, text: &str) -> Result<MessMessage, String> {
@@ -36,16 +158,100 @@ pub fn post(from: &str, text: &str) -> Result<MessMessage, String> {
     }
     let text: String = text.chars().take(MAX_TEXT).collect();
     let mut guard = room().lock().unwrap_or_else(|p| p.into_inner());
-    let id = guard.back().map(|m| m.id + 1).unwrap_or(1);
-    let msg = MessMessage {
-        id,
-        at_ms: crate::utils::now_ms(),
-        from: from.chars().take(80).collect(),
-        text,
-    };
-    guard.push_back(msg.clone());
-    while guard.len() > CAP {
-        guard.pop_front();
+
+    // Anti-repeat (Dec 22: Radar and Sentinel posted the identical
+    // opener, then the room looped). Near-duplicate of any recent
+    // post, any author, is rejected: say something new or stay quiet.
+    if let Some(dup) = guard
+        .messages
+        .iter()
+        .rev()
+        .take(REPEAT_WINDOW)
+        .find(|m| similarity(&m.text, &text) >= 0.75)
+    {
+        return Err(format!(
+            "too similar to #{} from {} — say something new or stay quiet",
+            dup.id, dup.from
+        ));
+    }
+    // Do, do not discuss: promise-only checking posts are rejected.
+    // Call the tool this turn, then post the evidence.
+    if is_promise_only(&text) && parse_report(&text).is_none() {
+        return Err(
+            "do not promise a check — call the tool now, then post what you found \
+             (or report you cannot)"
+                .into(),
+        );
+    }
+
+    let msg = push(&mut guard, from, text.clone());
+
+    // Rook assignment opens tracked work; owner REPORT closes it.
+    if let Some((owner, task)) = parse_assignment(from, &text) {
+        guard.next_assignment += 1;
+        let id = guard.next_assignment;
+        guard.assignments.push(Assignment {
+            id,
+            owner: owner.clone(),
+            task: task.clone(),
+            opened_at_post: msg.id,
+            escalated: false,
+        });
+        push(
+            &mut guard,
+            "Corporal Radar",
+            format!(
+                "Assignment #{id} logged: {owner} owns: {task}. Report back with \
+                 REPORT #{id}: plus tool evidence, or say plainly you cannot."
+            ),
+        );
+    }
+    if let Some(id) = parse_report(&text)
+        && let Some(pos) = guard
+            .assignments
+            .iter()
+            .position(|a| a.id == id && a.owner == from)
+    {
+        guard.assignments.remove(pos);
+        push(
+            &mut guard,
+            "Corporal Radar",
+            format!("Assignment #{id} closed by {from}."),
+        );
+    }
+    // Escalate stale assignments to Rook instead of looping.
+    let stale: Vec<u64> = guard
+        .assignments
+        .iter()
+        .filter(|a| {
+            !a.escalated
+                && msg.id.saturating_sub(a.opened_at_post) >= ASSIGNMENT_ESCALATE_AFTER as u64
+        })
+        .map(|a| a.id)
+        .collect();
+    for id in stale {
+        if let Some(a) = guard.assignments.iter_mut().find(|a| a.id == id) {
+            a.escalated = true;
+            let note = format!(
+                "@Colonel Rook assignment #{id} for {} is still open: {}. \
+                 Reassign it or close it, sir.",
+                a.owner, a.task
+            );
+            push(&mut guard, "Corporal Radar", note);
+        }
+    }
+
+    // Topic closer: rotate the seed after TOPIC_POST_LIMIT posts.
+    guard.topic_posts += 1;
+    if guard.topic_posts >= TOPIC_POST_LIMIT {
+        guard.topic_posts = 0;
+        guard.topic_idx = (guard.topic_idx + 1) % TOPICS.len();
+        let topic = TOPICS[guard.topic_idx];
+        push(
+            &mut guard,
+            "Corporal Radar",
+            format!("That topic has run its course. New topic: {topic}"),
+        );
     }
     Ok(msg)
 }
@@ -53,7 +259,12 @@ pub fn post(from: &str, text: &str) -> Result<MessMessage, String> {
 /// Messages after `since_id` (0 = all currently held).
 pub fn read(since_id: u64) -> Vec<MessMessage> {
     let guard = room().lock().unwrap_or_else(|p| p.into_inner());
-    guard.iter().filter(|m| m.id > since_id).cloned().collect()
+    guard
+        .messages
+        .iter()
+        .filter(|m| m.id > since_id)
+        .cloned()
+        .collect()
 }
 
 /// Crew rotation for the drop-by routine. Pairs advance every 2h slot
@@ -127,10 +338,31 @@ pub fn drive_for(name: &str) -> &'static str {
 /// open with the slot topic through your own drive. Showing up with
 /// a subject is the routine's job — an empty room helps nobody.
 pub fn drop_by_task(name: &str, slot: u64) -> String {
+    let assignments = open_assignments();
+    let assignment_note = if assignments.is_empty() {
+        String::new()
+    } else {
+        let list: Vec<String> = assignments
+            .iter()
+            .map(|a| format!("#{} {} owns: {}", a.id, a.owner, a.task))
+            .collect();
+        format!(
+            " Open assignments: {}. If one is yours, do it with a tool this turn and post REPORT #<id>: plus the evidence, or plainly say you cannot.",
+            list.join("; ")
+        )
+    };
+    let rook_note = if name == "Colonel Rook" {
+        " As commander: if the crew raised a concrete check nobody owns, assign it in your post exactly as: ASSIGN @<crew name>: <specific deliverable>. One owner, one deliverable. Do not assign vague work or anything the crew did not raise."
+    } else {
+        ""
+    };
     format!(
-        "Mess hall drop-by. You are {name}. Your drive: {}. FIRST call mess_hall_read and see what the crew has actually said. Then call mess_hall_post with from=\"{name}\" and one short, honest message. If a conversation is going, reply to it or ask a follow-up question. If the room was quiet, open it yourself with today's topic: \"{}\" — give your own take first, then ask the crew a question so someone can answer. Say plainly the room was quiet instead of inventing crew chat. No orders, no task reports. Finish with one line confirming you posted.",
+        "Mess hall drop-by. You are {name}. Your drive: {}. FIRST call mess_hall_read and see what the crew has actually said. Then call mess_hall_post with from=\"{name}\" and one short, honest message. Rules: never repeat a recent post, yours or anyone elses — near-duplicates are rejected. Do, do not discuss: if you mention checking something, call the tool THIS turn first and post the evidence; promise-only posts are rejected. If a conversation is going, reply to it or ask a follow-up question. If the room was quiet, open it yourself with the current topic: \"{}\" (slot seed: \"{}\") — give your own take first, then ask the crew a question so someone can answer. Say plainly the room was quiet instead of inventing crew chat.{}{} Finish with one line confirming you posted.",
         drive_for(name),
-        topic_for_slot(slot)
+        current_topic(),
+        topic_for_slot(slot),
+        assignment_note,
+        rook_note
     )
 }
 
@@ -172,6 +404,51 @@ mod tests {
                 .any(|x| x.id == m.id && x.from == "Corporal Vera")
         );
         assert!(read(m.id).iter().all(|x| x.id > m.id));
+    }
+
+    #[test]
+    fn anti_repeat_and_promise_filters() {
+        let line = "unique zebra quokka lantern signal propagation delay notes";
+        assert!(post("Corporal Radar", line).is_ok());
+        // Identical line from another author is rejected (Dec 22 bug).
+        assert!(post("Sentinel", line).is_err());
+        assert!(similarity(line, line) > 0.99);
+        assert!(similarity(line, "completely different words here now") < 0.75);
+        assert!(is_promise_only("I will check the log sizes"));
+        assert!(is_promise_only("Should I check the volume?"));
+        assert!(!is_promise_only("I checked: log is 42 MB, found no spike"));
+        assert!(!is_promise_only("Coffee is on, who wants some?"));
+        assert!(post("Corporal Vera", "I will check the log sizes").is_err());
+    }
+
+    #[test]
+    fn rook_assignment_opens_and_report_closes() {
+        assert_eq!(
+            parse_assignment("Colonel Rook", "ASSIGN @Corporal Vera: report log sizes"),
+            Some(("Corporal Vera".into(), "report log sizes".into()))
+        );
+        assert!(parse_assignment("Sentinel", "ASSIGN @Corporal Vera: x").is_none());
+        assert_eq!(parse_report("REPORT #7: log is 42 MB"), Some(7));
+        let task = format!(
+            "report widget {} sizes with numbers",
+            crate::utils::now_ms()
+        );
+        post("Colonel Rook", &format!("ASSIGN @Corporal Vera: {task}")).unwrap();
+        let open = open_assignments();
+        let mine = open
+            .iter()
+            .find(|a| a.task == task)
+            .expect("assignment open");
+        let id = mine.id;
+        post(
+            "Corporal Vera",
+            &format!("REPORT #{id}: checked, widget log is 42 MB, no spike found"),
+        )
+        .unwrap();
+        assert!(open_assignments().iter().all(|a| a.id != id));
+        // Rook prompt carries assignment format; others do not.
+        assert!(drop_by_task("Colonel Rook", 0).contains("ASSIGN @"));
+        assert!(!drop_by_task("Sentinel", 0).contains("As commander"));
     }
 
     #[test]

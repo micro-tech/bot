@@ -42,7 +42,7 @@ use serde_json::Value;
 use std::sync::{Arc, Mutex};
 
 use crate::cpu::interfaces::SkillInterface;
-use crate::hy_evo::node::NodeResult;
+use crate::node_result::NodeResult;
 use crate::skills::bayesian::BayesianSkill;
 
 /// A registry of all available skills.
@@ -143,7 +143,7 @@ impl Default for SkillRegistry {
     }
 }
 
-/// Implement the SkillInterface so HyEvo can call skills.
+/// Implement the SkillInterface so the CPU can call skills.
 #[async_trait]
 impl SkillInterface for SkillRegistry {
     async fn call(&self, name: &str, params: &Value) -> NodeResult {

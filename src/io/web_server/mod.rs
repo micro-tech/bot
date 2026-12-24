@@ -58,6 +58,10 @@ struct AppState {
     /// env var). Empty = no token configured: mutating endpoints stay open and
     /// a loud warning is logged at startup.
     auth_token: String,
+    /// Whether this server is actually serving TLS. The ops update endpoint
+    /// receives the operator's sudo password, so it refuses outright on a
+    /// plain-HTTP listener — a password must never cross the LAN in clear.
+    tls_enabled: bool,
     /// Named routine registry (task 201). Shared with the cron scheduler task
     /// spawned in main.rs — the WS routines API and the scheduler operate on
     /// the same registry, so toggles take effect without a restart.
@@ -513,6 +517,7 @@ pub async fn start_web_server(
         backends_json,
         logging: parsed_cfg.logging.clone(),
         auth_token,
+        tls_enabled,
         routines,
         inflight: Arc::new(Mutex::new(HashMap::new())),
         bus_forwarder_once: Arc::new(std::sync::OnceLock::new()),
@@ -603,7 +608,6 @@ pub async fn start_web_server(
         .route("/logs/error/clear", post(clear_error_log))
         .route("/ops/update", post(ops_update))
         .route("/ops/update/status", get(ops_update_status))
-        .route("/ops/restart", post(ops_restart))
         .route("/ops/usage", get(ops_usage))
         // Task 259 (SYSADMIN-01): mutating support endpoints, auth-gated.
         .route("/support/approve", post(support_approve))
@@ -2322,7 +2326,7 @@ const MAIN_HTML: &str = include_str!("static/index.html");
 /// plus a stub-DOM load (global `mermaid` with `initialize`/`render`).
 const MERMAID_JS: &str = include_str!("static/mermaid.min.js");
 
-// ── Ops endpoints: web UI self-update + restart (tasks 228, 229) ─────────────
+// ── Ops endpoint: web UI self-update via install.sh (tasks 228, 456) ────────
 // Both mutate the host, so both are auth-gated with http_token_ok — the same
 // gate as the log-clear endpoints. Fail-open only when no [web] auth_token.
 
@@ -2376,88 +2380,244 @@ fn tail_chars(path: &std::path::Path, n: usize) -> String {
     content[start..].to_string()
 }
 
-/// Build the self-update shell script.
+/// Request body for POST /ops/update: the operator's sudo password,
+/// typed into the web UI password prompt. It is used exactly twice —
+/// validated with `sudo -S -v`, then piped on stdin to the detached
+/// update job — and is never logged, never written to disk, and never
+/// passed in argv or the environment of any process this server spawns
+/// directly. (Inside the update job it lives in a shell variable so
+/// install.sh's own sudo calls can be fed; see build_update_script.)
+#[derive(Deserialize)]
+struct OpsUpdateRequest {
+    // Option + default so a body without the field reaches the handler
+    // and gets a structured 400 instead of axum's bare 422 rejection.
+    #[serde(default)]
+    password: Option<String>,
+}
+
+/// Shape-check a sudo password before it goes anywhere near sudo.
+/// `sudo -S` reads one line, so a newline would smuggle a second line
+/// into the job's stdin; NUL cannot cross exec boundaries at all.
+fn sudo_password_shape_ok(password: &str) -> bool {
+    !password.is_empty() && password.len() <= 1024 && !password.contains(['\n', '\r', '\0'])
+}
+
+/// Validate a sudo password by feeding it to `sudo -S -v` on stdin.
+/// Stderr is discarded on purpose: the caller reports a plain
+/// "password rejected" and sudo's own wording adds nothing but noise.
+/// The program parameter exists so tests can substitute /bin/true and
+/// /bin/false instead of a real sudo.
+fn check_sudo_password_with(program: &str, password: &str) -> bool {
+    use std::io::Write;
+    let child = std::process::Command::new(program)
+        .args(["-S", "-p", "", "-v"])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+    let mut child = match child {
+        Ok(c) => c,
+        Err(_) => return false,
+    };
+    if let Some(mut stdin) = child.stdin.take() {
+        // A broken pipe here just means sudo exited early (NOPASSWD or a
+        // still-valid timestamp); the exit status is the verdict.
+        let _ = writeln!(stdin, "{password}");
+    }
+    child.wait().map(|s| s.success()).unwrap_or(false)
+}
+
+/// Locate John's install.sh. It is deliberately NOT tracked in this
+/// repo (task 435: it holds R630 paths and stays local) — on the R630
+/// it lives at ~/install.sh and drives the checkout at ~/helix. A
+/// checkout-local ./install.sh wins when present, so dropping one in
+/// the repo dir later needs no code change.
+fn find_install_script(
+    repo: &std::path::Path,
+    home: Option<&std::path::Path>,
+) -> Option<std::path::PathBuf> {
+    let local = repo.join("install.sh");
+    if local.is_file() {
+        return Some(local);
+    }
+    let home_script = home?.join("install.sh");
+    home_script.is_file().then_some(home_script)
+}
+
+/// Build the self-update shell script: run install.sh, nothing else.
 ///
-/// The drill is John's own: git pull → cargo build --release →
-/// cargo run --bin installer. cargo lives in ~/.cargo/bin, which systemd
-/// services don't have on PATH, so the script exports it. The installer
-/// needs root for /usr/local/bin + /etc/systemd/system — headless sudo only
-/// works with a NOPASSWD rule, otherwise the log shows sudo's complaint.
+/// install.sh already covers the whole drill — sudo upfront with a
+/// keep-alive, live-config backup/restore around the build, git pull,
+/// cargo build, the installer binary, and the final systemctl restart
+/// of helix — which is why there is no separate Restart button or
+/// endpoint anymore: one button, one script, restart included.
 ///
-/// `cgroup_escape` false (no systemd-run available) means the installer step
-/// is skipped: running it from inside helix.service's cgroup would SIGTERM
-/// the updater mid-install and leave helix down. The log then says exactly
-/// what to run by hand. Fail-safe beats fail-dead, sir.
-fn build_update_script(repo: &str, log: &str, pid: &str, cgroup_escape: bool) -> String {
-    let repo_q = sh_quote(repo);
+/// The sudo password arrives on this script's stdin (a pipe from the
+/// web server; it is never in this file). The script reads one line
+/// into a variable and defines a `sudo` shell function, exported so
+/// install.sh (run with bash) inherits it: every sudo call install.sh
+/// makes is fed the password via `sudo -S`, so the run never depends
+/// on sudo's timestamp surviving the long build and never waits on a
+/// terminal prompt nobody can answer. `sudo -n ...` calls (the
+/// keep-alive tick) pass through untouched so their non-interactive
+/// meaning is preserved. The variable is unset when install.sh exits.
+///
+/// Tradeoff, stated plainly: while the job runs, the password sits in
+/// the job shell's environment (exported function + variable), readable
+/// via /proc/<pid>/environ by the same user and root. That is the
+/// price of feeding sudo inside a script we do not control; it is
+/// still never on disk, never in the log, and gone when the job ends.
+fn build_update_script(install_script: &str, log: &str, pid: &str) -> String {
+    let install_q = sh_quote(install_script);
+    let install_dir = std::path::Path::new(install_script)
+        .parent()
+        .map(|p| p.to_string_lossy().to_string())
+        .filter(|p| !p.is_empty())
+        .unwrap_or_else(|| ".".to_string());
+    let dir_q = sh_quote(&install_dir);
     let log_q = sh_quote(log);
     let pid_q = sh_quote(pid);
-    let installer_step = if cgroup_escape {
-        "echo '--- cargo run --bin installer ---'\ncargo run --bin installer\nrc=$?\n".to_string()
-    } else {
-        format!(
-            "echo 'NOTE: no cgroup escape available — skipping the installer step.'\necho 'Finish by hand on the R630: cd {repo_q} && cargo run --bin installer'\nrc=2\n"
-        )
-    };
     format!(
         "echo $$ > {pid_q}\n{{\n\
-         echo '=== helix web update started '$(date -u +%FT%TZ)' ==='\n\
-         cd {repo_q} || {{ echo 'cannot cd to repo dir'; echo 'EXIT:1'; exit 1; }}\n\
-         echo '--- git pull ---'\n\
-         git pull || {{ echo 'git pull FAILED'; echo 'EXIT:1'; exit 1; }}\n\
+         echo '=== helix web update (install.sh) started '$(date -u +%FT%TZ)' ==='\n\
+         cd {dir_q} || {{ echo 'cannot cd to install.sh dir'; echo 'EXIT:1'; exit 1; }}\n\
+         IFS= read -r HELIX_SUDO_PW || true\n\
+         export HELIX_SUDO_PW\n\
+         sudo() {{\n\
+         case \" $* \" in\n\
+         *\" -n \"*) command sudo \"$@\" ;;\n\
+         *) printf '%s\\n' \"$HELIX_SUDO_PW\" | command sudo -S -p '' \"$@\" ;;\n\
+         esac\n\
+         }}\n\
+         export -f sudo\n\
          export PATH=\"$HOME/.cargo/bin:$PATH\"\n\
-         echo '--- cargo build --release ---'\n\
-         cargo build --release || {{ echo 'build FAILED'; echo 'EXIT:1'; exit 1; }}\n\
-         {installer_step}\
+         echo '--- ./install.sh ---'\n\
+         bash {install_q}\n\
+         rc=$?\n\
+         unset HELIX_SUDO_PW\n\
+         unset -f sudo\n\
          echo \"=== update finished rc=$rc '$(date -u +%FT%TZ)' ===\"\n\
          echo \"EXIT:$rc\"\n\
          }} >> {log_q} 2>&1\n"
     )
 }
 
-/// POST /ops/update — launch a detached self-update job (task 228).
-/// Auth via require_web_token middleware (task 240).
-async fn ops_update(State(state): State<AppState>) -> impl IntoResponse {
+/// POST /ops/update — run install.sh detached, sudo password from the
+/// web UI prompt (tasks 228, 456). Auth via require_web_token
+/// middleware (task 240); TLS required because the body carries a
+/// password. The old separate restart endpoint is gone: install.sh
+/// restarts helix itself at the end of the run.
+async fn ops_update(
+    State(state): State<AppState>,
+    body: Option<Json<OpsUpdateRequest>>,
+) -> impl IntoResponse {
+    use std::io::Write;
+    let mut password = match body {
+        Some(Json(req)) => req.password.unwrap_or_default(),
+        None => {
+            return (
+                StatusCode::BAD_REQUEST,
+                Json(json!({"error": "sudo password required"})),
+            )
+                .into_response();
+        }
+    };
+    // Every early return below must not leave the password sitting in
+    // this stack frame longer than needed; clear it on the way out.
+    macro_rules! fail {
+        ($status:expr, $body:expr) => {{
+            password.clear();
+            password.shrink_to_fit();
+            return ($status, Json($body)).into_response();
+        }};
+    }
+    if !state.tls_enabled {
+        fail!(
+            StatusCode::FORBIDDEN,
+            json!({
+                "error": "update refused over plain HTTP",
+                "hint": "the sudo password must not cross the network in clear; enable [web] tls_enabled or run ./install.sh by hand on the R630",
+            })
+        );
+    }
+    if !sudo_password_shape_ok(&password) {
+        fail!(
+            StatusCode::BAD_REQUEST,
+            json!({"error": "sudo password required"})
+        );
+    }
     let dir = ops_dir(&state);
     let log_path = dir.join("web-update.log");
     let pid_path = dir.join("web-update.pid");
     if read_pid(&pid_path).is_some_and(process_alive) {
         let pid = read_pid(&pid_path).unwrap_or(0);
-        return (
+        fail!(
             StatusCode::CONFLICT,
-            Json(json!({"status": "already_running", "pid": pid})),
-        )
-            .into_response();
+            json!({"status": "already_running", "pid": pid})
+        );
     }
-    if let Err(e) = std::fs::create_dir_all(&dir) {
-        return (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({"error": format!("cannot create ops dir: {e}")})),
-        )
-            .into_response();
-    }
-    let repo = repo_dir(&state).to_string_lossy().to_string();
-    // systemd-run --scope puts the job in its own cgroup, so the installer's
-    // `systemctl stop helix` can't SIGTERM the updater mid-install. A mere
-    // setsid child would die there and leave helix down — hence the upgrade.
+    let repo = repo_dir(&state);
+    let home = std::env::var_os("HOME").map(std::path::PathBuf::from);
+    let install_script = match find_install_script(&repo, home.as_deref()) {
+        Some(p) => p,
+        None => {
+            fail!(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({
+                    "error": "install.sh not found",
+                    "hint": format!(
+                        "looked for {} and ~/install.sh; the Update button runs that script and nothing else",
+                        repo.join("install.sh").display()
+                    ),
+                })
+            );
+        }
+    };
+    // systemd-run --scope puts the job in its own cgroup, so the
+    // systemctl restart at the end of install.sh can't SIGTERM the
+    // updater mid-install and leave helix down. Without it we refuse
+    // outright rather than run a job that kills itself halfway.
     let have_systemd_run = std::process::Command::new("systemd-run")
         .arg("--version")
         .output()
         .map(|o| o.status.success())
         .unwrap_or(false);
+    if !have_systemd_run {
+        fail!(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({
+                "error": "systemd-run not available",
+                "hint": "the updater must escape helix.service's cgroup before install.sh restarts it; run ./install.sh by hand on the R630",
+            })
+        );
+    }
+    // Validate before launching anything: a wrong password fails here,
+    // in the UI, instead of halfway through a detached build. Sudo's
+    // own failure delay / faillock is the rate limiter; the web token
+    // gate in front of this endpoint is the first lock.
+    if !check_sudo_password_with("sudo", &password) {
+        fail!(
+            StatusCode::UNAUTHORIZED,
+            json!({"error": "sudo password rejected"})
+        );
+    }
+    if let Err(e) = std::fs::create_dir_all(&dir) {
+        fail!(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            json!({"error": format!("cannot create ops dir: {e}")})
+        );
+    }
     let script = build_update_script(
-        &repo,
+        &install_script.to_string_lossy(),
         &log_path.to_string_lossy(),
         &pid_path.to_string_lossy(),
-        have_systemd_run,
     );
     let script_path = dir.join("web-update.sh");
     if let Err(e) = std::fs::write(&script_path, &script) {
-        return (
+        fail!(
             StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({"error": format!("cannot write update script: {e}")})),
-        )
-            .into_response();
+            json!({"error": format!("cannot write update script: {e}")})
+        );
     }
     let _ = std::fs::write(
         &log_path,
@@ -2469,45 +2629,55 @@ async fn ops_update(State(state): State<AppState>) -> impl IntoResponse {
     let _ = std::fs::remove_file(&pid_path);
 
     // setsid + spawn-without-wait: the endpoint never blocks on the job.
-    let launched = if have_systemd_run {
-        let unit = format!(
-            "helix-web-update-{}",
-            chrono::Local::now().format("%Y%m%d%H%M%S")
-        );
-        std::process::Command::new("setsid")
-            .args([
-                "systemd-run",
-                "--scope",
-                &format!("--unit={unit}"),
-                "--quiet",
-                "bash",
-            ])
-            .arg(&script_path)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-            .map(|_| "systemd-run --scope")
-            .map_err(|e| e.to_string())
-    } else {
-        std::process::Command::new("setsid")
-            .arg("bash")
-            .arg(&script_path)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .spawn()
-            .map(|_| "setsid (safe mode: installer step skipped)")
-            .map_err(|e| e.to_string())
+    // The password goes down the child's stdin pipe — the one and only
+    // channel — and the pipe is closed right after.
+    let unit = format!(
+        "helix-web-update-{}",
+        chrono::Local::now().format("%Y%m%d%H%M%S")
+    );
+    let spawned = std::process::Command::new("setsid")
+        .args([
+            "systemd-run",
+            "--scope",
+            &format!("--unit={unit}"),
+            "--quiet",
+            "bash",
+        ])
+        .arg(&script_path)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn();
+    let mut child = match spawned {
+        Ok(c) => c,
+        Err(e) => {
+            fail!(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                json!({"error": format!("could not launch updater: {e}")})
+            );
+        }
     };
-    match launched {
-        Ok(via) => Json(json!({"status": "started", "via": via})).into_response(),
-        Err(e) => (
+    let fed = child
+        .stdin
+        .take()
+        .map(|mut stdin| writeln!(stdin, "{password}").is_ok())
+        .unwrap_or(false);
+    password.clear();
+    password.shrink_to_fit();
+    if !fed {
+        let _ = child.kill();
+        return (
             StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({"error": format!("could not launch updater: {e}")})),
+            Json(json!({"error": "could not hand the sudo password to the updater"})),
         )
-            .into_response(),
+            .into_response();
     }
+    Json(json!({
+        "status": "started",
+        "via": "systemd-run --scope",
+        "script": install_script.to_string_lossy(),
+    }))
+    .into_response()
 }
 
 /// GET /ops/update/status — poll the update job (task 228).
@@ -3105,47 +3275,6 @@ async fn serve_upload(AxumPath(name): AxumPath<String>) -> impl IntoResponse {
             .unwrap_or_else(|_| header::HeaderValue::from_static("application/octet-stream")),
     );
     (StatusCode::OK, headers, bytes)
-}
-
-/// POST /ops/restart — restart the helix service (task 229).
-/// Auth via require_web_token middleware (task 240).
-async fn ops_restart(State(_state): State<AppState>) -> impl IntoResponse {
-    // --no-block: queue the restart and return before systemd SIGTERMs us.
-    // The installer's pattern is interactive sudo, which cannot work headless;
-    // `sudo -n` fails fast instead of hanging when no NOPASSWD rule exists.
-    let direct = std::process::Command::new("systemctl")
-        .args(["--no-block", "restart", "helix"])
-        .output();
-    let via = if matches!(&direct, Ok(o) if o.status.success()) {
-        Some("systemctl")
-    } else {
-        match std::process::Command::new("sudo")
-            .args(["-n", "systemctl", "--no-block", "restart", "helix"])
-            .output()
-        {
-            Ok(o) if o.status.success() => Some("sudo -n systemctl"),
-            Ok(o) => {
-                let detail = String::from_utf8_lossy(&o.stderr).trim().to_string();
-                return (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    Json(json!({
-                        "error": "restart failed",
-                        "detail": detail,
-                        "hint": "the web backend runs as cobble; allow it via polkit or add a NOPASSWD sudoers rule for 'systemctl restart helix'",
-                    })),
-                )
-                    .into_response();
-            }
-            Err(e) => {
-                return (
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    Json(json!({"error": format!("could not run systemctl: {e}")})),
-                )
-                    .into_response();
-            }
-        }
-    };
-    Json(json!({"status": "restart_initiated", "via": via})).into_response()
 }
 
 /// Base URL advertised in the A2A agent card (M4, task 394).
@@ -4532,71 +4661,184 @@ mod tests {
         );
     }
 
-    // ── ops endpoints: self-update + restart (tasks 228, 229) ────────────────
+    // ── ops endpoint: install.sh update with sudo password (228, 456) ───────
+    // No restart endpoint: install.sh restarts helix itself, so the old
+    // Restart button/endpoint (task 229) were merged into Update.
     #[test]
-    fn build_update_script_full_mode_runs_johns_drill() {
-        // GIVEN cgroup escape is available,
+    fn build_update_script_runs_install_sh_and_feeds_sudo() {
+        // GIVEN John's R630 layout (install.sh in $HOME, checkout ~/helix),
         let s = build_update_script(
-            "/home/cobble/helix",
+            "/home/cobble/install.sh",
             "/x/web-update.log",
             "/x/web-update.pid",
-            true,
         );
-        // WHEN the script is generated,
-        // THEN it runs John's exact drill and reports progress to the log:
-        assert!(s.contains("git pull"), "must git pull");
-        assert!(s.contains("cargo build --release"), "must build release");
+        // WHEN the wrapper script is generated,
+        // THEN it runs install.sh itself — never a reimplemented drill:
         assert!(
-            s.contains("cargo run --bin installer"),
-            "must run the installer, not reimplement it"
+            s.contains("bash '/home/cobble/install.sh'"),
+            "must run install.sh, not reimplement pull/build/install"
         );
+        assert!(!s.contains("git pull"), "install.sh owns the pull");
         assert!(
-            s.contains("$HOME/.cargo/bin"),
-            "cargo needs its PATH export under systemd"
+            !s.contains("cargo build"),
+            "install.sh owns the build (and the config hide/restore)"
         );
-        assert!(
-            s.contains("echo $$ > '/x/web-update.pid'"),
-            "must record its pid for the status endpoint"
-        );
-        assert!(
-            s.contains(">> '/x/web-update.log' 2>&1"),
-            "must append all output to the log"
-        );
+        // AND the password is read from stdin and fed to sudo -S, with
+        // the keep-alive's sudo -n passed through untouched:
+        assert!(s.contains("IFS= read -r HELIX_SUDO_PW"));
+        assert!(s.contains("command sudo -S -p ''"));
+        assert!(s.contains("command sudo \"$@\""));
+        assert!(s.contains("export -f sudo"), "install.sh must inherit it");
+        assert!(s.contains("unset HELIX_SUDO_PW"), "cleared after the run");
+        // AND bookkeeping for the status endpoint is unchanged:
+        assert!(s.contains("echo $$ > '/x/web-update.pid'"));
+        assert!(s.contains(">> '/x/web-update.log' 2>&1"));
         assert!(s.contains("EXIT:"), "must leave an EXIT marker for the UI");
-    }
-
-    #[test]
-    fn build_update_script_safe_mode_skips_installer_step() {
-        // GIVEN no systemd-run (no cgroup escape),
-        let s = build_update_script(
-            "/home/cobble/helix",
-            "/x/web-update.log",
-            "/x/web-update.pid",
-            false,
-        );
-        // WHEN the script is generated,
-        // THEN the installer step is skipped — running it inside
-        // helix.service's cgroup would SIGTERM the updater mid-install:
-        assert!(
-            !s.contains("echo '--- cargo run --bin installer ---'"),
-            "must NOT execute the installer without cgroup escape"
-        );
-        assert!(s.contains("git pull"), "pull still runs");
-        assert!(s.contains("cargo build --release"), "build still runs");
-        assert!(
-            s.contains("Finish by hand"),
-            "must tell John the manual finish command"
-        );
     }
 
     #[test]
     fn build_update_script_quotes_paths_safely() {
         // GIVEN paths with spaces and quotes,
-        let s = build_update_script("/tmp/a b", "/tmp/x'y.log", "/tmp/x.pid", true);
+        let s = build_update_script("/tmp/a b/install.sh", "/tmp/x'y.log", "/tmp/x.pid");
         // WHEN the script is generated,
         // THEN paths are single-quote-escaped for bash:
-        assert!(s.contains("'/tmp/a b'"));
+        assert!(s.contains("bash '/tmp/a b/install.sh'"));
+        assert!(s.contains("cd '/tmp/a b'"));
         assert!(s.contains("'/tmp/x'\\''y.log'"));
+    }
+
+    #[test]
+    fn sudo_password_shape_rejects_smuggling() {
+        assert!(sudo_password_shape_ok("correct horse battery staple"));
+        assert!(!sudo_password_shape_ok(""), "empty is no password");
+        assert!(!sudo_password_shape_ok("a\nb"), "newline smuggles a line");
+        assert!(!sudo_password_shape_ok("a\rb"));
+        assert!(!sudo_password_shape_ok("a\0b"));
+        assert!(!sudo_password_shape_ok(&"x".repeat(1025)));
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn check_sudo_password_maps_exit_status() {
+        // /bin/true stands in for sudo accepting, /bin/false for rejecting;
+        // both ignore stdin, which is exactly the NOPASSWD/early-exit case.
+        assert!(check_sudo_password_with("/bin/true", "pw"));
+        assert!(!check_sudo_password_with("/bin/false", "pw"));
+        assert!(!check_sudo_password_with("/nonexistent/sudo", "pw"));
+    }
+
+    #[test]
+    fn find_install_script_prefers_checkout_then_home() {
+        let dir = std::env::temp_dir().join(format!("helix-ops-find-{}", std::process::id()));
+        let repo = dir.join("helix");
+        let home = dir.join("home");
+        let _ = std::fs::create_dir_all(&repo);
+        let _ = std::fs::create_dir_all(&home);
+        // Neither present: None, and the endpoint refuses clearly.
+        assert_eq!(find_install_script(&repo, Some(&home)), None);
+        // Home only (John's R630 layout): found there.
+        std::fs::write(home.join("install.sh"), "#!/usr/bin/env bash\n").unwrap();
+        assert_eq!(
+            find_install_script(&repo, Some(&home)),
+            Some(home.join("install.sh"))
+        );
+        // Checkout-local wins when both exist.
+        std::fs::write(repo.join("install.sh"), "#!/usr/bin/env bash\n").unwrap();
+        assert_eq!(
+            find_install_script(&repo, Some(&home)),
+            Some(repo.join("install.sh"))
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// End-to-end wrapper proof with a fake sudo: the password typed in
+    /// the UI must reach every sudo call install.sh makes (including the
+    /// final restart), the keep-alive `sudo -n` must pass through
+    /// without -S, and the password must appear nowhere in the wrapper
+    /// script file or the log.
+    #[test]
+    #[cfg(unix)]
+    fn update_wrapper_feeds_password_to_install_sh_sudo_calls() {
+        use std::io::Write;
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("helix-ops-e2e-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let bin = dir.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let sudo_log = dir.join("sudo-calls.log");
+        // Fake sudo: record argv; when -S is present, record the password
+        // line it was fed. Never actually escalate anything.
+        let fake_sudo = bin.join("sudo");
+        std::fs::write(
+            &fake_sudo,
+            "#!/bin/sh\n\
+             echo \"ARGS:$*\" >> \"$FAKE_SUDO_LOG\"\n\
+             case \" $* \" in *\" -S \"*) IFS= read -r pw; echo \"PW:$pw\" >> \"$FAKE_SUDO_LOG\";; esac\n\
+             exit 0\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&fake_sudo, std::fs::Permissions::from_mode(0o755)).unwrap();
+        // Fake install.sh shaped like John's: upfront sudo -v, keep-alive
+        // tick, privileged install, final restart.
+        let install = dir.join("install.sh");
+        std::fs::write(
+            &install,
+            "#!/usr/bin/env bash\n\
+             set -euo pipefail\n\
+             sudo -v\n\
+             sudo -n true\n\
+             sudo ./target/release/installer\n\
+             sudo systemctl restart helix\n\
+             echo install-done\n",
+        )
+        .unwrap();
+        let log = dir.join("web-update.log");
+        let pid = dir.join("web-update.pid");
+        let script = build_update_script(
+            &install.to_string_lossy(),
+            &log.to_string_lossy(),
+            &pid.to_string_lossy(),
+        );
+        assert!(
+            !script.contains("hunter2"),
+            "password must never be written into the wrapper script"
+        );
+        let script_path = dir.join("web-update.sh");
+        std::fs::write(&script_path, &script).unwrap();
+        let path = format!(
+            "{}:{}",
+            bin.display(),
+            std::env::var("PATH").unwrap_or_default()
+        );
+        let mut child = std::process::Command::new("bash")
+            .arg(&script_path)
+            .env("PATH", path)
+            .env("FAKE_SUDO_LOG", &sudo_log)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        writeln!(child.stdin.take().unwrap(), "hunter2").unwrap();
+        assert!(child.wait().unwrap().success());
+        let calls = std::fs::read_to_string(&sudo_log).unwrap();
+        // Upfront -v, installer, and restart each got the password via -S:
+        assert_eq!(calls.matches("PW:hunter2").count(), 3, "calls:\n{calls}");
+        assert!(calls.contains("ARGS:-S -p  -v"), "calls:\n{calls}");
+        assert!(
+            calls.contains("ARGS:-S -p  systemctl restart helix"),
+            "restart inside install.sh must be fed too:\n{calls}"
+        );
+        // The keep-alive tick passed through as plain sudo -n, unfed:
+        assert!(calls.contains("ARGS:-n true"), "calls:\n{calls}");
+        let log_text = std::fs::read_to_string(&log).unwrap();
+        assert!(log_text.contains("install-done"), "log:\n{log_text}");
+        assert!(log_text.contains("EXIT:0"), "log:\n{log_text}");
+        assert!(
+            !log_text.contains("hunter2"),
+            "password must never reach the log"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -4646,6 +4888,10 @@ mod tests {
     /// Minimal router with just the ops endpoints, for HTTP contract tests.
     /// config_path doubles as the repo dir + log dir anchor.
     fn ops_test_app(auth_token: &str, anchor_dir: &str) -> Router {
+        ops_test_app_tls(auth_token, anchor_dir, true)
+    }
+
+    fn ops_test_app_tls(auth_token: &str, anchor_dir: &str, tls_enabled: bool) -> Router {
         let bus = Arc::new(Bus::new());
         let (msg_tx, _rx) = broadcast::channel(16);
         let routines = Arc::new(RwLock::new(
@@ -4665,6 +4911,7 @@ mod tests {
             backends_json: "[]".to_string(),
             logging,
             auth_token: auth_token.to_string(),
+            tls_enabled,
             routines,
             inflight: Arc::new(Mutex::new(HashMap::new())),
             bus_forwarder_once: Arc::new(std::sync::OnceLock::new()),
@@ -4672,7 +4919,6 @@ mod tests {
         Router::new()
             .route("/ops/update", post(ops_update))
             .route("/ops/update/status", get(ops_update_status))
-            .route("/ops/restart", post(ops_restart))
             .route("/ops/usage", get(ops_usage))
             // Task 240: same middleware as production — the handlers themselves
             // no longer check the token.
@@ -4691,13 +4937,9 @@ mod tests {
         let _ = std::fs::create_dir_all(&dir);
         let app = ops_test_app("s3cret", dir.to_str().unwrap());
         // WHEN each ops endpoint is hit without credentials,
-        // THEN all three reject with 401 (no side effects — the update job
-        // never spawns, systemctl never runs):
-        for (method, uri) in [
-            ("POST", "/ops/update"),
-            ("GET", "/ops/update/status"),
-            ("POST", "/ops/restart"),
-        ] {
+        // THEN both reject with 401 (no side effects — the update job
+        // never spawns, sudo never runs):
+        for (method, uri) in [("POST", "/ops/update"), ("GET", "/ops/update/status")] {
             let req = axum::http::Request::builder()
                 .method(method)
                 .uri(uri)
@@ -4863,29 +5105,50 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn ops_restart_failure_returns_structured_error() {
-        // GIVEN an authed app on a box with no helix unit (this sandbox),
+    async fn ops_update_refuses_without_password_tls_or_install_sh() {
+        // GIVEN an authed app anchored in a temp dir with no install.sh
+        // (and no ~/install.sh on the test box),
         use tower::ServiceExt;
-        let dir = std::env::temp_dir().join("helix-ops-test5");
+        let dir = std::env::temp_dir().join(format!("helix-ops-test5-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
-        let app = ops_test_app("s3cret", dir.to_str().unwrap());
-        // WHEN restart is requested,
-        let req = axum::http::Request::builder()
-            .method("POST")
-            .uri("/ops/restart")
-            .header("authorization", "Bearer s3cret")
-            .body(axum::body::Body::empty())
+        let anchor = dir.to_str().unwrap().to_string();
+        let post = |body: &'static str| {
+            axum::http::Request::builder()
+                .method("POST")
+                .uri("/ops/update")
+                .header("authorization", "Bearer s3cret")
+                .header("content-type", "application/json")
+                .body(axum::body::Body::from(body))
+                .unwrap()
+        };
+        // WHEN no password is sent, THEN 400 and nothing runs:
+        let app = ops_test_app("s3cret", &anchor);
+        let resp = app.clone().oneshot(post("{}")).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
+        // WHEN the listener is plain HTTP, THEN 403 — a sudo password
+        // must never be accepted over a cleartext connection:
+        let app_http = ops_test_app_tls("s3cret", &anchor, false);
+        let resp = app_http
+            .oneshot(post(r#"{"password":"hunter2"}"#))
+            .await
             .unwrap();
-        let resp = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::FORBIDDEN);
+        // WHEN TLS is on and a password is sent but install.sh is
+        // missing, THEN a structured 500 naming what was looked for —
+        // and sudo is never invoked (the lookup happens first):
+        let resp = app
+            .oneshot(post(r#"{"password":"hunter2"}"#))
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::INTERNAL_SERVER_ERROR);
         let body = axum::body::to_bytes(resp.into_body(), usize::MAX)
             .await
             .unwrap();
         let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
-        // THEN we get honest structured JSON, never a panic or a hang:
-        // either initiated (a real helix box) or a detailed error here.
+        assert_eq!(v["error"], "install.sh not found");
         assert!(
-            v.get("status").is_some() || v.get("error").is_some(),
-            "must answer with status or error JSON, got: {v}"
+            !body.windows(7).any(|w| w == b"hunter2"),
+            "password must never be echoed back"
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -4912,6 +5175,7 @@ mod tests {
             .to_string(),
             logging: LoggingConfig::default(),
             auth_token: String::new(),
+            tls_enabled: true,
             routines,
             inflight: Arc::new(Mutex::new(HashMap::new())),
             bus_forwarder_once: Arc::new(std::sync::OnceLock::new()),
@@ -5729,6 +5993,7 @@ mod tests {
             backends_json: "[]".to_string(),
             logging: LoggingConfig::default(),
             auth_token: WS_AUTH_TOKEN.to_string(),
+            tls_enabled: true,
             routines,
             inflight: Arc::new(Mutex::new(HashMap::new())),
             bus_forwarder_once: Arc::new(std::sync::OnceLock::new()),

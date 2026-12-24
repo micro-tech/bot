@@ -347,6 +347,11 @@ impl CuratedMemory {
     /// Promote a live fast entry into the slow layer: a new slow
     /// entry carrying the same cue/implication, no expiry. The fast
     /// original is superseded so reads surface one copy.
+    /// Entries invalidated by MemDirector conflicts (reasoning signal).
+    pub fn invalidated_count(&self) -> usize {
+        self.store.entries.iter().filter(|e| !e.valid).count()
+    }
+
     pub fn promote(&mut self, id: u64, author: &str, now_ms: u64) -> Result<WriteOutcome, String> {
         let src = self
             .store

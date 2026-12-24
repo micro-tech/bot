@@ -3,8 +3,7 @@
 //! Implements tasks 68-74: Core state, Bayesian integration, planning, memory/skill
 //! integration, self-correction, and observability.
 
-#![allow(dead_code)]
-
+pub mod cycle;
 pub mod engine;
 pub mod observability;
 pub mod planning;

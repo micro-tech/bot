@@ -2355,15 +2355,8 @@ pub mod llm {
     // Imports needed for the OllamaLlm implementation
     #[allow(unused_imports)]
     use crate::cpu::interfaces::LlmInterface;
-    #[allow(unused_imports)]
-    use crate::hy_evo::genome::WorkflowGenome;
-    #[allow(unused_imports)]
-    use crate::hy_evo::reflection::ReflectionLlm;
-    #[allow(unused_imports)]
-    use crate::hy_evo::scoring::ExecutionMetrics;
 
     /// Ollama-backed LLM client.
-    /// Implements `ReflectionLlm` so it can drive HyEvo reflection and evolution.
     #[derive(Clone)]
     pub struct OllamaLlm {
         client: Arc<Client>,
@@ -2397,7 +2390,7 @@ pub mod llm {
         /// Low-level call to the Ollama `/api/generate` endpoint.
         async fn call_ollama(&self, prompt: &str) -> anyhow::Result<String> {
             // Task 405 (M15): no backends is an error, never a panic.
-            // A HyEvo cycle with no Ollama configured used to die on
+            // An LLM call with no Ollama configured used to die on
             // `.expect("No Ollama backends configured")` instead of
             // reporting the misconfiguration.
             let backend = self
@@ -2462,78 +2455,24 @@ pub mod llm {
     }
 
     #[async_trait]
-    impl ReflectionLlm for OllamaLlm {
-        /// Reflect on a completed workflow execution.
-        /// Sends a structured prompt to Ollama describing the workflow and its metrics.
-        async fn reflect(
-            &self,
-            workflow: &WorkflowGenome,
-            metrics: &ExecutionMetrics,
-        ) -> anyhow::Result<String> {
-            let prompt = format!(
-                "You are an AI agent runtime optimizer.\n\
-             Reflect on the following workflow execution and suggest improvements.\n\n\
-             Workflow ID: {}\n\
-             Nodes: {}\n\n\
-             Execution Metrics:\n\
-             - Latency: {}ms\n\
-             - LLM calls: {}\n\
-             - Skill calls: {}\n\
-             - Memory ops: {}\n\
-             - Bus ops: {}\n\
-             - Errors: {}\n\
-             - Success: {}\n\n\
-             Provide a concise reflection and list specific improvements as bullet points starting with '- '.",
-                workflow.id,
-                workflow.nodes.len(),
-                metrics.latency_ms,
-                metrics.llm_calls,
-                metrics.skill_calls,
-                metrics.memory_ops,
-                metrics.bus_ops,
-                metrics.errors,
-                metrics.success,
-            );
-
-            self.call_ollama(&prompt).await
-        }
-
-        /// Suggest workflow evolution steps given LLM feedback and a genome description.
-        async fn evolve_code(&self, feedback: &str, code: &str) -> anyhow::Result<String> {
-            let prompt = format!(
-                "You are an AI agent workflow optimizer.\n\
-             Given the following performance feedback and current workflow description,\n\
-             suggest concrete improvements as bullet points starting with '- '.\n\n\
-             Feedback:\n{}\n\n\
-             Current Workflow:\n{}",
-                feedback, code
-            );
-
-            self.call_ollama(&prompt).await
-        }
-    }
-
-    #[async_trait]
     impl LlmInterface for OllamaLlm {
         async fn call(
             &self,
             _model: &str,
             prompt: &str,
             _params: &Value,
-        ) -> crate::hy_evo::node::NodeResult {
+        ) -> crate::node_result::NodeResult {
             match self.call_ollama(prompt).await {
-                Ok(response) => crate::hy_evo::node::NodeResult::Text(response),
-                Err(e) => crate::hy_evo::node::NodeResult::Error(format!("LLM call failed: {}", e)),
+                Ok(response) => crate::node_result::NodeResult::Text(response),
+                Err(e) => crate::node_result::NodeResult::Error(format!("LLM call failed: {}", e)),
             }
         }
 
-        async fn summarize(&self, text: &str) -> crate::hy_evo::node::NodeResult {
+        async fn summarize(&self, text: &str) -> crate::node_result::NodeResult {
             let prompt = format!("Summarize the following text concisely:\n\n{}", text);
             match self.call_ollama(&prompt).await {
-                Ok(summary) => crate::hy_evo::node::NodeResult::Text(summary),
-                Err(e) => {
-                    crate::hy_evo::node::NodeResult::Error(format!("Summarize failed: {}", e))
-                }
+                Ok(summary) => crate::node_result::NodeResult::Text(summary),
+                Err(e) => crate::node_result::NodeResult::Error(format!("Summarize failed: {}", e)),
             }
         }
     }
@@ -2542,18 +2481,17 @@ pub mod llm {
     mod tests {
         use super::OllamaLlm;
         use super::OllamaRouter;
-        use crate::hy_evo::reflection::ReflectionLlm;
         use std::sync::Arc;
 
         #[tokio::test]
         async fn no_backends_configured_returns_error_not_panic() {
-            // Task 405 (M15): a HyEvo cycle with no Ollama configured
+            // Task 405 (M15): an LLM call with no Ollama configured
             // used to die on `.expect("No Ollama backends configured")`.
             // It must report the misconfiguration as an error instead.
             super::super::ensure_crypto_provider();
             let llm = OllamaLlm::new(Arc::new(OllamaRouter::new()));
             let err = llm
-                .evolve_code("feedback", "code")
+                .call_ollama("feedback")
                 .await
                 .expect_err("no backends must be an error, not a panic or success");
             assert!(
@@ -2568,7 +2506,7 @@ pub mod llm {
             // Task 405 (M15): the client is the shared one with a 5 s
             // connect timeout and a 300 s request timeout (not
             // `Client::new()`, which has no timeout at all), so a dead
-            // Ollama endpoint fails instead of stalling a HyEvo cycle
+            // Ollama endpoint fails instead of stalling an LLM call
             // forever. The test uses a refused loopback port (127.0.0.1
             // is in the sandbox's no_proxy list, so the request goes
             // direct and fails fast): a literal blackhole IP would route
@@ -2583,7 +2521,7 @@ pub mod llm {
             let llm = OllamaLlm::new(Arc::new(router));
             let result = tokio::time::timeout(
                 std::time::Duration::from_secs(30),
-                llm.evolve_code("feedback", "code"),
+                llm.call_ollama("feedback"),
             )
             .await;
             let result = result.expect("unreachable endpoint must resolve within 30 s");
@@ -2632,7 +2570,7 @@ pub mod llm {
             let start = std::time::Instant::now();
             let result = tokio::time::timeout(
                 std::time::Duration::from_secs(30),
-                llm.evolve_code("feedback", "code"),
+                llm.call_ollama("feedback"),
             )
             .await;
             let elapsed = start.elapsed();
