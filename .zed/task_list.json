@@ -12099,7 +12099,7 @@
           "id": 457,
           "title": "CI red on PreRelese cdf0e90: commander prompt 1296 chars breaks <1200 tightness assert",
           "description": "Quartermaster 2026-12-23: pulled PreRelese cdf0e90 (PR #161 mess hall merged). Quota probe OK. cargo check --all-targets and cargo build exit 0, warning-free. cargo test --no-fail-fast: lib 1140 passed 1 failed 7 ignored, bin 1106/1/7, all other suites and doc (1/0/1) green. Sole failure both targets: tools::subagent_tool::tests::commander_prompt_is_short_and_mentions_tool panicked src/tools/subagent_tool.rs:925 keep it tight for small local models (1296 chars) vs assert len < 1200. Isolated exact rerun: FAILED 0/1, deterministic, not a flake (task 454 flake did not recur tonight). Cause: commit 7aef98b (2026-12-21, roster alias duplicates; crew specialties route to owner) added the crew identity/specialties roster sentence to COMMANDER_SYSTEM_PROMPT, pushing it over the limit; PR #161 (24d5226, mess_hall.rs only) did not touch it. Matches Gmail CI: PR run 24d5226 and final PreRelese cdf0e90 both failed windows-latest AND ubuntu-latest on 2026-12-22 evening. Ruled out: quota (probe OK 256 MiB), build/warnings (clean), mess-hall change, task 423 windows-only CI (this fails both OSes and locally), task 454 race (different test, deterministic isolated). Surveyor 1 dispatched 2026-12-23 to plan repair for Ranger 1.",
-          "status": "pending",
+          "status": "done",
           "dependencies": [],
           "priority": "high",
           "details": "Decide with evidence, do not just bump the number blindly: either trim COMMANDER_SYSTEM_PROMPT back under 1200 chars keeping the crew-specialty routing (compress roster wording elsewhere in the prompt), or raise the assert with a stated reason the roster earns the extra ~100 chars on small local models. Preferred starting point: shorten the roster sentence (names + one-word specialties) and/or cut redundancy elsewhere so the original tightness bar holds. Keep spawn_subagent mention and specialty routing intact; check any other test asserting prompt contents (commander_system_message_respects_gate etc).",
@@ -12107,17 +12107,17 @@
           "subtasks": [
                 {
                       "id": "457.1",
-                      "status": "pending",
+                      "status": "done",
                       "title": "Error checking: prompt still routes by specialty and mentions spawn_subagent after trim (or assert raise justified in code)"
                 },
                 {
                       "id": "457.2",
-                      "status": "pending",
+                      "status": "done",
                       "title": "Cargo test coverage: isolated commander prompt test + full cargo test --no-fail-fast green"
                 },
                 {
                       "id": "457.3",
-                      "status": "pending",
+                      "status": "done",
                       "title": "Documentation: CHANGELOG entry and task close-out; CI both OSes green"
                 }
           ]
@@ -12224,15 +12224,15 @@
           "id": 475,
           "title": "Remove unused sqlx dependency (warning-free bar broken by hy_evo retirement)",
           "description": "Quartermaster 2026-12-24: pulled PreRelese 903a5cd (PRs #162-#166 merged Dec 23 evening, plus 6ad08db update cargo). Quota probe OK 256 MiB both repos. cargo check --all-targets and cargo build exit 0 but NOT warning-free: warning unused dependency sqlx at Cargo.toml:76 (sqlx 0.9.1, runtime-tokio/sqlite/chrono/json), manifest generated 1 warning. Dec 23 run on cdf0e90 was warning-free, so this is new. Cause: 4877662 Learning A+B retire hy_evo (PR #163) removed the last sqlx user; grep sqlx in src/ now returns nothing, and no task was filed for the orphaned dep. cargo fmt --check exit 0, clippy --all-targets -D warnings exit 0 (manifest warning not denied), so CI red on 903a5cd is still task 457 only, but the warning-free bar is broken and sqlx still compiles into every build (observed Compiling sqlx v0.9.1). Ruled out: quota, fmt, clippy, new test failures (lib 1179/1/7 bin 1145/1/7, sole failure 457 both targets, +39 lib tests from merges all green).",
-          "status": "pending",
+          "status": "done",
           "dependencies": [],
           "priority": "medium",
           "details": "Remove the sqlx entry from Cargo.toml and refresh Cargo.lock in the same commit (Johns 6ad08db lock update is already in, so lock churn is just the sqlx subtree dropping out). Confirm nothing in tests/, benches, build.rs, or feature-gated code references sqlx before deleting; if a planned consumer exists, say so in Cargo.toml comment instead and close this task. Bundle with the task 457 prompt-trim fix PR if Ranger prefers one CI-greening PR, otherwise standalone. Note IDs 467-474 are referenced by pillar commits 53e65c6/a4d5ff8 but absent from this task list; 475 is the next unreferenced ID.",
           "testStrategy": "cargo check --all-targets and cargo build warning-free (no manifest warning); cargo fmt --check and clippy --all-targets -D warnings exit 0; cargo test --no-fail-fast no new failures vs 2026-12-24 baseline lib 1179/1/7 bin 1145/1/7 (457 failure expected until its fix lands).",
           "subtasks": [
-                {"id": "475.1", "status": "pending", "title": "Error checking: grep whole tree (src/tests/benches/build.rs/features) for sqlx before removal"},
-                {"id": "475.2", "status": "pending", "title": "Cargo test coverage: warning-free check/build + full test no new failures"},
-                {"id": "475.3", "status": "pending", "title": "Documentation: CHANGELOG entry and task close-out"}
+                {"id": "475.1", "status": "done", "title": "Error checking: grep whole tree (src/tests/benches/build.rs/features) for sqlx before removal"},
+                {"id": "475.2", "status": "done", "title": "Cargo test coverage: warning-free check/build + full test no new failures"},
+                {"id": "475.3", "status": "done", "title": "Documentation: CHANGELOG entry and task close-out"}
           ]
     }
   ]
