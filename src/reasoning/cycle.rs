@@ -492,7 +492,7 @@ pub fn disclosed_signals(signals: &[Signal], effort: Effort) -> Vec<Signal> {
 
 /// Harness metrics, versioned with the cycle logic so changes are
 /// evaluated against confirmed/refuted/reuse outcomes.
-pub const HARNESS_VERSION: u32 = 1;
+pub const HARNESS_VERSION: u32 = 2;
 
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct CycleMetrics {
@@ -504,6 +504,17 @@ pub struct CycleMetrics {
     pub reuse_hits: u64,
     /// Estimated prompt tokens (chars/4), cost-cap accounting.
     pub tokens_est: u64,
+    /// PGR checkpoints (task 476); serde-default for old state.
+    #[serde(default)]
+    pub pgr_checkpoints: u64,
+    #[serde(default)]
+    pub pgr_stops: u64,
+    #[serde(default)]
+    pub pgr_continues: u64,
+    #[serde(default)]
+    pub pgr_switches: u64,
+    #[serde(default)]
+    pub pgr_tokens_saved_est: u64,
 }
 
 #[cfg(test)]

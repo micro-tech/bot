@@ -6,6 +6,7 @@
 pub mod cycle;
 pub mod engine;
 pub mod observability;
+pub mod pgr;
 pub mod planning;
 pub mod self_correction;
 pub mod state;

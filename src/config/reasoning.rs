@@ -28,6 +28,11 @@ pub struct ReasoningConfig {
     /// Termination correctness: lifetime cycle cap, 0 = mission
     /// condition only.
     pub max_cycles_total: Option<u64>,
+    /// PGR checkpoint (task 476): answer/path probability gate.
+    pub pgr_enabled: Option<bool>,
+    pub pgr_stop_answer: Option<f64>,
+    pub pgr_stop_path: Option<f64>,
+    pub pgr_switch_path: Option<f64>,
 }
 
 impl ReasoningConfig {
@@ -82,6 +87,18 @@ impl ReasoningConfig {
     pub fn max_cycles_total(&self) -> u64 {
         self.max_cycles_total.unwrap_or(0)
     }
+    pub fn pgr_enabled(&self) -> bool {
+        self.pgr_enabled.unwrap_or(true)
+    }
+    pub fn pgr_thresholds(&self) -> crate::reasoning::pgr::PgrThresholds {
+        let d = crate::reasoning::pgr::PgrThresholds::default();
+        crate::reasoning::pgr::PgrThresholds {
+            stop_answer: self.pgr_stop_answer.unwrap_or(d.stop_answer),
+            stop_path: self.pgr_stop_path.unwrap_or(d.stop_path),
+            switch_path: self.pgr_switch_path.unwrap_or(d.switch_path),
+        }
+        .sanitized()
+    }
     pub fn verifier_enabled(&self) -> bool {
         self.verifier_enabled.unwrap_or(true)
     }
@@ -118,5 +135,7 @@ mod tests {
         assert_eq!(cfg.metrics_interval(), 40);
         assert_eq!(cfg.health_check_interval(), 100);
         assert_eq!(cfg.backend(), "local_ollama");
+        assert!(cfg.pgr_enabled());
+        assert_eq!(cfg.pgr_thresholds().stop_answer, 0.65);
     }
 }
