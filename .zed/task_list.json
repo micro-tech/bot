@@ -12235,5 +12235,21 @@
                 {"id": "475.3", "status": "done", "title": "Documentation: CHANGELOG entry and task close-out"}
           ]
     }
+    ,{
+          "id": 477,
+          "title": "Mess-hall speak-aloud button",
+          "description": "John 2026-12-24: button on web UI to turn mess-hall speak aloud on/off, saved, per-agent voice, queue.",
+          "status": "in_progress",
+          "dependencies": [],
+          "priority": "medium",
+          "details": "Branch sapper-messhall-speak. Live drill pending install.",
+          "testStrategy": "node messhall-speak.test.js, fmt, validator, bins.",
+          "subtasks": [
+                {"id": "477.1", "status": "done", "title": "Error checking: new posts only, silent fail, serial queue"},
+                {"id": "477.2", "status": "done", "title": "Cargo test coverage: node pure-helper tests plus validator"},
+                {"id": "477.3", "status": "done", "title": "Documentation: CHANGELOG entry"},
+                {"id": "477.4", "status": "pending", "title": "Live drill (Johns step): install, toggle on, hear crew"}
+          ]
+    }
   ]
 }

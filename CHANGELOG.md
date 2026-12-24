@@ -5,6 +5,9 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
+### Added (task 477)
+- Mess-hall speak-aloud: 🔊/🔇 button by Mess hall, saved in localStorage, polls even with panel closed when on, new posts only (no history replay) read in each agent voice via serial speech queue.
+
 ### Fixed (tasks 457/475)
 - Commander prompt trimmed to 1159 bytes, keeping Sentinel-by-name and crew coordination; CI tightness assert green.
 - Removed unused sqlx dependency left by hy_evo retirement; warning-free bar restored.
