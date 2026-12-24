@@ -12220,5 +12220,20 @@
                 {"id": "463.4", "status": "pending", "title": "Live drill (Johns step): install and verify on R630"}
           ]
     }
+    ,{
+          "id": 475,
+          "title": "Remove unused sqlx dependency (warning-free bar broken by hy_evo retirement)",
+          "description": "Quartermaster 2026-12-24: pulled PreRelese 903a5cd (PRs #162-#166 merged Dec 23 evening, plus 6ad08db update cargo). Quota probe OK 256 MiB both repos. cargo check --all-targets and cargo build exit 0 but NOT warning-free: warning unused dependency sqlx at Cargo.toml:76 (sqlx 0.9.1, runtime-tokio/sqlite/chrono/json), manifest generated 1 warning. Dec 23 run on cdf0e90 was warning-free, so this is new. Cause: 4877662 Learning A+B retire hy_evo (PR #163) removed the last sqlx user; grep sqlx in src/ now returns nothing, and no task was filed for the orphaned dep. cargo fmt --check exit 0, clippy --all-targets -D warnings exit 0 (manifest warning not denied), so CI red on 903a5cd is still task 457 only, but the warning-free bar is broken and sqlx still compiles into every build (observed Compiling sqlx v0.9.1). Ruled out: quota, fmt, clippy, new test failures (lib 1179/1/7 bin 1145/1/7, sole failure 457 both targets, +39 lib tests from merges all green).",
+          "status": "pending",
+          "dependencies": [],
+          "priority": "medium",
+          "details": "Remove the sqlx entry from Cargo.toml and refresh Cargo.lock in the same commit (Johns 6ad08db lock update is already in, so lock churn is just the sqlx subtree dropping out). Confirm nothing in tests/, benches, build.rs, or feature-gated code references sqlx before deleting; if a planned consumer exists, say so in Cargo.toml comment instead and close this task. Bundle with the task 457 prompt-trim fix PR if Ranger prefers one CI-greening PR, otherwise standalone. Note IDs 467-474 are referenced by pillar commits 53e65c6/a4d5ff8 but absent from this task list; 475 is the next unreferenced ID.",
+          "testStrategy": "cargo check --all-targets and cargo build warning-free (no manifest warning); cargo fmt --check and clippy --all-targets -D warnings exit 0; cargo test --no-fail-fast no new failures vs 2026-12-24 baseline lib 1179/1/7 bin 1145/1/7 (457 failure expected until its fix lands).",
+          "subtasks": [
+                {"id": "475.1", "status": "pending", "title": "Error checking: grep whole tree (src/tests/benches/build.rs/features) for sqlx before removal"},
+                {"id": "475.2", "status": "pending", "title": "Cargo test coverage: warning-free check/build + full test no new failures"},
+                {"id": "475.3", "status": "pending", "title": "Documentation: CHANGELOG entry and task close-out"}
+          ]
+    }
   ]
 }
