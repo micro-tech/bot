@@ -41,6 +41,25 @@ pub struct Hypothesis {
     pub supporting_evidence: Vec<String>,
     /// Evidence against this hypothesis
     pub contradicting_evidence: Vec<String>,
+    /// Crew owner of the check (task 458).
+    #[serde(default)]
+    pub owner: String,
+    /// Concrete check that produces evidence.
+    #[serde(default)]
+    pub check: String,
+    /// Mess-hall assignment tracking this check, once assigned.
+    #[serde(default)]
+    pub assignment_id: Option<u64>,
+    /// open | confirmed | refuted | uncertain
+    #[serde(default = "open_status")]
+    pub status: String,
+    /// Signal signature for guarded decision reuse.
+    #[serde(default)]
+    pub signature: String,
+}
+
+fn open_status() -> String {
+    "open".to_string()
 }
 
 impl Hypothesis {
@@ -51,6 +70,11 @@ impl Hypothesis {
             belief: 0.5,
             supporting_evidence: Vec::new(),
             contradicting_evidence: Vec::new(),
+            owner: String::new(),
+            check: String::new(),
+            assignment_id: None,
+            status: open_status(),
+            signature: String::new(),
         }
     }
 
@@ -67,12 +91,27 @@ impl Hypothesis {
         let posterior_odds = prior_odds * likelihood_ratio;
         self.belief = posterior_odds / (1.0 + posterior_odds);
 
+        let _ = evidence_weight;
         if is_supporting {
-            self.supporting_evidence
-                .push(format!("weight:{:.2}", evidence_weight));
+            self.supporting_evidence.push("supporting".to_string());
         } else {
             self.contradicting_evidence
-                .push(format!("weight:{:.2}", evidence_weight));
+                .push("contradicting".to_string());
+        }
+    }
+
+    /// Record real REPORT evidence: Bayesian update + the actual
+    /// evidence text kept on the hypothesis (task 458; the old code
+    /// discarded the string and stored only a weight).
+    pub fn record_evidence(&mut self, text: &str, supporting: bool) {
+        self.update_belief(1.0, supporting);
+        let bucket = if supporting {
+            &mut self.supporting_evidence
+        } else {
+            &mut self.contradicting_evidence
+        };
+        if let Some(last) = bucket.last_mut() {
+            *last = text.chars().take(400).collect();
         }
     }
 }
@@ -173,6 +212,30 @@ pub struct ReasoningState {
     pub correlation_id: String,
     /// Arbitrary metadata
     pub metadata: HashMap<String, serde_json::Value>,
+    /// Mess-hall message ids already consumed as REPORT evidence.
+    #[serde(default)]
+    pub processed_reports: Vec<u64>,
+    #[serde(default)]
+    pub last_cycle_ms: Option<u64>,
+    #[serde(default)]
+    pub last_metrics_ms: Option<u64>,
+    #[serde(default)]
+    pub last_health_ms: Option<u64>,
+    /// Recent verdict outcomes, oldest first (strategy-failing check).
+    #[serde(default)]
+    pub recent_outcomes: Vec<String>,
+    /// Guarded decision reuse: signal signature -> verdict.
+    #[serde(default)]
+    pub decision_cache: std::collections::HashMap<String, String>,
+    #[serde(default)]
+    pub metrics: crate::reasoning::cycle::CycleMetrics,
+    /// Day stamp (unix days) for per-day caps.
+    #[serde(default)]
+    pub cap_day: u64,
+    #[serde(default)]
+    pub cycles_today: u64,
+    #[serde(default)]
+    pub tokens_today: u64,
 }
 
 impl ReasoningState {
@@ -189,6 +252,19 @@ impl ReasoningState {
             correction_cycles: 0,
             correlation_id: Uuid::new_v4().to_string(),
             metadata: HashMap::new(),
+            processed_reports: Vec::new(),
+            last_cycle_ms: None,
+            last_metrics_ms: None,
+            last_health_ms: None,
+            recent_outcomes: Vec::new(),
+            decision_cache: std::collections::HashMap::new(),
+            metrics: crate::reasoning::cycle::CycleMetrics {
+                harness_version: crate::reasoning::cycle::HARNESS_VERSION,
+                ..Default::default()
+            },
+            cap_day: 0,
+            cycles_today: 0,
+            tokens_today: 0,
         }
     }
 

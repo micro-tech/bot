@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
+### Changed (learning A+B, tasks 460-463)
+- Retired dead hy_evo; NodeResult moved to src/node_result.rs.
+- Self-improve config honesty: dead keys removed, phase arms enforced, draft local-pinned.
+- Learning intake: trajectory tips/rubrics, MemDirector lessons, Anchor gate, GUARD split, Rook promotion post. Routine stays disabled.
+
+### Added (problem DAG + reliability compare, tasks 465/466)
+
+- **Problem DAG** (`src/problem_dag.rs`): checker-gated decomposition — subgoal nodes with dependencies, parent closes only when dependencies are done with evidence, parallel-ready nodes assigned via Rook mess-hall ASSIGN/REPORT, blind review by a non-owner, replan on failure under attempt cap, atomic JSON checkpoint surviving restart, node cap, per-node prediction field. Fault-isolation path mode (John method): ordered chain, known-good elimination, test point per link, first failing link is the fault, downstream waits for upstream, binary-search option on long chains. Technique router: local LLM picks solving technique (follow-path, half-split, known-good swap, divide-conquer, differential, five-whys, reproduce-first, one-variable, working-backwards, simplest-first) with rationale/confidence, deterministic fallback, DAG per technique, switch on stall with reason recorded, outcomes feed reliability compare. Self-repair escalation ladder: error-log/restart/Sentinel detection, diagnose via technique router, fix in scope by assignment, code changes to proposal/PR queue only (never merge/restart live), uncertain or risky escalates Rook then John with evidence and options, signature dedupe, cooldown, daily cap.
+- **Reliability compare** (`src/reliability.rs`): same-task success vs failure trajectory diff, capable-vs-reliable flag, suspect-context audit note for MemDirector retrieval, predict-then-test prediction check, trajectories built from exec-log records.
+
+### Changed (reasoning engine updated, task 458)
+
+- **Kept and wired**: src/reasoning, [reasoning] config, and Bayesian belief state stay; the dead cycle is replaced. A seeded reasoning-cycle routine (every 20m, local-only) gates on enabled/default_goal/backend and tick intervals (minutes) for cycle/metrics/health.
+- **Real signals, real assignments**: escalated mess-hall assignments, error-log tail, Sentinel scan hits, and MemDirector invalidations feed a local backend for strict-JSON hypotheses (deterministic fallback when the model is down or unparseable; quiet when no signals). Each hypothesis becomes a Rook ASSIGN @Owner tracked by the mess hall; REPORT evidence updates belief (evidence text kept), confirmed posts an action note, refuted closes, uncertain gets a follow-up assignment.
+- **Adaptive effort + verifier + long horizon**: difficulty routes simple cycles cheap/short and hard cycles to hard_backend with more rounds (local-first always); an independent verifier blocks evidence-free closes; goal progress tracks done/unfinished, strategy-failing, mission-finished; context cap, retry bound, and memory hygiene guard the cycle. Reason-Plan-ReAct: reasoner proposes, Rook assigns, crew executes, REPORT feedback returns.
+- **Harness layer**: guarded decision reuse keyed by signal signature (invalidate on uncertain/new evidence), hard per-day iteration/token caps plus lifetime cycle cap, progressive disclosure (simple prompt short, hard discloses detail), versioned cycle metrics (cycles/confirmed/refuted/reuse hits/tokens). No self-editing harness; self-improve stays gated separate.
+- **Reflexion**: outcomes write to curated memory under MemDirector policy; confirmed lessons promote to slow memory.
 
 ### Added (agent pillars phase 2, tasks 470-474)
 

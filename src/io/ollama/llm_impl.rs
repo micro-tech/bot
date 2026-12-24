@@ -5,12 +5,12 @@ use serde_json::{Value, json};
 
 use super::llm_trait::OllamaLlm;
 use crate::cpu::interfaces::LlmInterface;
-use crate::hy_evo::node::NodeResult;
 use crate::io::ollama::{
     BackendKind, apply_auth, build_client, messages_for_openai, normalize_openai_response,
     tool_arguments_value,
 };
 use crate::io::retry::{RetryError, RetryPolicy, is_retryable_reqwest_error, is_retryable_status};
+use crate::node_result::NodeResult;
 
 /// Default cap on tool-call rounds in one `chat_with_tools` run (task 425.3).
 ///

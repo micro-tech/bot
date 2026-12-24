@@ -6,7 +6,6 @@ pub mod executor;
 pub mod instructions;
 pub mod interfaces;
 pub mod state;
-pub mod workflow_executor;
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -18,11 +17,6 @@ use crate::cpu::interfaces::{BusInterface, LlmInterface, MemoryInterface, SkillI
 use crate::cpu::state::{AgentState, HeartbeatState};
 use crate::reasoning::engine::ReasoningEngine;
 use log::{debug, error, info, warn};
-
-use crate::hy_evo::integration::{CpuExecutor as HyEvoCpuExecutor, HyEvoIntegration};
-use crate::hy_evo::reflection::ReflectionLlm;
-use crate::hy_evo::scoring::ExecutionMetrics;
-use crate::hy_evo::workflow::{Workflow, WorkflowContext};
 
 use crate::config::manifest::SystemManifest;
 use crate::io::ollama::LlmTarget;
@@ -46,7 +40,7 @@ use chrono::{Timelike, Utc};
 /// Main CPU struct, generic over the LLM type.
 pub struct Cpu<L>
 where
-    L: ReflectionLlm + LlmInterface + Send + Sync + 'static,
+    L: LlmInterface + Send + Sync + 'static,
 {
     pub state: AgentState,
     /// Task 315: the heartbeat's timing state, shared behind its own
@@ -58,7 +52,6 @@ where
     pub skills: Box<dyn SkillInterface>,
     pub llm: L,
     pub bus: Arc<Bus>,
-    pub hyevo: HyEvoIntegration<L>,
     pub manifest: SystemManifest,
     pub personality: String,
     pub reasoning: Option<ReasoningEngine>,
@@ -91,7 +84,7 @@ pub struct ConsolidationReport {
 
 impl<L> Cpu<L>
 where
-    L: ReflectionLlm + LlmInterface + Send + Sync + 'static,
+    L: LlmInterface + Send + Sync + 'static,
 {
     /// Replace the current router configuration at runtime.
     pub fn set_router_config(&mut self, config: RouterConfig) {
@@ -120,13 +113,12 @@ where
 /// struct — the same rule task 389 applied to the other long signatures).
 pub struct CpuArgs<L>
 where
-    L: ReflectionLlm + Send + Sync,
+    L: Send + Sync,
 {
     pub memory: MemoryManager,
     pub skills: Box<dyn SkillInterface>,
     pub llm: L,
     pub bus: Arc<Bus>,
-    pub hyevo: HyEvoIntegration<L>,
     pub manifest_path: String,
     pub reasoning_config: crate::config::reasoning::ReasoningConfig,
     pub artifacts_config: crate::config::artifacts::ArtifactsConfig,
@@ -134,7 +126,7 @@ where
 
 impl<L> Cpu<L>
 where
-    L: ReflectionLlm + LlmInterface + Send + Sync + 'static,
+    L: LlmInterface + Send + Sync + 'static,
 {
     pub fn new(args: CpuArgs<L>) -> std::io::Result<Self> {
         // Load the system manifest from disk
@@ -176,7 +168,6 @@ where
             skills: args.skills,
             llm: args.llm,
             bus: args.bus,
-            hyevo: args.hyevo,
             manifest,
             personality: "neutral".to_string(),
             reasoning: None,
@@ -367,19 +358,15 @@ where
         let engine = match &self.reasoning {
             Some(e) => e,
             None => {
-                self.start_reasoning("Improve agent reliability and self-correction")
-                    .await?;
+                let goal = self.reasoning_config.default_goal();
+                self.start_reasoning(&goal).await?;
                 self.reasoning.as_ref().unwrap()
             }
         };
 
-        // If no hypotheses yet, propose one
+        // Task 458: hypotheses come from real signals in
+        // routine_reasoning_cycle, never a hardcoded placeholder.
         let state = engine.get_state().await;
-        if state.hypotheses.is_empty() {
-            engine
-                .propose_hypothesis("Use self-correction loops to recover from failures")
-                .await;
-        }
 
         // Create plan if we don't have one
         if state.current_plan.is_none() {
@@ -493,6 +480,9 @@ where
             // first, then (phase >= 1) exactly one worker. Never routes
             // through maybe_nightly_fix or its paths.
             "self-improve" => self.routine_self_improve().await,
+            // Task 458: reasoning cycle, in-process driver; config
+            // intervals gate cycle/metrics/health inside.
+            "reasoning-cycle" => self.routine_reasoning_cycle().await,
             other => log_to_file(&format!("CPU received unknown routine_run: {}", other)),
         }
     }
@@ -589,6 +579,369 @@ where
             report.lines().next().unwrap_or("")
         ));
         log_to_file(&format!("CPU agent routine full report:\n{}", report));
+    }
+
+    /// Task 458: one reasoning cycle. Config is real: enabled gates
+    /// the whole routine, default_goal prompts hypothesis generation,
+    /// backend picks the LOCAL model (local_only pin, never auto/
+    /// cloud — signals include error logs and memory state), and the
+    /// tick intervals (minutes) gate cycle/metrics/health. Signals
+    /// come from live state; hypotheses become Rook assignments;
+    /// REPORT evidence updates belief; outcomes reflex into memory.
+    /// No signals and no open hypotheses = quiet, no LLM call.
+    async fn routine_reasoning_cycle(&mut self) {
+        let cfg = self.reasoning_config.clone();
+        if !cfg.is_enabled() || self.is_reasoning_paused() {
+            log_to_file("reasoning: disabled/paused in config, cycle skipped");
+            return;
+        }
+        if self.reasoning.is_none()
+            && let Err(e) = self.start_reasoning(&cfg.default_goal()).await
+        {
+            log_to_file(&format!("reasoning: start failed: {e}"));
+            return;
+        }
+        let now = now_ms();
+        // 1. Consume REPORT evidence for tracked assignments first,
+        //    so belief/verdicts land before new hypotheses spawn.
+        self.reasoning_consume_reports().await;
+        // 2. Metrics/health on their own intervals.
+        let (last_metrics, last_health, last_cycle) = {
+            let engine = self.reasoning.as_ref().unwrap();
+            let st = engine.get_state().await;
+            (st.last_metrics_ms, st.last_health_ms, st.last_cycle_ms)
+        };
+        if crate::reasoning::cycle::due(last_metrics, cfg.metrics_interval(), now) {
+            let m = self.reasoning_metrics().await;
+            log_to_file(&format!("reasoning metrics: {m}"));
+            let _ = crate::mess_hall::post(
+                "Colonel Rook",
+                &format!(
+                    "Reasoning metrics: {} hypotheses, phase {}, goal: {}",
+                    m["hypotheses_count"],
+                    m["phase"],
+                    cfg.default_goal()
+                ),
+            );
+            self.reasoning_stamp("metrics", now).await;
+        }
+        if crate::reasoning::cycle::due(last_health, cfg.health_check_interval(), now) {
+            let h = self.reasoning_health_check().await;
+            log_to_file(&format!("reasoning health: {h}"));
+            self.reasoning_stamp("health", now).await;
+        }
+        if !crate::reasoning::cycle::due(last_cycle, cfg.cycle_interval(), now) {
+            return;
+        }
+        self.reasoning_stamp("cycle", now).await;
+        // 3. Signals from live state.
+        let signals = self.reasoning_signals();
+        let open = {
+            let st = self.reasoning.as_ref().unwrap().get_state().await;
+            st.hypotheses.iter().filter(|h| h.status == "open").count()
+        };
+        if signals.is_empty() {
+            let st = self.reasoning.as_ref().unwrap().get_state().await;
+            let statuses: Vec<&str> = st.hypotheses.iter().map(|h| h.status.as_str()).collect();
+            let outcomes: Vec<&str> = st.recent_outcomes.iter().map(|o| o.as_str()).collect();
+            let progress = crate::reasoning::cycle::goal_progress(
+                &cfg.default_goal(),
+                &statuses,
+                &outcomes,
+                false,
+            );
+            log_to_file(&format!(
+                "reasoning: no signals, cycle quiet (no LLM call); done {} unfinished {} mission_finished {} strategy_failing {}",
+                progress.done,
+                progress.unfinished,
+                progress.mission_finished,
+                progress.strategy_failing
+            ));
+            return;
+        }
+        if open >= 3 {
+            log_to_file("reasoning: 3 hypotheses already open, waiting on evidence");
+            return;
+        }
+        // Harness guards: hard iteration/cost caps + termination.
+        {
+            let st = self.reasoning.as_ref().unwrap().get_state().await;
+            let day = now / 86_400_000;
+            let cycles_today = if st.cap_day == day {
+                st.cycles_today
+            } else {
+                0
+            };
+            let tokens_today = if st.cap_day == day {
+                st.tokens_today
+            } else {
+                0
+            };
+            if cycles_today >= cfg.max_cycles_per_day()
+                || tokens_today >= cfg.max_tokens_per_day()
+                || (cfg.max_cycles_total() > 0 && st.metrics.cycles >= cfg.max_cycles_total())
+            {
+                log_to_file(&format!(
+                    "reasoning: cap reached cycles_today {cycles_today} tokens_today {tokens_today} total_cycles {}; cycle skipped",
+                    st.metrics.cycles
+                ));
+                return;
+            }
+        }
+        // Guarded decision reuse: signals with a cached verdict and
+        // unchanged signature skip the LLM entirely.
+        let signals: Vec<_> = {
+            let st = self.reasoning.as_ref().unwrap().get_state().await;
+            let mut kept = Vec::new();
+            let mut hits = 0u64;
+            for signal in signals {
+                let sig = crate::reasoning::cycle::signal_signature(&signal);
+                if st.decision_cache.contains_key(&sig) {
+                    hits += 1;
+                } else {
+                    kept.push(signal);
+                }
+            }
+            if hits > 0 {
+                log_to_file(&format!(
+                    "reasoning: decision reuse hits {hits}, LLM skipped for cached signals"
+                ));
+                self.reasoning.as_ref().unwrap().add_reuse_hits(hits).await;
+            }
+            kept
+        };
+        if signals.is_empty() {
+            log_to_file("reasoning: all signals cached, cycle reused prior decisions");
+            return;
+        }
+        // 4. Reason-Plan-ReAct separation: the reasoner (local LLM)
+        //    proposes, Rook plans/assigns below, crew executes with
+        //    tools, REPORT feedback returns to belief. Adaptive
+        //    effort: simple = cheap/short, hard = stronger local
+        //    backend + more rounds; local-only either way.
+        let signals = crate::reasoning::cycle::cap_context(&signals, cfg.context_cap_chars());
+        let effort = crate::reasoning::cycle::difficulty(&signals, open);
+        let backend = match effort {
+            crate::reasoning::cycle::Effort::Simple => cfg.backend(),
+            crate::reasoning::cycle::Effort::Hard => cfg.hard_backend(),
+        };
+        log_to_file(&format!(
+            "reasoning: effort {effort:?} backend {backend} signals {}",
+            signals.len()
+        ));
+        let mut proposals = None;
+        for _attempt in 0..=cfg.max_retries() {
+            let spec = crate::tools::subagent_tool::SpawnSpec {
+                task: crate::reasoning::cycle::hypothesis_prompt(
+                    &cfg.default_goal(),
+                    &crate::reasoning::cycle::disclosed_signals(&signals, effort),
+                ),
+                backend: backend.clone(),
+                role_hint: "Colonel Rook".to_string(),
+                timeout_secs: 180,
+                max_tool_rounds: Some(effort.max_tool_rounds()),
+                local_only: true,
+            };
+            let reply = crate::tools::subagent_tool::dispatch_spawn(&spec).await;
+            proposals = crate::reasoning::cycle::parse_llm_hypotheses(&reply);
+            if proposals.is_some() {
+                break;
+            }
+        }
+        let proposals =
+            proposals.unwrap_or_else(|| crate::reasoning::cycle::fallback_hypotheses(&signals));
+        // 5. Track + assign each as a real Rook assignment (#161).
+        for proposal in proposals
+            .iter()
+            .take(effort.max_proposals().min(3 - open.min(3)))
+        {
+            let engine = self.reasoning.as_ref().unwrap();
+            let hyp_id = engine.propose_proposal(proposal).await;
+            if let Some(signal) = signals.first() {
+                engine
+                    .set_signature(hyp_id, crate::reasoning::cycle::signal_signature(signal))
+                    .await;
+            }
+            let task = format!(
+                "Reasoning check: {} Evidence needed: {}",
+                proposal.description, proposal.check
+            );
+            match crate::mess_hall::post(
+                "Colonel Rook",
+                &format!("ASSIGN @{}: {}", proposal.owner, task),
+            ) {
+                Ok(_) => {
+                    if let Some(a) = crate::mess_hall::open_assignments()
+                        .iter()
+                        .rev()
+                        .find(|a| a.owner == proposal.owner && a.task == task)
+                    {
+                        engine.link_assignment(hyp_id, a.id).await;
+                        log_to_file(&format!(
+                            "reasoning: hypothesis assigned #{} to {}: {}",
+                            a.id, proposal.owner, proposal.description
+                        ));
+                    }
+                }
+                Err(e) => log_to_file(&format!("reasoning: assignment post failed: {e}")),
+            }
+        }
+        let _ = self.reasoning.as_ref().unwrap().create_plan().await;
+    }
+
+    async fn reasoning_stamp(&self, which: &str, now: u64) {
+        if let Some(engine) = &self.reasoning {
+            engine.stamp(which, now).await;
+        }
+    }
+
+    /// Live signals: escalated/open assignments, error-log tail,
+    /// Sentinel scan hits, MemDirector invalidations.
+    fn reasoning_signals(&self) -> Vec<crate::reasoning::cycle::Signal> {
+        use crate::reasoning::cycle::Signal;
+        let mut signals = Vec::new();
+        for a in crate::mess_hall::open_assignments()
+            .iter()
+            .filter(|a| a.escalated)
+            .take(2)
+        {
+            signals.push(Signal::new(
+                "assignment",
+                format!("#{} {} still open: {}", a.id, a.owner, a.task),
+            ));
+        }
+        let findings = self.check_error_logs();
+        for line in findings.recent.iter().take(3) {
+            signals.push(Signal::new("error_log", line.clone()));
+        }
+        if let Ok(scan) =
+            std::fs::read_to_string(self.runtime_dir.join("logs/model_template_scan.log"))
+        {
+            for line in scan.lines().rev().take(5) {
+                if line.starts_with("HIT") {
+                    signals.push(Signal::new("sentinel", line.to_string()));
+                }
+            }
+        }
+        let mem = crate::memory::curated::CuratedMemory::load();
+        let invalidated = mem.invalidated_count();
+        if invalidated > 0 {
+            signals.push(Signal::new(
+                "memory_conflict",
+                format!(
+                    "{invalidated} memory entries invalidated by conflicts; check for stale beliefs"
+                ),
+            ));
+        }
+        signals
+    }
+
+    /// REPORT #id evidence -> belief update -> verdict action:
+    /// confirmed posts an action note, refuted closes quietly,
+    /// uncertain gets one follow-up assignment. Every outcome
+    /// reflexes into curated memory under MemDirector policy.
+    async fn reasoning_consume_reports(&mut self) {
+        let Some(engine) = &self.reasoning else {
+            return;
+        };
+        let state = engine.get_state().await;
+        for msg in crate::mess_hall::read(0) {
+            if state.processed_reports.contains(&msg.id) {
+                continue;
+            }
+            let Some(assignment_id) = crate::mess_hall::parse_report(&msg.text) else {
+                continue;
+            };
+            let Some(hyp) = state
+                .hypotheses
+                .iter()
+                .find(|h| h.assignment_id == Some(assignment_id) && h.status == "open")
+                .cloned()
+            else {
+                continue;
+            };
+            engine.mark_report_processed(msg.id).await;
+            let evidence = crate::reasoning::cycle::classify_evidence(&msg.text);
+            match evidence {
+                crate::reasoning::cycle::Evidence::Supporting => {
+                    engine.update_belief(hyp.id, msg.text.clone(), true).await
+                }
+                crate::reasoning::cycle::Evidence::Contradicting => {
+                    engine.update_belief(hyp.id, msg.text.clone(), false).await
+                }
+                crate::reasoning::cycle::Evidence::Uncertain => {}
+            }
+            let after = engine.get_state().await;
+            let Some(updated) = after.hypotheses.iter().find(|h| h.id == hyp.id) else {
+                continue;
+            };
+            let mut verdict = crate::reasoning::cycle::verdict(updated.belief);
+            // Independent verifier: evidence-free or mismatched
+            // reports cannot close a hypothesis.
+            if self.reasoning_config.verifier_enabled()
+                && verdict != crate::reasoning::cycle::Verdict::Uncertain
+                && !crate::reasoning::cycle::verify_evidence(&msg.text, verdict)
+            {
+                log_to_file("reasoning: verifier rejected evidence-free close, staying uncertain");
+                verdict = crate::reasoning::cycle::Verdict::Uncertain;
+            }
+            engine.cache_decision(&hyp.signature, verdict).await;
+            engine
+                .record_outcome(match verdict {
+                    crate::reasoning::cycle::Verdict::Confirmed => "confirmed",
+                    crate::reasoning::cycle::Verdict::Refuted => "refuted",
+                    crate::reasoning::cycle::Verdict::Uncertain => "uncertain",
+                })
+                .await;
+            let lesson = crate::reasoning::cycle::reflexion_text(
+                &updated.description,
+                updated.belief,
+                verdict,
+                &msg.text,
+            );
+            // Reflexion: fast write under policy, promote confirmed
+            // lessons to slow memory (durable, no expiry).
+            let mut mem = crate::memory::curated::CuratedMemory::load();
+            if let Ok(outcome) = mem.write_fast(
+                &format!("reasoning: {}", updated.description),
+                &lesson,
+                "reasoning",
+                None,
+                now_ms(),
+            ) && verdict == crate::reasoning::cycle::Verdict::Confirmed
+            {
+                let _ = mem.promote(outcome.entry_id, "reasoning", now_ms());
+            }
+            engine
+                .link_memory(format!("reasoning: {}", updated.description))
+                .await;
+            match verdict {
+                crate::reasoning::cycle::Verdict::Confirmed => {
+                    let _ = crate::mess_hall::post(
+                        "Colonel Rook",
+                        &format!(
+                            "Reasoning confirmed (belief {:.2}): {}. Action needed, not another check. Evidence: {}",
+                            updated.belief, updated.description, msg.text
+                        ),
+                    );
+                }
+                crate::reasoning::cycle::Verdict::Refuted => {
+                    log_to_file(&format!(
+                        "reasoning: refuted at belief {:.2}: {}",
+                        updated.belief, updated.description
+                    ));
+                }
+                crate::reasoning::cycle::Verdict::Uncertain => {
+                    let _ = crate::mess_hall::post(
+                        "Colonel Rook",
+                        &format!(
+                            "ASSIGN @{}: Reasoning follow-up, sharper evidence needed on: {}. Previous report was inconclusive.",
+                            updated.owner, updated.description
+                        ),
+                    );
+                }
+            }
+        }
     }
 
     /// Task 256 (SYSADMIN-01): one support@ poll tick. Runs the adaptive
@@ -786,7 +1139,7 @@ where
             role_hint: "loop-worker".to_string(),
             timeout_secs: cfg.max_cycle_minutes.saturating_mul(60),
             max_tool_rounds: None,
-            local_only: false,
+            local_only: cfg.draft_local_only(),
         };
         let deadline = crate::self_improve::budgets::CycleDeadline::new(
             crate::utils::now_ms(),
@@ -926,7 +1279,9 @@ where
         // The cycle deadline bounds the evaluation: a fresh worktree
         // build takes minutes, so skip it when the budget is spent.
         let eval_now = crate::utils::now_ms();
-        if deadline.expired(eval_now) {
+        if !cfg.allows_evaluate() {
+            log_to_file("self_improve: evaluation skipped: phase < 2");
+        } else if deadline.expired(eval_now) {
             log_to_file("self_improve: evaluation skipped: cycle deadline expired");
         } else {
             let mut runner = crate::self_improve::evaluator::RealRunner {
@@ -970,8 +1325,8 @@ where
         // but skipping the work (and the log spam) when off is
         // cleaner. The cycle deadline bounds it.
         let deliver_now = crate::utils::now_ms();
-        if !cfg.pr_opening {
-            log_to_file("self_improve: delivery skipped: pr_opening is false");
+        if !cfg.allows_deliver() {
+            log_to_file("self_improve: delivery skipped: phase < 3 or pr_opening is false");
         } else if deadline.expired(deliver_now) {
             log_to_file("self_improve: delivery skipped: cycle deadline expired");
         } else {
@@ -1092,7 +1447,7 @@ where
             };
             report.chunks_drained += 1;
             let summary = match self.llm.summarize(&chunk).await {
-                crate::hy_evo::node::NodeResult::Text(s) => s,
+                crate::node_result::NodeResult::Text(s) => s,
                 _ => format!("[UNSUMMARIZED] {}", chunk),
             };
             let tagged = format!("[{}] {}", date, truncate_200(&summary));
@@ -1353,7 +1708,7 @@ where
                 .call("ollama", &prompt, &serde_json::Value::Null)
                 .await
             {
-                crate::hy_evo::node::NodeResult::Text(t) => t,
+                crate::node_result::NodeResult::Text(t) => t,
                 _ => {
                     transcript.push_str("\nLLM gave no usable reply; stopping.\n");
                     break;
@@ -1482,7 +1837,7 @@ where
             .call("ollama", &prompt, &serde_json::Value::Null)
             .await
         {
-            crate::hy_evo::node::NodeResult::Text(name) => name.trim().to_string(),
+            crate::node_result::NodeResult::Text(name) => name.trim().to_string(),
             _ => "noop".to_string(),
         }
     }
@@ -1985,7 +2340,7 @@ where
                     name
                 };
                 let result = self.skills.call(&skill_name, &args).await;
-                if let crate::hy_evo::node::NodeResult::Error(e) = result {
+                if let crate::node_result::NodeResult::Error(e) = result {
                     log::error!("Error running skill: {}", e);
                 }
             }
@@ -2022,7 +2377,7 @@ where
     }
 
     // -------------------------------------------------------------------------
-    // Heartbeat + HyEvo
+    // Heartbeat
     // -------------------------------------------------------------------------
 
     /// The heartbeat is John's job pump (task 199): a scheduler tick that
@@ -2037,7 +2392,7 @@ where
     /// Nothing else. Scheduled nightly work arrives as `routine_run` bus
     /// messages via `handle_routine_run`, fired by the cron registry
     /// scheduler — not from here. Removed from this path as LLM-introduced
-    /// drift: HyEvo evolution cycles, the reasoning-engine lifecycle
+    /// drift: the reasoning-engine lifecycle
     /// (auto-start / cycle / metrics), self-repair, and the old 2am
     /// maintenance block. Those remain available as explicit calls.
     pub fn handle_heartbeat(&self) {
@@ -2063,17 +2418,6 @@ where
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .tick_count
-    }
-
-    pub async fn run_hyevo_cycle(&mut self) -> anyhow::Result<()> {
-        let mut executor = CpuExecutorImpl {
-            memory: &mut self.memory as &mut dyn MemoryInterface,
-            skills: self.skills.as_ref(),
-            llm: &self.llm as &dyn LlmInterface,
-            bus: self.bus.as_ref() as &dyn BusInterface,
-        };
-
-        self.hyevo.run_and_evolve(&mut executor).await
     }
 } // ← closes impl Cpu<L>
 
@@ -2335,36 +2679,6 @@ fn extract_json_object(text: &str) -> Option<serde_json::Value> {
     serde_json::from_str(&text[start..=end]).ok()
 }
 
-struct CpuExecutorImpl<'a> {
-    memory: &'a mut dyn MemoryInterface,
-    skills: &'a dyn SkillInterface,
-    llm: &'a dyn LlmInterface,
-    bus: &'a dyn BusInterface,
-}
-
-#[async_trait::async_trait]
-impl<'a> HyEvoCpuExecutor for CpuExecutorImpl<'a> {
-    async fn execute_workflow(&mut self, workflow: &Workflow) -> anyhow::Result<ExecutionMetrics> {
-        let mut ctx = WorkflowContext {
-            memory: self.memory,
-            skills: self.skills,
-            llm: self.llm,
-            bus: self.bus,
-        };
-        let start = std::time::Instant::now();
-        let mut metrics = ExecutionMetrics::default();
-        for (i, _) in workflow.ordered_nodes.iter().enumerate() {
-            let result = workflow.execute_node(i, &mut ctx).await;
-            if let crate::hy_evo::node::NodeResult::Error(_) = result {
-                metrics.errors += 1;
-            }
-        }
-        metrics.latency_ms = start.elapsed().as_millis() as u64;
-        metrics.success = metrics.errors == 0;
-        Ok(metrics)
-    }
-}
-
 #[cfg(test)]
 mod heartbeat_tests {
     //! Task 199: prove the heartbeat ticks. These tests guard the exact bug
@@ -2373,11 +2687,8 @@ mod heartbeat_tests {
     use super::*;
     use crate::bus::Bus;
     use crate::cpu::interfaces::LlmInterface;
-    use crate::hy_evo::engine::HyEvoEngine;
-    use crate::hy_evo::integration::HyEvoIntegration;
-    use crate::hy_evo::node::NodeResult;
-    use crate::hy_evo::reflection::ReflectionLlm;
     use crate::memory::MemoryManager;
+    use crate::node_result::NodeResult;
     use crate::skills::SkillRegistry;
     use async_trait::async_trait;
     use serde_json::Value;
@@ -2385,20 +2696,6 @@ mod heartbeat_tests {
 
     #[derive(Clone)]
     struct DummyLlm;
-
-    #[async_trait]
-    impl ReflectionLlm for DummyLlm {
-        async fn reflect(
-            &self,
-            _workflow: &crate::hy_evo::genome::WorkflowGenome,
-            _metrics: &crate::hy_evo::scoring::ExecutionMetrics,
-        ) -> anyhow::Result<String> {
-            Ok("dummy reflection".to_string())
-        }
-        async fn evolve_code(&self, _feedback: &str, _code: &str) -> anyhow::Result<String> {
-            Ok("- dummy".to_string())
-        }
-    }
 
     #[async_trait]
     impl LlmInterface for DummyLlm {
@@ -2419,13 +2716,11 @@ mod heartbeat_tests {
         std::fs::write(&manifest_path, manifest_body).unwrap();
 
         let llm = DummyLlm;
-        let hyevo = HyEvoIntegration::new(HyEvoEngine::new(llm.clone()));
         Cpu::new(CpuArgs {
             memory: MemoryManager::new(100, 50),
             skills: Box::new(SkillRegistry::new()),
             llm,
             bus: Arc::new(Bus::new()),
-            hyevo,
             manifest_path: manifest_path.to_str().unwrap().to_string(),
             reasoning_config: crate::config::reasoning::ReasoningConfig::default(),
             artifacts_config: crate::config::artifacts::ArtifactsConfig::default(),
@@ -2630,11 +2925,8 @@ mod nightly_tests {
     use super::*;
     use crate::bus::Bus;
     use crate::cpu::interfaces::LlmInterface;
-    use crate::hy_evo::engine::HyEvoEngine;
-    use crate::hy_evo::integration::HyEvoIntegration;
-    use crate::hy_evo::node::NodeResult;
-    use crate::hy_evo::reflection::ReflectionLlm;
     use crate::memory::MemoryManager;
+    use crate::node_result::NodeResult;
     use crate::skills::SkillRegistry;
     use async_trait::async_trait;
     use serde_json::Value;
@@ -2642,20 +2934,6 @@ mod nightly_tests {
 
     #[derive(Clone)]
     struct DummyLlm;
-
-    #[async_trait]
-    impl ReflectionLlm for DummyLlm {
-        async fn reflect(
-            &self,
-            _workflow: &crate::hy_evo::genome::WorkflowGenome,
-            _metrics: &crate::hy_evo::scoring::ExecutionMetrics,
-        ) -> anyhow::Result<String> {
-            Ok("dummy reflection".to_string())
-        }
-        async fn evolve_code(&self, _feedback: &str, _code: &str) -> anyhow::Result<String> {
-            Ok("- dummy".to_string())
-        }
-    }
 
     #[async_trait]
     impl LlmInterface for DummyLlm {
@@ -2681,13 +2959,11 @@ mod nightly_tests {
         std::fs::write(&manifest_path, "# manifest\n").unwrap();
 
         let llm = DummyLlm;
-        let hyevo = HyEvoIntegration::new(HyEvoEngine::new(llm.clone()));
         let cpu = Cpu::new(CpuArgs {
             memory: MemoryManager::new(100, 50),
             skills: Box::new(SkillRegistry::new()),
             llm,
             bus: Arc::new(Bus::new()),
-            hyevo,
             manifest_path: manifest_path.to_str().unwrap().to_string(),
             reasoning_config: crate::config::reasoning::ReasoningConfig::default(),
             artifacts_config: crate::config::artifacts::ArtifactsConfig::default(),

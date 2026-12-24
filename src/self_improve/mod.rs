@@ -37,6 +37,7 @@ pub mod draft;
 pub mod eval_harness; // exec-log replay scoring + baseline/candidate gate
 pub mod evaluator;
 pub mod git;
+pub mod learning; // 462-463 tips/rubrics, Anchor, GUARD, Rook promotion
 pub mod metrics;
 pub mod pr;
 pub mod review;

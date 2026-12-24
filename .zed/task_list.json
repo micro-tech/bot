@@ -12094,262 +12094,104 @@
                       "title": "Live R630 drill (Johns step): Update / Restart button runs install.sh with typed sudo password through the restart"
                 }
           ]
+    }
+,
+    {
+          "id": 465,
+          "title": "Problem DAG: checker-gated decomposition with Rook assignments",
+          "description": "Best-of-three Dec 23: subgoal nodes with dependencies, parent closes only when dependencies done with evidence, parallel-ready detection, blind review, replan on failure, checkpoint persistence, caps.",
+          "status": "in_progress",
+          "dependencies": [],
+          "priority": "high",
+          "details": "src/problem_dag.rs standalone off PreRelese, reuses mess_hall ASSIGN/REPORT tracking, prediction field per node, atomic JSON checkpoint.",
+          "testStrategy": "cargo test problem_dag, fmt, clippy --all-targets -D warnings, validator, bins. Live drill pending Johns install.",
+          "subtasks": [
+                {"id": "465.1", "status": "done", "title": "Error checking: cycle, unknown dep, duplicate id, node cap, evidence gate"},
+                {"id": "465.2", "status": "done", "title": "Cargo test coverage: ready parallel, parent gate, assign/replan, checkpoint, blind review"},
+                {"id": "465.3", "status": "done", "title": "Documentation: module header and CHANGELOG entry"},
+                {"id": "465.4", "status": "pending", "title": "Live drill (Johns step): run one real problem DAG through Rook assignments after install"}
+          ]
     },
-{
-    "id": 467,
-    "title": "Pillars: goals/intent hierarchy store",
-    "description": "Mission/child goals, effective priority with parent floor, idle drive for Rook when no assignment open.",
-    "status": "in_progress",
-    "dependencies": [],
-    "priority": "medium",
-    "details": "Mission/child goals, effective priority with parent floor, idle drive for Rook when no assignment open.",
-    "testStrategy": "cargo fmt --check, clippy --all-targets -D warnings, pillars unit tests, task-list validator, bins compile. Live drill pending John merge/install.",
-    "subtasks": [
-        {
-            "id": "467.1",
-            "status": "done",
-            "title": "Error checking: invalid inputs rejected, secrets redacted, unknown subjects neutral"
-        },
-        {
-            "id": "467.2",
-            "status": "done",
-            "title": "Cargo test coverage: pillars unit tests for this module"
-        },
-        {
-            "id": "467.3",
-            "status": "done",
-            "title": "Documentation: module docs and CHANGELOG entry"
-        },
-        {
-            "id": "467.4",
-            "status": "pending",
-            "title": "Live drill (Johns step): merge, install, verify in running Helix"
-        }
-    ]
-},
-{
-    "id": 468,
-    "title": "Pillars: self-model introspection",
-    "description": "Accurate capability/config summary, secret-shaped values redacted by construction.",
-    "status": "in_progress",
-    "dependencies": [],
-    "priority": "medium",
-    "details": "Accurate capability/config summary, secret-shaped values redacted by construction.",
-    "testStrategy": "cargo fmt --check, clippy --all-targets -D warnings, pillars unit tests, task-list validator, bins compile. Live drill pending John merge/install.",
-    "subtasks": [
-        {
-            "id": "468.1",
-            "status": "done",
-            "title": "Error checking: invalid inputs rejected, secrets redacted, unknown subjects neutral"
-        },
-        {
-            "id": "468.2",
-            "status": "done",
-            "title": "Cargo test coverage: pillars unit tests for this module"
-        },
-        {
-            "id": "468.3",
-            "status": "done",
-            "title": "Documentation: module docs and CHANGELOG entry"
-        },
-        {
-            "id": "468.4",
-            "status": "pending",
-            "title": "Live drill (Johns step): merge, install, verify in running Helix"
-        }
-    ]
-},
-{
-    "id": 469,
-    "title": "Pillars: trust/reputation scores",
-    "description": "Beta-smoothed per agent/backend scores from assignment outcomes, routing hint ranking, never hard gate.",
-    "status": "in_progress",
-    "dependencies": [],
-    "priority": "medium",
-    "details": "Beta-smoothed per agent/backend scores from assignment outcomes, routing hint ranking, never hard gate.",
-    "testStrategy": "cargo fmt --check, clippy --all-targets -D warnings, pillars unit tests, task-list validator, bins compile. Live drill pending John merge/install.",
-    "subtasks": [
-        {
-            "id": "469.1",
-            "status": "done",
-            "title": "Error checking: invalid inputs rejected, secrets redacted, unknown subjects neutral"
-        },
-        {
-            "id": "469.2",
-            "status": "done",
-            "title": "Cargo test coverage: pillars unit tests for this module"
-        },
-        {
-            "id": "469.3",
-            "status": "done",
-            "title": "Documentation: module docs and CHANGELOG entry"
-        },
-        {
-            "id": "469.4",
-            "status": "pending",
-            "title": "Live drill (Johns step): merge, install, verify in running Helix"
-        }
-    ]
-},
-{
-    "id": 470,
-    "title": "Pillars: curiosity exploration budget",
-    "description": "Daily capped exploration units, novelty threshold, day reset.",
-    "status": "in_progress",
-    "dependencies": [],
-    "priority": "medium",
-    "details": "Daily capped exploration units, novelty threshold, day reset.",
-    "testStrategy": "cargo fmt --check, clippy --all-targets -D warnings, pillars unit tests, task-list validator, bins compile. Live drill pending John merge/install.",
-    "subtasks": [
-        {
-            "id": "470.1",
-            "status": "done",
-            "title": "Error checking: caps, evidence, approval gates enforced in code"
-        },
-        {
-            "id": "470.2",
-            "status": "done",
-            "title": "Cargo test coverage: pillars unit tests for this module"
-        },
-        {
-            "id": "470.3",
-            "status": "done",
-            "title": "Documentation: module docs and CHANGELOG entry"
-        },
-        {
-            "id": "470.4",
-            "status": "pending",
-            "title": "Live drill (Johns step): merge, install, verify in running Helix"
-        }
-    ]
-},
-{
-    "id": 471,
-    "title": "Pillars: time deadline urgency staleness",
-    "description": "Urgency ramp, freshness half-life decay, stale check.",
-    "status": "in_progress",
-    "dependencies": [],
-    "priority": "medium",
-    "details": "Urgency ramp, freshness half-life decay, stale check.",
-    "testStrategy": "cargo fmt --check, clippy --all-targets -D warnings, pillars unit tests, task-list validator, bins compile. Live drill pending John merge/install.",
-    "subtasks": [
-        {
-            "id": "471.1",
-            "status": "done",
-            "title": "Error checking: caps, evidence, approval gates enforced in code"
-        },
-        {
-            "id": "471.2",
-            "status": "done",
-            "title": "Cargo test coverage: pillars unit tests for this module"
-        },
-        {
-            "id": "471.3",
-            "status": "done",
-            "title": "Documentation: module docs and CHANGELOG entry"
-        },
-        {
-            "id": "471.4",
-            "status": "pending",
-            "title": "Live drill (Johns step): merge, install, verify in running Helix"
-        }
-    ]
-},
-{
-    "id": 472,
-    "title": "Pillars: structured crew protocol",
-    "description": "Typed assign/report/escalate messages, evidence required for report/escalate.",
-    "status": "in_progress",
-    "dependencies": [],
-    "priority": "medium",
-    "details": "Typed assign/report/escalate messages, evidence required for report/escalate.",
-    "testStrategy": "cargo fmt --check, clippy --all-targets -D warnings, pillars unit tests, task-list validator, bins compile. Live drill pending John merge/install.",
-    "subtasks": [
-        {
-            "id": "472.1",
-            "status": "done",
-            "title": "Error checking: caps, evidence, approval gates enforced in code"
-        },
-        {
-            "id": "472.2",
-            "status": "done",
-            "title": "Cargo test coverage: pillars unit tests for this module"
-        },
-        {
-            "id": "472.3",
-            "status": "done",
-            "title": "Documentation: module docs and CHANGELOG entry"
-        },
-        {
-            "id": "472.4",
-            "status": "pending",
-            "title": "Live drill (Johns step): merge, install, verify in running Helix"
-        }
-    ]
-},
-{
-    "id": 473,
-    "title": "Pillars: recovery rollback checkpoints",
-    "description": "Capped checkpoint store, rollback by id or latest.",
-    "status": "in_progress",
-    "dependencies": [],
-    "priority": "medium",
-    "details": "Capped checkpoint store, rollback by id or latest.",
-    "testStrategy": "cargo fmt --check, clippy --all-targets -D warnings, pillars unit tests, task-list validator, bins compile. Live drill pending John merge/install.",
-    "subtasks": [
-        {
-            "id": "473.1",
-            "status": "done",
-            "title": "Error checking: caps, evidence, approval gates enforced in code"
-        },
-        {
-            "id": "473.2",
-            "status": "done",
-            "title": "Cargo test coverage: pillars unit tests for this module"
-        },
-        {
-            "id": "473.3",
-            "status": "done",
-            "title": "Documentation: module docs and CHANGELOG entry"
-        },
-        {
-            "id": "473.4",
-            "status": "pending",
-            "title": "Live drill (Johns step): merge, install, verify in running Helix"
-        }
-    ]
-},
-{
-    "id": 474,
-    "title": "Pillars: machine-checked constitution",
-    "description": "House rules in code: merge/master/restart/email/spend/delete need Johns approval.",
-    "status": "in_progress",
-    "dependencies": [],
-    "priority": "medium",
-    "details": "House rules in code: merge/master/restart/email/spend/delete need Johns approval.",
-    "testStrategy": "cargo fmt --check, clippy --all-targets -D warnings, pillars unit tests, task-list validator, bins compile. Live drill pending John merge/install.",
-    "subtasks": [
-        {
-            "id": "474.1",
-            "status": "done",
-            "title": "Error checking: caps, evidence, approval gates enforced in code"
-        },
-        {
-            "id": "474.2",
-            "status": "done",
-            "title": "Cargo test coverage: pillars unit tests for this module"
-        },
-        {
-            "id": "474.3",
-            "status": "done",
-            "title": "Documentation: module docs and CHANGELOG entry"
-        },
-        {
-            "id": "474.4",
-            "status": "pending",
-            "title": "Live drill (Johns step): merge, install, verify in running Helix"
-        }
-    ]
-}
+    {
+          "id": 466,
+          "title": "Reliability compare and context audit",
+          "description": "Same-task success vs failure trajectory diff, capable-vs-reliable flag, context-present-at-bad-decision audit for MemDirector, predict-then-test prediction check.",
+          "status": "in_progress",
+          "dependencies": [465],
+          "priority": "high",
+          "details": "src/reliability.rs standalone; trajectories from exec log records; suspect context audit note; prediction_held check.",
+          "testStrategy": "cargo test reliability, fmt, clippy --all-targets -D warnings, validator, bins.",
+          "subtasks": [
+                {"id": "466.1", "status": "done", "title": "Error checking: empty runs, missing prediction, clean context returns no note"},
+                {"id": "466.2", "status": "done", "title": "Cargo test coverage: capable-unreliable diff, reliable threshold, prediction held"},
+                {"id": "466.3", "status": "done", "title": "Documentation: module header and CHANGELOG entry"},
+                {"id": "466.4", "status": "pending", "title": "Live drill (Johns step): compare one repeated task after install"}
+          ]
+    }
+
+    ,{
+          "id": 460,
+          "title": "Retire hy_evo, NodeResult neutral home",
+          "description": "Audit: hy_evo dead, zero callers, population never seeded. Move NodeResult to src/node_result.rs, delete module/cpu field/workflow executor/Ollama reflection impl.",
+          "status": "in_progress",
+          "dependencies": [],
+          "priority": "high",
+          "details": "Learning A+B best-of-three build, branch ranger-learning-ab. Live drill pending Johns install; routine not enabled.",
+          "testStrategy": "cargo fmt --check, clippy --all-targets -D warnings, targeted tests, validator, bins compile.",
+          "subtasks": [
+                {"id": "460.1", "status": "done", "title": "Error checking: fail-closed gates, inconclusive replay never trusts"},
+                {"id": "460.2", "status": "done", "title": "Cargo test coverage: targeted unit tests for this task"},
+                {"id": "460.3", "status": "done", "title": "Documentation: CHANGELOG entry and module docs"},
+                {"id": "460.4", "status": "pending", "title": "Live drill (Johns step): install and verify on R630"}
+          ]
+    }
+    ,{
+          "id": 461,
+          "title": "Self-improve config honesty and local pin",
+          "description": "Delete dead cadence/max_worktrees/triage_backend, enforce phase arms 1/2/3, draft_backend local default, local_only true.",
+          "status": "in_progress",
+          "dependencies": [],
+          "priority": "high",
+          "details": "Learning A+B best-of-three build, branch ranger-learning-ab. Live drill pending Johns install; routine not enabled.",
+          "testStrategy": "cargo fmt --check, clippy --all-targets -D warnings, targeted tests, validator, bins compile.",
+          "subtasks": [
+                {"id": "461.1", "status": "done", "title": "Error checking: fail-closed gates, inconclusive replay never trusts"},
+                {"id": "461.2", "status": "done", "title": "Cargo test coverage: targeted unit tests for this task"},
+                {"id": "461.3", "status": "done", "title": "Documentation: CHANGELOG entry and module docs"},
+                {"id": "461.4", "status": "pending", "title": "Live drill (Johns step): install and verify on R630"}
+          ]
+    }
+    ,{
+          "id": 462,
+          "title": "Learning intake tips rubrics Anchor",
+          "description": "Trajectory tips/rubrics from exec_log and assignment outcomes, lessons through MemDirector, Anchor replay gate before trusted.",
+          "status": "in_progress",
+          "dependencies": [],
+          "priority": "high",
+          "details": "Learning A+B best-of-three build, branch ranger-learning-ab. Live drill pending Johns install; routine not enabled.",
+          "testStrategy": "cargo fmt --check, clippy --all-targets -D warnings, targeted tests, validator, bins compile.",
+          "subtasks": [
+                {"id": "462.1", "status": "done", "title": "Error checking: fail-closed gates, inconclusive replay never trusts"},
+                {"id": "462.2", "status": "done", "title": "Cargo test coverage: targeted unit tests for this task"},
+                {"id": "462.3", "status": "done", "title": "Documentation: CHANGELOG entry and module docs"},
+                {"id": "462.4", "status": "pending", "title": "Live drill (Johns step): install and verify on R630"}
+          ]
+    }
+    ,{
+          "id": 463,
+          "title": "GUARD and Rook promotion",
+          "description": "Newly-broken vs never-solved split, lesson proposal mess-hall post, Rook promotion assignment, stability check. Routine stays disabled; 464 drill is Johns tap.",
+          "status": "in_progress",
+          "dependencies": [],
+          "priority": "high",
+          "details": "Learning A+B best-of-three build, branch ranger-learning-ab. Live drill pending Johns install; routine not enabled.",
+          "testStrategy": "cargo fmt --check, clippy --all-targets -D warnings, targeted tests, validator, bins compile.",
+          "subtasks": [
+                {"id": "463.1", "status": "done", "title": "Error checking: fail-closed gates, inconclusive replay never trusts"},
+                {"id": "463.2", "status": "done", "title": "Cargo test coverage: targeted unit tests for this task"},
+                {"id": "463.3", "status": "done", "title": "Documentation: CHANGELOG entry and module docs"},
+                {"id": "463.4", "status": "pending", "title": "Live drill (Johns step): install and verify on R630"}
+          ]
+    }
   ]
 }

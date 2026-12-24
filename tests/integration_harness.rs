@@ -92,7 +92,7 @@ impl TestContext {
         });
         self.handles.push(handle);
 
-        // TODO: Start CPU executor, memory background tasks, HyEvo, etc.
+        // TODO: Start CPU executor, memory background tasks, etc.
         // For now we keep the skeleton minimal.
 
         println!("[Harness] Bootstrap complete.");
