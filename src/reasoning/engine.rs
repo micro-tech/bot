@@ -315,6 +315,20 @@ impl ReasoningEngine {
         self.state.write().await.metrics.reuse_hits += hits;
     }
 
+    /// Record one PGR checkpoint decision + estimated savings.
+    pub async fn record_pgr(&self, checkpoint: &crate::reasoning::pgr::PgrCheckpoint) {
+        use crate::reasoning::pgr::PgrDecision;
+        let mut state = self.state.write().await;
+        state.metrics.pgr_checkpoints += 1;
+        match checkpoint.decision {
+            PgrDecision::Stop => state.metrics.pgr_stops += 1,
+            PgrDecision::Continue => state.metrics.pgr_continues += 1,
+            PgrDecision::Switch => state.metrics.pgr_switches += 1,
+        }
+        state.metrics.pgr_tokens_saved_est += checkpoint.tokens_saved_est;
+        state.metrics.harness_version = crate::reasoning::cycle::HARNESS_VERSION;
+    }
+
     pub async fn record_cycle_cost(&self, now_ms: u64, tokens_est: u64) {
         let mut state = self.state.write().await;
         let day = now_ms / 86_400_000;
