@@ -3,7 +3,7 @@
 use crate::cpu::instructions::Instruction;
 use crate::cpu::interfaces::{BusInterface, LlmInterface, MemoryInterface, SkillInterface};
 use crate::cpu::state::AgentState;
-use crate::hy_evo::NodeResult;
+use crate::node_result::NodeResult;
 use crate::utils::log_to_file;
 use log::{debug, error};
 use serde_json::Value;

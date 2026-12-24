@@ -40,8 +40,8 @@ impl ReflectionInterface for Reflector {
             .call("default", &prompt, &serde_json::json!({}))
             .await
         {
-            crate::hy_evo::node::NodeResult::Text(text) => text,
-            crate::hy_evo::node::NodeResult::Error(e) => return Err(anyhow::anyhow!(e)),
+            crate::node_result::NodeResult::Text(text) => text,
+            crate::node_result::NodeResult::Error(e) => return Err(anyhow::anyhow!(e)),
             _ => return Err(anyhow::anyhow!("Unexpected LLM response")),
         };
         Ok(response)

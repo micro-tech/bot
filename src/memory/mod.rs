@@ -11,7 +11,7 @@ use serde_json::Value;
 use std::collections::VecDeque;
 
 use crate::cpu::interfaces::MemoryInterface;
-use crate::hy_evo::node::NodeResult;
+use crate::node_result::NodeResult;
 
 /// Short-term working memory
 pub struct MemoryHandle {
