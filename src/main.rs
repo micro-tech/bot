@@ -29,6 +29,7 @@ mod network_capture; // task 376: hourly network capture log (24h archive)
 mod node_result;
 mod okf;
 mod persona;
+mod pillars; // tasks 467+: agent pillars (goals/self-model/trust)
 mod planning;
 mod problem_dag; // task 465: checker-gated problem decomposition
 mod reasoning;

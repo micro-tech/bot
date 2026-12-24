@@ -23,6 +23,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 - **Harness layer**: guarded decision reuse keyed by signal signature (invalidate on uncertain/new evidence), hard per-day iteration/token caps plus lifetime cycle cap, progressive disclosure (simple prompt short, hard discloses detail), versioned cycle metrics (cycles/confirmed/refuted/reuse hits/tokens). No self-editing harness; self-improve stays gated separate.
 - **Reflexion**: outcomes write to curated memory under MemDirector policy; confirmed lessons promote to slow memory.
 
+### Added (agent pillars phase 2, tasks 470-474)
+
+- **Curiosity budget, time/staleness, structured crew protocol, rollback checkpoints, machine-checked constitution** in `src/pillars/`: exploration capped daily, freshness half-life decay, evidence-required crew messages, capped checkpoints, house rules enforced in code (merge/master/restart/email/spend/delete need Johns approval).
+
+### Added (agent pillars phase 1, tasks 467-469)
+
+- **Goals hierarchy** (`src/pillars/`): mission/child goals, effective priority with parent floor, idle drive for Rook.
+- **Self-model introspection**: capability/config summary with secret-shaped values redacted by construction.
+- **Trust/reputation**: Beta-smoothed per agent/backend scores from assignment outcomes; routing hint, never a hard gate.
+
 ### Changed (Rust toolchain 1.100.1)
 
 - **Rust pin**: rust-toolchain.toml channel 1.100 to 1.100.1 (released 2026-11-27) and CI toolchain 1.100.0 to 1.100.1, so local, R630, and CI builds all use the same patch release. Cargo rust-version (MSRV) stays 1.99.0.

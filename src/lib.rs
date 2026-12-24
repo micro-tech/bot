@@ -27,6 +27,7 @@ pub mod network_capture; // task 376: hourly network capture log (24h archive)
 pub mod node_result;
 pub mod okf;
 pub mod persona;
+pub mod pillars; // tasks 467+: agent pillars (goals/self-model/trust)
 pub mod planning;
 pub mod problem_dag; // task 465: checker-gated problem decomposition
 pub mod quota_guard; // task 424: workspace disk-quota guard (probe + stale-target cleanup)
