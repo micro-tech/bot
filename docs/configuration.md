@@ -92,9 +92,17 @@ Keeps the Ollama model warm in GPU memory.
 |-----|-----------|---------|-------------|
 | `enabled` | No | `true` | Reasoning engine on/off |
 | `default_goal` | No | `"Improve agent reliability, safety, and self-correction"` | Fallback goal |
-| `cycle_interval_ticks` | No | `20` | Reasoning cycle cadence |
-| `metrics_interval_ticks` | No | `40` | Metrics cadence |
-| `health_check_interval_ticks` | No | `100` | Health-check cadence |
+| `cycle_interval_ticks` | No | `20` | Reasoning cycle cadence (minutes) |
+| `metrics_interval_ticks` | No | `40` | Metrics cadence (minutes) |
+| `health_check_interval_ticks` | No | `100` | Health-check cadence (minutes) |
+| `backend` | No | `"local_ollama"` | Local backend, simple cycles; local-only, never auto/cloud |
+| `hard_backend` | No | same as `backend` | Stronger local backend, hard cycles (adaptive effort) |
+| `max_retries` | No | `1` | Retry bound for unparseable model replies (max 3) |
+| `context_cap_chars` | No | `4000` | Signal context cap fed to the model |
+| `verifier_enabled` | No | `true` | Independent evidence verifier before closing a hypothesis |
+| `max_cycles_per_day` | No | `48` | Hard iteration cap per day |
+| `max_tokens_per_day` | No | `200000` | Hard estimated-token cost cap per day |
+| `max_cycles_total` | No | `0` | Lifetime cycle cap; 0 = mission-finished condition only |
 
 ## `[helix.okf]` (task 164)
 

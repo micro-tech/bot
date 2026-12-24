@@ -421,6 +421,24 @@ fn default_routines() -> Vec<Routine> {
             max_tool_rounds: Some(15),
             local_only: true,
         },
+        // Reasoning cycle (task 458, John 2026-12-23: keep the
+        // engine, update it). Fires every 20m; [reasoning] config
+        // intervals/enabled/goal/backend gate the real work inside
+        // the CPU arm. In-process, local-only, seeded enabled per
+        // John's config (enabled = true).
+        Routine {
+            id: "reasoning-cycle".to_string(),
+            name: "Reasoning cycle".to_string(),
+            schedule: "every 20m".to_string(),
+            enabled: true,
+            last_run_ms: None,
+            next_run_ms: None,
+            agent_role: String::new(),
+            task: String::new(),
+            backend: "local_ollama".to_string(),
+            max_tool_rounds: None,
+            local_only: true,
+        },
     ]
 }
 impl RoutineRegistry {
@@ -1035,6 +1053,18 @@ mod registry_tests {
         assert_eq!(s.agent_role, "sentinel");
         assert!(s.local_only);
         assert!(s.task.contains("logs/model_template_scan.log"));
+    }
+
+    #[test]
+    fn seeded_reasoning_cycle_enabled_local_only() {
+        let routines = default_routines();
+        let r = routines
+            .iter()
+            .find(|r| r.id == "reasoning-cycle")
+            .expect("reasoning-cycle seed");
+        assert!(r.enabled);
+        assert!(r.local_only);
+        assert_eq!(r.schedule, "every 20m");
     }
 
     #[test]

@@ -12095,6 +12095,39 @@
                 }
           ]
     }
+,
+    {
+          "id": 458,
+          "title": "Reasoning engine updated: real signals, assignments, evidence belief, reflexion",
+          "description": "John 2026-12-23 kept the reasoning engine and ordered it updated. Config enabled/default_goal/backend/intervals are read; seeded reasoning-cycle routine local-only; hypotheses from escalated assignments, error log, Sentinel hits, memory conflicts via local LLM strict JSON with deterministic fallback; plan steps become Rook mess-hall assignments; REPORT evidence updates Bayesian belief; confirmed/refuted/uncertain actions; reflexion to curated memory, confirmed promoted slow.",
+          "status": "in_progress",
+          "dependencies": [],
+          "priority": "high",
+          "details": "Ticks are minutes (20/40/100). No signals = quiet, no LLM call. Max 3 open hypotheses. Evidence text stored. Metrics post and health log on their intervals.",
+          "testStrategy": "cargo fmt --check, clippy --all-targets -D warnings, cycle/config/engine/registry tests, task validator, bins compile. Live drill: install, wait one cycle or trigger routine, confirm assignment or quiet log, REPORT closes with belief update.",
+          "subtasks": [
+                {"id": "458.1", "status": "done", "title": "Error checking: strict JSON parse, fallback, dedupe, quiet no-signal, local-only pin"},
+                {"id": "458.2", "status": "done", "title": "Cargo test coverage: config wiring, cycle parse/fallback/evidence, engine belief flow, registry seed"},
+                {"id": "458.3", "status": "done", "title": "Documentation: CHANGELOG, configuration.md, example config backend key"},
+                {"id": "458.4", "status": "pending", "title": "Live R630 drill (Johns step): install, observe reasoning cycle assignment or quiet log, REPORT evidence updates belief"}
+          ]
+    },
+    {
+          "id": 459,
+          "title": "Reasoning metrics and health intervals real",
+          "description": "Metrics interval posts Rook summary to mess hall; health interval logs engine health; both gated by [reasoning] config ticks.",
+          "status": "in_progress",
+          "dependencies": [458],
+          "priority": "medium",
+          "details": "Stamps in reasoning state; due() pure-tested.",
+          "testStrategy": "due() unit tests plus live drill observation.",
+          "subtasks": [
+                {"id": "459.1", "status": "done", "title": "Error checking: disabled/paused skip, interval gating"},
+                {"id": "459.2", "status": "done", "title": "Cargo test coverage: due interval tests"},
+                {"id": "459.3", "status": "done", "title": "Documentation: CHANGELOG and configuration cadence notes"},
+                {"id": "459.4", "status": "pending", "title": "Live R630 drill (Johns step): metrics post appears on interval"}
+          ]
+    }
 
   ]
 }

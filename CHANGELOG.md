@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+### Changed (reasoning engine updated, task 458)
+
+- **Kept and wired**: src/reasoning, [reasoning] config, and Bayesian belief state stay; the dead cycle is replaced. A seeded reasoning-cycle routine (every 20m, local-only) gates on enabled/default_goal/backend and tick intervals (minutes) for cycle/metrics/health.
+- **Real signals, real assignments**: escalated mess-hall assignments, error-log tail, Sentinel scan hits, and MemDirector invalidations feed a local backend for strict-JSON hypotheses (deterministic fallback when the model is down or unparseable; quiet when no signals). Each hypothesis becomes a Rook ASSIGN @Owner tracked by the mess hall; REPORT evidence updates belief (evidence text kept), confirmed posts an action note, refuted closes, uncertain gets a follow-up assignment.
+- **Adaptive effort + verifier + long horizon**: difficulty routes simple cycles cheap/short and hard cycles to hard_backend with more rounds (local-first always); an independent verifier blocks evidence-free closes; goal progress tracks done/unfinished, strategy-failing, mission-finished; context cap, retry bound, and memory hygiene guard the cycle. Reason-Plan-ReAct: reasoner proposes, Rook assigns, crew executes, REPORT feedback returns.
+- **Harness layer**: guarded decision reuse keyed by signal signature (invalidate on uncertain/new evidence), hard per-day iteration/token caps plus lifetime cycle cap, progressive disclosure (simple prompt short, hard discloses detail), versioned cycle metrics (cycles/confirmed/refuted/reuse hits/tokens). No self-editing harness; self-improve stays gated separate.
+- **Reflexion**: outcomes write to curated memory under MemDirector policy; confirmed lessons promote to slow memory.
+
 ### Changed (Rust toolchain 1.100.1)
 
 - **Rust pin**: rust-toolchain.toml channel 1.100 to 1.100.1 (released 2026-11-27) and CI toolchain 1.100.0 to 1.100.1, so local, R630, and CI builds all use the same patch release. Cargo rust-version (MSRV) stays 1.99.0.
