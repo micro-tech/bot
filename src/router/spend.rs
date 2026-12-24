@@ -152,6 +152,40 @@ pub fn parse_openai_usage(v: &serde_json::Value) -> Option<TokenUsage> {
     })
 }
 
+/// Per-reply speed stats shown under each chat reply (task 476).
+/// `tok_per_sec` uses Ollama's exact `eval_duration` when available,
+/// else wall-clock elapsed (OpenAI-compat / Gemini report no eval time).
+#[derive(Debug, Clone, Copy, serde::Serialize)]
+pub struct ReplyStats {
+    pub prompt_tokens: u64,
+    pub completion_tokens: u64,
+    pub tok_per_sec: f64,
+    pub elapsed_ms: u64,
+}
+
+pub fn reply_stats(
+    usage: TokenUsage,
+    elapsed: std::time::Duration,
+    eval_duration_ns: Option<u64>,
+) -> Option<ReplyStats> {
+    if usage.completion_tokens == 0 {
+        return None;
+    }
+    let secs = match eval_duration_ns {
+        Some(ns) if ns > 0 => ns as f64 / 1e9,
+        _ => elapsed.as_secs_f64(),
+    };
+    if secs <= 0.0 {
+        return None;
+    }
+    Some(ReplyStats {
+        prompt_tokens: usage.prompt_tokens,
+        completion_tokens: usage.completion_tokens,
+        tok_per_sec: usage.completion_tokens as f64 / secs,
+        elapsed_ms: elapsed.as_millis() as u64,
+    })
+}
+
 #[derive(Debug, Default, Clone, serde::Serialize, serde::Deserialize)]
 struct DaySpend {
     usd: f64,
@@ -452,6 +486,35 @@ pub fn reset_for_tests() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reply_stats_prefers_eval_duration() {
+        let u = TokenUsage {
+            prompt_tokens: 10,
+            completion_tokens: 100,
+        };
+        let s = reply_stats(u, std::time::Duration::from_secs(10), Some(2_000_000_000)).unwrap();
+        assert!((s.tok_per_sec - 50.0).abs() < 0.01);
+        assert_eq!(s.elapsed_ms, 10_000);
+    }
+
+    #[test]
+    fn reply_stats_wall_clock_and_zero_guard() {
+        let u = TokenUsage {
+            prompt_tokens: 0,
+            completion_tokens: 34,
+        };
+        let s = reply_stats(u, std::time::Duration::from_secs(1), None).unwrap();
+        assert!((s.tok_per_sec - 34.0).abs() < 0.01);
+        assert!(
+            reply_stats(
+                TokenUsage::default(),
+                std::time::Duration::from_secs(1),
+                None
+            )
+            .is_none()
+        );
+    }
     // Serialize these tests through the shared env lock
     // (crate::tools::subagent_tool::test_env_lock): they share the
     // process-global spend tracker and the HELIX_SPEND_FILE env var, and

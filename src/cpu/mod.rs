@@ -2142,6 +2142,7 @@ where
                 "type": "llm_output",
                 "correlation_id": correlation_id,
                 "msg": text,
+                "stats": payload["stats"].clone(),
             })
             .to_string(),
             timestamp: now_ms(),

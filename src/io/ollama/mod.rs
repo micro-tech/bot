@@ -794,7 +794,7 @@ pub async fn handle_backend_message(
     .await
     {
         // SUCCESS — Ollama returned a valid response
-        Ok(response) => {
+        Ok((response, stats)) => {
             info!("{} ✅  replied — {} chars", display, response.len());
 
             // Task 223: record the completed turn for conversation history.
@@ -810,6 +810,7 @@ pub async fn handle_backend_message(
                     "type": "llm_response",
                     "correlation_id": correlation_id,
                     "msg": response,
+                    "stats": stats,
                 })
                 .to_string(),
                 timestamp: now_ms(),
@@ -893,7 +894,10 @@ async fn call_ollama(
     on_token: Option<std::sync::Arc<dyn Fn(String) + Send + Sync>>,
     kind: BackendKind,
     api_key: Option<&str>,
-) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
+) -> Result<
+    (String, Option<crate::router::spend::ReplyStats>),
+    Box<dyn std::error::Error + Send + Sync>,
+> {
     let tool_defs = crate::tools::tool_definitions();
     tools::call_ollama_tools(tools::CallOllamaToolsArgs {
         client,
@@ -1220,7 +1224,12 @@ async fn read_streaming_response(
             if done {
                 // Capture eval counts from the final line.
                 if let Ok(v) = serde_json::from_str::<Value>(line.trim()) {
-                    for k in ["prompt_eval_count", "eval_count"] {
+                    for k in [
+                        "prompt_eval_count",
+                        "eval_count",
+                        "eval_duration",
+                        "prompt_eval_duration",
+                    ] {
                         if let Some(n) = v.get(k) {
                             eval_counts.insert(k.to_string(), n.clone());
                         }
@@ -1425,7 +1434,10 @@ pub mod tools {
 
     pub async fn call_ollama_tools(
         args: CallOllamaToolsArgs<'_>,
-    ) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
+    ) -> Result<
+        (String, Option<crate::router::spend::ReplyStats>),
+        Box<dyn std::error::Error + Send + Sync>,
+    > {
         let CallOllamaToolsArgs {
             client,
             base_url,
@@ -1460,6 +1472,9 @@ pub mod tools {
         let mut force_final = false;
         let mut last_sig = String::new();
         let mut repeat_count = 0usize;
+        let started = std::time::Instant::now();
+        let mut total_usage = crate::router::spend::TokenUsage::default();
+        let mut total_eval_ns: u64 = 0;
 
         // Task 238: streaming enabled once, outside the loop (avoids
         // borrow-across-iterations issues with the callback).
@@ -1571,6 +1586,9 @@ pub mod tools {
                 BackendKind::OpenAi => crate::router::spend::parse_openai_usage(&parsed),
             };
             if let Some(usage) = usage {
+                total_usage.prompt_tokens += usage.prompt_tokens;
+                total_usage.completion_tokens += usage.completion_tokens;
+                total_eval_ns += parsed["eval_duration"].as_u64().unwrap_or(0);
                 let backend = if base_url.contains("127.0.0.1")
                     || base_url.contains("localhost")
                     || base_url.contains("::1")
@@ -1686,7 +1704,12 @@ pub mod tools {
                     );
                     return Err(format!("{} returned an empty content field", kind.label()).into());
                 }
-                return Ok(content);
+                let stats = crate::router::spend::reply_stats(
+                    total_usage,
+                    started.elapsed(),
+                    (total_eval_ns > 0).then_some(total_eval_ns),
+                );
+                return Ok((content, stats));
             }
         }
     }

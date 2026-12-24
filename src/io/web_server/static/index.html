@@ -3672,6 +3672,15 @@
                 // render them to SVG inline; plain text stays a textContent
                 // span (the old safe path).
                 appendChatSegments(p, text);
+                // Task 476: tok/s per reply (all backends).
+                if (!isUser && msg.stats && msg.stats.tok_per_sec) {
+                    const st = document.createElement("div");
+                    st.style.cssText = "color: var(--muted); font-size: 11px; margin-top: 4px;";
+                    st.textContent = msg.stats.tok_per_sec.toFixed(1) + " tok/s · " +
+                        msg.stats.completion_tokens + " tok · " +
+                        (msg.stats.elapsed_ms / 1000).toFixed(1) + "s";
+                    p.appendChild(st);
+                }
                 // Task 267.4: Speak button on agent replies (not user, not
                 // error). Browser -> Helix -> voice box proxy.
                 if (!isUser && !isError) {
