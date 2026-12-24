@@ -12094,7 +12094,102 @@
                       "title": "Live R630 drill (Johns step): Update / Restart button runs install.sh with typed sudo password through the restart"
                 }
           ]
-    }
-
+    },
+{
+    "id": 467,
+    "title": "Pillars: goals/intent hierarchy store",
+    "description": "Mission/child goals, effective priority with parent floor, idle drive for Rook when no assignment open.",
+    "status": "in_progress",
+    "dependencies": [],
+    "priority": "medium",
+    "details": "Mission/child goals, effective priority with parent floor, idle drive for Rook when no assignment open.",
+    "testStrategy": "cargo fmt --check, clippy --all-targets -D warnings, pillars unit tests, task-list validator, bins compile. Live drill pending John merge/install.",
+    "subtasks": [
+        {
+            "id": "467.1",
+            "status": "done",
+            "title": "Error checking: invalid inputs rejected, secrets redacted, unknown subjects neutral"
+        },
+        {
+            "id": "467.2",
+            "status": "done",
+            "title": "Cargo test coverage: pillars unit tests for this module"
+        },
+        {
+            "id": "467.3",
+            "status": "done",
+            "title": "Documentation: module docs and CHANGELOG entry"
+        },
+        {
+            "id": "467.4",
+            "status": "pending",
+            "title": "Live drill (Johns step): merge, install, verify in running Helix"
+        }
+    ]
+},
+{
+    "id": 468,
+    "title": "Pillars: self-model introspection",
+    "description": "Accurate capability/config summary, secret-shaped values redacted by construction.",
+    "status": "in_progress",
+    "dependencies": [],
+    "priority": "medium",
+    "details": "Accurate capability/config summary, secret-shaped values redacted by construction.",
+    "testStrategy": "cargo fmt --check, clippy --all-targets -D warnings, pillars unit tests, task-list validator, bins compile. Live drill pending John merge/install.",
+    "subtasks": [
+        {
+            "id": "468.1",
+            "status": "done",
+            "title": "Error checking: invalid inputs rejected, secrets redacted, unknown subjects neutral"
+        },
+        {
+            "id": "468.2",
+            "status": "done",
+            "title": "Cargo test coverage: pillars unit tests for this module"
+        },
+        {
+            "id": "468.3",
+            "status": "done",
+            "title": "Documentation: module docs and CHANGELOG entry"
+        },
+        {
+            "id": "468.4",
+            "status": "pending",
+            "title": "Live drill (Johns step): merge, install, verify in running Helix"
+        }
+    ]
+},
+{
+    "id": 469,
+    "title": "Pillars: trust/reputation scores",
+    "description": "Beta-smoothed per agent/backend scores from assignment outcomes, routing hint ranking, never hard gate.",
+    "status": "in_progress",
+    "dependencies": [],
+    "priority": "medium",
+    "details": "Beta-smoothed per agent/backend scores from assignment outcomes, routing hint ranking, never hard gate.",
+    "testStrategy": "cargo fmt --check, clippy --all-targets -D warnings, pillars unit tests, task-list validator, bins compile. Live drill pending John merge/install.",
+    "subtasks": [
+        {
+            "id": "469.1",
+            "status": "done",
+            "title": "Error checking: invalid inputs rejected, secrets redacted, unknown subjects neutral"
+        },
+        {
+            "id": "469.2",
+            "status": "done",
+            "title": "Cargo test coverage: pillars unit tests for this module"
+        },
+        {
+            "id": "469.3",
+            "status": "done",
+            "title": "Documentation: module docs and CHANGELOG entry"
+        },
+        {
+            "id": "469.4",
+            "status": "pending",
+            "title": "Live drill (Johns step): merge, install, verify in running Helix"
+        }
+    ]
+}
   ]
 }

@@ -27,6 +27,7 @@ pub mod model_template_check; // JFrog model-template checker (Sentinel monthly)
 pub mod network_capture; // task 376: hourly network capture log (24h archive)
 pub mod okf;
 pub mod persona;
+pub mod pillars; // tasks 467+: agent pillars (goals/self-model/trust)
 pub mod planning;
 pub mod quota_guard; // task 424: workspace disk-quota guard (probe + stale-target cleanup)
 pub mod reasoning;

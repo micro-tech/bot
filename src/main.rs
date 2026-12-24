@@ -29,6 +29,7 @@ mod model_template_check; // JFrog model-template checker (Sentinel monthly)
 mod network_capture; // task 376: hourly network capture log (24h archive)
 mod okf;
 mod persona;
+mod pillars; // tasks 467+: agent pillars (goals/self-model/trust)
 mod planning;
 mod reasoning;
 mod router;
