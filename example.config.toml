@@ -92,6 +92,14 @@ default_goal = "Improve agent reliability, safety, and self-correction"
 cycle_interval_ticks = 20
 metrics_interval_ticks = 40
 health_check_interval_ticks = 100
+backend = "local_ollama"  # local only; cycle never uses cloud/auto
+hard_backend = "local_ollama"  # stronger LOCAL backend for hard cycles
+max_retries = 1
+context_cap_chars = 4000
+verifier_enabled = true
+max_cycles_per_day = 48
+max_tokens_per_day = 200000
+max_cycles_total = 0
 
 # ─────────────────────────────────────────────────────────────────────────────
 # Helix OKF (Open Knowledge Format) Librarian System
