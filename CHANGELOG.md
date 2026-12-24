@@ -5,6 +5,10 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
+### Fixed (tasks 457/475)
+- Commander prompt trimmed to 1159 bytes, keeping Sentinel-by-name and crew coordination; CI tightness assert green.
+- Removed unused sqlx dependency left by hy_evo retirement; warning-free bar restored.
+
 ### Changed (learning A+B, tasks 460-463)
 - Retired dead hy_evo; NodeResult moved to src/node_result.rs.
 - Self-improve config honesty: dead keys removed, phase arms enforced, draft local-pinned.
