@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+### Added (agent pillars phase 2, tasks 470-474)
+
+- **Curiosity budget, time/staleness, structured crew protocol, rollback checkpoints, machine-checked constitution** in `src/pillars/`: exploration capped daily, freshness half-life decay, evidence-required crew messages, capped checkpoints, house rules enforced in code (merge/master/restart/email/spend/delete need Johns approval).
+
 ### Added (agent pillars phase 1, tasks 467-469)
 
 - **Goals hierarchy** (`src/pillars/`): mission/child goals, effective priority with parent floor, idle drive for Rook.

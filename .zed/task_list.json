@@ -12190,6 +12190,166 @@
             "title": "Live drill (Johns step): merge, install, verify in running Helix"
         }
     ]
+},
+{
+    "id": 470,
+    "title": "Pillars: curiosity exploration budget",
+    "description": "Daily capped exploration units, novelty threshold, day reset.",
+    "status": "in_progress",
+    "dependencies": [],
+    "priority": "medium",
+    "details": "Daily capped exploration units, novelty threshold, day reset.",
+    "testStrategy": "cargo fmt --check, clippy --all-targets -D warnings, pillars unit tests, task-list validator, bins compile. Live drill pending John merge/install.",
+    "subtasks": [
+        {
+            "id": "470.1",
+            "status": "done",
+            "title": "Error checking: caps, evidence, approval gates enforced in code"
+        },
+        {
+            "id": "470.2",
+            "status": "done",
+            "title": "Cargo test coverage: pillars unit tests for this module"
+        },
+        {
+            "id": "470.3",
+            "status": "done",
+            "title": "Documentation: module docs and CHANGELOG entry"
+        },
+        {
+            "id": "470.4",
+            "status": "pending",
+            "title": "Live drill (Johns step): merge, install, verify in running Helix"
+        }
+    ]
+},
+{
+    "id": 471,
+    "title": "Pillars: time deadline urgency staleness",
+    "description": "Urgency ramp, freshness half-life decay, stale check.",
+    "status": "in_progress",
+    "dependencies": [],
+    "priority": "medium",
+    "details": "Urgency ramp, freshness half-life decay, stale check.",
+    "testStrategy": "cargo fmt --check, clippy --all-targets -D warnings, pillars unit tests, task-list validator, bins compile. Live drill pending John merge/install.",
+    "subtasks": [
+        {
+            "id": "471.1",
+            "status": "done",
+            "title": "Error checking: caps, evidence, approval gates enforced in code"
+        },
+        {
+            "id": "471.2",
+            "status": "done",
+            "title": "Cargo test coverage: pillars unit tests for this module"
+        },
+        {
+            "id": "471.3",
+            "status": "done",
+            "title": "Documentation: module docs and CHANGELOG entry"
+        },
+        {
+            "id": "471.4",
+            "status": "pending",
+            "title": "Live drill (Johns step): merge, install, verify in running Helix"
+        }
+    ]
+},
+{
+    "id": 472,
+    "title": "Pillars: structured crew protocol",
+    "description": "Typed assign/report/escalate messages, evidence required for report/escalate.",
+    "status": "in_progress",
+    "dependencies": [],
+    "priority": "medium",
+    "details": "Typed assign/report/escalate messages, evidence required for report/escalate.",
+    "testStrategy": "cargo fmt --check, clippy --all-targets -D warnings, pillars unit tests, task-list validator, bins compile. Live drill pending John merge/install.",
+    "subtasks": [
+        {
+            "id": "472.1",
+            "status": "done",
+            "title": "Error checking: caps, evidence, approval gates enforced in code"
+        },
+        {
+            "id": "472.2",
+            "status": "done",
+            "title": "Cargo test coverage: pillars unit tests for this module"
+        },
+        {
+            "id": "472.3",
+            "status": "done",
+            "title": "Documentation: module docs and CHANGELOG entry"
+        },
+        {
+            "id": "472.4",
+            "status": "pending",
+            "title": "Live drill (Johns step): merge, install, verify in running Helix"
+        }
+    ]
+},
+{
+    "id": 473,
+    "title": "Pillars: recovery rollback checkpoints",
+    "description": "Capped checkpoint store, rollback by id or latest.",
+    "status": "in_progress",
+    "dependencies": [],
+    "priority": "medium",
+    "details": "Capped checkpoint store, rollback by id or latest.",
+    "testStrategy": "cargo fmt --check, clippy --all-targets -D warnings, pillars unit tests, task-list validator, bins compile. Live drill pending John merge/install.",
+    "subtasks": [
+        {
+            "id": "473.1",
+            "status": "done",
+            "title": "Error checking: caps, evidence, approval gates enforced in code"
+        },
+        {
+            "id": "473.2",
+            "status": "done",
+            "title": "Cargo test coverage: pillars unit tests for this module"
+        },
+        {
+            "id": "473.3",
+            "status": "done",
+            "title": "Documentation: module docs and CHANGELOG entry"
+        },
+        {
+            "id": "473.4",
+            "status": "pending",
+            "title": "Live drill (Johns step): merge, install, verify in running Helix"
+        }
+    ]
+},
+{
+    "id": 474,
+    "title": "Pillars: machine-checked constitution",
+    "description": "House rules in code: merge/master/restart/email/spend/delete need Johns approval.",
+    "status": "in_progress",
+    "dependencies": [],
+    "priority": "medium",
+    "details": "House rules in code: merge/master/restart/email/spend/delete need Johns approval.",
+    "testStrategy": "cargo fmt --check, clippy --all-targets -D warnings, pillars unit tests, task-list validator, bins compile. Live drill pending John merge/install.",
+    "subtasks": [
+        {
+            "id": "474.1",
+            "status": "done",
+            "title": "Error checking: caps, evidence, approval gates enforced in code"
+        },
+        {
+            "id": "474.2",
+            "status": "done",
+            "title": "Cargo test coverage: pillars unit tests for this module"
+        },
+        {
+            "id": "474.3",
+            "status": "done",
+            "title": "Documentation: module docs and CHANGELOG entry"
+        },
+        {
+            "id": "474.4",
+            "status": "pending",
+            "title": "Live drill (Johns step): merge, install, verify in running Helix"
+        }
+    ]
 }
   ]
 }
