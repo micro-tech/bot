@@ -12235,5 +12235,21 @@
                 {"id": "475.3", "status": "done", "title": "Documentation: CHANGELOG entry and task close-out"}
           ]
     }
+    ,{
+          "id": 476,
+          "title": "Filing Cabinet phase 1 local secure + gateway stubs",
+          "description": "Rook order 2026-12-24: dual-path local secure storage + off-site Google/OneDrive gateway. Phase 1 local real, gateways fail-closed stubs, no secrets in config.",
+          "status": "in_progress",
+          "dependencies": [],
+          "priority": "high",
+          "details": "Branch ranger-filing-cabinet. Live drill pending Johns install; phase 2 OAuth transport separate.",
+          "testStrategy": "cargo fmt --check, clippy --all-targets -D warnings, targeted tests, validator, bins compile.",
+          "subtasks": [
+                {"id": "476.1", "status": "done", "title": "Error checking: traversal/size/tamper/disabled fail-closed guards"},
+                {"id": "476.2", "status": "done", "title": "Cargo test coverage: targeted unit tests for this task"},
+                {"id": "476.3", "status": "done", "title": "Documentation: CHANGELOG entry and module docs"},
+                {"id": "476.4", "status": "pending", "title": "Live drill (Johns step): install and verify on R630"}
+          ]
+    }
   ]
 }
