@@ -5,6 +5,9 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
+### Added (PGR checkpoint, task 476)
+- Reasoning cycle now runs a probability-guided checkpoint: answer probability (normalized candidate beliefs, recognition readout) vs path probability (belief/margin/signals/open/recent outcomes). Stop assigns only the top candidate and credits estimated token savings; continue keeps the normal cap; switch escalates once to the hard local backend or deterministic fallback. No LoRA reader, no logits. Thresholds configurable via reasoning pgr keys; metrics tracked in CycleMetrics (harness v2).
+
 ### Fixed (tasks 457/475)
 - Commander prompt trimmed to 1159 bytes, keeping Sentinel-by-name and crew coordination; CI tightness assert green.
 - Removed unused sqlx dependency left by hy_evo retirement; warning-free bar restored.
