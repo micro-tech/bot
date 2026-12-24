@@ -5,6 +5,10 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
+### Added (web UI input history + line-wrap, task 476)
+- Chat input up/down-arrow history: localStorage persisted, cap 100, consecutive dedupe, in-progress draft preserved and restored on Down past newest. First Up entries are agent-name seeds (@Rook, @Vera, @Radar, @Trace, @Lance, @Sentinel), then sent commands newest to oldest.
+- Chat messages wrap long lines/words inside the bubble; chat pane no longer scrolls horizontally.
+
 ### Fixed (tasks 457/475)
 - Commander prompt trimmed to 1159 bytes, keeping Sentinel-by-name and crew coordination; CI tightness assert green.
 - Removed unused sqlx dependency left by hy_evo retirement; warning-free bar restored.

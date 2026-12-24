@@ -318,15 +318,29 @@
             #chat-messages {
                 flex: 1;
                 min-height: 0; /* flex item: allow shrink below content so overflow-y engages */
+                min-width: 0;
                 overflow-y: auto;
+                overflow-x: hidden;
                 padding: 16px;
             }
             .message {
+                box-sizing: border-box;
+                min-width: 0;
                 margin-bottom: 10px;
                 max-width: 78%;
                 padding: 10px 14px;
                 border-radius: 12px;
-                overflow-wrap: break-word;
+                white-space: pre-wrap;
+                overflow-wrap: anywhere;
+                word-break: break-word;
+            }
+            .message pre,
+            .message code,
+            .message table {
+                max-width: 100%;
+                white-space: pre-wrap;
+                overflow-wrap: anywhere;
+                word-break: break-word;
             }
             .agent-bubble {
                 margin-right: auto;
@@ -2611,6 +2625,104 @@
                 }
             }
 
+            // ==== CHAT-INPUT-HISTORY-PURE-START ====
+            const CHAT_HISTORY_KEY = "helix.chatInputHistory.v1";
+            const CHAT_HISTORY_CAP = 100;
+            const CHAT_HISTORY_SEEDS = [
+                "@Rook",
+                "@Vera",
+                "@Radar",
+                "@Trace",
+                "@Lance",
+                "@Sentinel",
+            ];
+            function chatHistoryNormalize(stored) {
+                if (!Array.isArray(stored)) return [];
+                return stored
+                    .filter((v) => typeof v === "string" && v.trim())
+                    .slice(-CHAT_HISTORY_CAP);
+            }
+            function chatHistoryAdd(stored, text) {
+                const history = chatHistoryNormalize(stored);
+                const value = String(text || "").trim();
+                if (!value) return history;
+                if (history[history.length - 1] !== value) {
+                    history.push(value);
+                }
+                return history.slice(-CHAT_HISTORY_CAP);
+            }
+            // Up-arrow order: agent-name seeds first, then newest command
+            // to oldest. Index -1 means not browsing; draft is the text
+            // that was in the box when browsing started.
+            function chatHistoryNavigate(stored, state, direction, current) {
+                const entries = CHAT_HISTORY_SEEDS.concat(
+                    chatHistoryNormalize(stored).slice().reverse()
+                );
+                let index = state && Number.isInteger(state.index) ? state.index : -1;
+                let draft = state && typeof state.draft === "string" ? state.draft : "";
+                if (direction < 0) {
+                    if (index === -1) draft = String(current || "");
+                    index = Math.min(index + 1, entries.length - 1);
+                } else if (direction > 0 && index !== -1) {
+                    index -= 1;
+                }
+                return {
+                    index,
+                    draft,
+                    value: index === -1 ? draft : entries[index],
+                };
+            }
+            // ==== CHAT-INPUT-HISTORY-PURE-END ====
+
+            let chatHistoryState = { index: -1, draft: "" };
+            let chatHistoryApplying = false;
+            function chatHistoryLoad() {
+                try {
+                    return chatHistoryNormalize(
+                        JSON.parse(localStorage.getItem(CHAT_HISTORY_KEY) || "[]")
+                    );
+                } catch (e) {
+                    return [];
+                }
+            }
+            function chatHistoryRecord(text) {
+                try {
+                    localStorage.setItem(
+                        CHAT_HISTORY_KEY,
+                        JSON.stringify(chatHistoryAdd(chatHistoryLoad(), text))
+                    );
+                } catch (e) {
+                    // Private mode / quota: history is best-effort.
+                }
+                chatHistoryState = { index: -1, draft: "" };
+            }
+            function chatHistoryKey(event) {
+                if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+                const input = event.target;
+                event.preventDefault();
+                chatHistoryState = chatHistoryNavigate(
+                    chatHistoryLoad(),
+                    chatHistoryState,
+                    event.key === "ArrowUp" ? -1 : 1,
+                    input.value
+                );
+                chatHistoryApplying = true;
+                input.value = chatHistoryState.value;
+                chatHistoryApplying = false;
+                input.setSelectionRange(input.value.length, input.value.length);
+            }
+            function chatHistoryEdited(event) {
+                if (chatHistoryApplying) return;
+                // Typing leaves browse mode; the edited text is the draft.
+                chatHistoryState = { index: -1, draft: event.target.value };
+            }
+            (() => {
+                const input = document.getElementById("chat-input");
+                if (!input) return;
+                input.addEventListener("keydown", chatHistoryKey);
+                input.addEventListener("input", chatHistoryEdited);
+            })();
+
             function sendChat() {
                 const input = document.getElementById("chat-input");
                 if (!input || !input.value.trim() || !ws) return;
@@ -2631,6 +2743,7 @@
                         }),
                     );
                 }
+                chatHistoryRecord(text);
                 input.value = "";
             }
 

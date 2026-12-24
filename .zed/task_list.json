@@ -12235,5 +12235,21 @@
                 {"id": "475.3", "status": "done", "title": "Documentation: CHANGELOG entry and task close-out"}
           ]
     }
+    ,{
+          "id": 476,
+          "title": "Web UI chat input history (up/down) and chat line-wrap",
+          "description": "John 2026-12-24: up-arrow through input history for giving commands to agents, first history lines are agent names; chat text scrolls off instead of wrapping.",
+          "status": "in_progress",
+          "dependencies": [],
+          "priority": "medium",
+          "details": "Up/down recall in chat input, localStorage persisted, cap 100, consecutive dedupe, draft preserved, seeds @Rook @Vera @Radar @Trace @Lance @Sentinel first. Chat messages wrap anywhere, no horizontal scroll. Branch sapper-input-history; live drill pending Johns install.",
+          "testStrategy": "node input-history.test.js, cargo fmt --check, clippy --all-targets -D warnings, validator, bins compile.",
+          "subtasks": [
+                {"id": "476.1", "status": "done", "title": "Error checking: localStorage parse/quota failures fall back to empty history"},
+                {"id": "476.2", "status": "done", "title": "Cargo test coverage: node pure-function tests plus validator and bins"},
+                {"id": "476.3", "status": "done", "title": "Documentation: CHANGELOG entry"},
+                {"id": "476.4", "status": "pending", "title": "Live drill (Johns step): install, up/down recall, long line wraps"}
+          ]
+    }
   ]
 }
