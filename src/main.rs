@@ -30,7 +30,9 @@ mod network_capture; // task 376: hourly network capture log (24h archive)
 mod okf;
 mod persona;
 mod planning;
+mod problem_dag; // task 465: checker-gated problem decomposition
 mod reasoning;
+mod reliability; // task 466: reliability compare + context audit
 mod router;
 mod security;
 mod self_improve;

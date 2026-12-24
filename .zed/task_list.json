@@ -12095,6 +12095,39 @@
                 }
           ]
     }
+,
+    {
+          "id": 465,
+          "title": "Problem DAG: checker-gated decomposition with Rook assignments",
+          "description": "Best-of-three Dec 23: subgoal nodes with dependencies, parent closes only when dependencies done with evidence, parallel-ready detection, blind review, replan on failure, checkpoint persistence, caps.",
+          "status": "in_progress",
+          "dependencies": [],
+          "priority": "high",
+          "details": "src/problem_dag.rs standalone off PreRelese, reuses mess_hall ASSIGN/REPORT tracking, prediction field per node, atomic JSON checkpoint.",
+          "testStrategy": "cargo test problem_dag, fmt, clippy --all-targets -D warnings, validator, bins. Live drill pending Johns install.",
+          "subtasks": [
+                {"id": "465.1", "status": "done", "title": "Error checking: cycle, unknown dep, duplicate id, node cap, evidence gate"},
+                {"id": "465.2", "status": "done", "title": "Cargo test coverage: ready parallel, parent gate, assign/replan, checkpoint, blind review"},
+                {"id": "465.3", "status": "done", "title": "Documentation: module header and CHANGELOG entry"},
+                {"id": "465.4", "status": "pending", "title": "Live drill (Johns step): run one real problem DAG through Rook assignments after install"}
+          ]
+    },
+    {
+          "id": 466,
+          "title": "Reliability compare and context audit",
+          "description": "Same-task success vs failure trajectory diff, capable-vs-reliable flag, context-present-at-bad-decision audit for MemDirector, predict-then-test prediction check.",
+          "status": "in_progress",
+          "dependencies": [465],
+          "priority": "high",
+          "details": "src/reliability.rs standalone; trajectories from exec log records; suspect context audit note; prediction_held check.",
+          "testStrategy": "cargo test reliability, fmt, clippy --all-targets -D warnings, validator, bins.",
+          "subtasks": [
+                {"id": "466.1", "status": "done", "title": "Error checking: empty runs, missing prediction, clean context returns no note"},
+                {"id": "466.2", "status": "done", "title": "Cargo test coverage: capable-unreliable diff, reliable threshold, prediction held"},
+                {"id": "466.3", "status": "done", "title": "Documentation: module header and CHANGELOG entry"},
+                {"id": "466.4", "status": "pending", "title": "Live drill (Johns step): compare one repeated task after install"}
+          ]
+    }
 
   ]
 }
