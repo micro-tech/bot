@@ -28,8 +28,10 @@ pub mod network_capture; // task 376: hourly network capture log (24h archive)
 pub mod okf;
 pub mod persona;
 pub mod planning;
+pub mod problem_dag; // task 465: checker-gated problem decomposition
 pub mod quota_guard; // task 424: workspace disk-quota guard (probe + stale-target cleanup)
 pub mod reasoning;
+pub mod reliability; // task 466: reliability compare + context audit
 pub mod router;
 pub mod security;
 pub mod self_improve; // tasks 277+: self-improving loop (Phase 0 config first)
