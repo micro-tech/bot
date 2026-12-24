@@ -12236,21 +12236,20 @@
           ]
     }
     ,{
-          "id": 476,
-          "title": "PGR path-confidence checkpoint in reasoning cycle",
-          "description": "Probability-guided reasoning adapted without LoRA/logits: normalized candidate beliefs give answer probability, deterministic path probability from belief/margin/signals/open/outcomes; stop assigns top only and credits token savings, continue normal cap, switch escalates once to hard local backend or deterministic fallback. Config thresholds under reasoning pgr keys, metrics in CycleMetrics harness v2.",
+          "id": 477,
+          "title": "Mess-hall speak-aloud button",
+          "description": "John 2026-12-24: button on web UI to turn mess-hall speak aloud on/off, saved, per-agent voice, queue.",
           "status": "in_progress",
           "dependencies": [],
-          "priority": "high",
-          "details": "src/reasoning/pgr.rs pure checkpoint, cpu routine integration, engine record_pgr, record_cycle_cost now called. Live drill pending Johns install.",
-          "testStrategy": "cargo test pgr + reasoning + config, fmt check, clippy all-targets -D warnings, validator, bins.",
+          "priority": "medium",
+          "details": "Branch sapper-messhall-speak. Live drill pending install.",
+          "testStrategy": "node messhall-speak.test.js, fmt, validator, bins.",
           "subtasks": [
-                {"id": "476.1", "status": "done", "title": "Error checking: empty candidates switch, thresholds sanitized, savings only on stop"},
-                {"id": "476.2", "status": "done", "title": "Cargo test coverage: stop/continue/switch checkpoint tests"},
-                {"id": "476.3", "status": "done", "title": "Documentation: module header and CHANGELOG entry"},
-                {"id": "476.4", "status": "pending", "title": "Live drill (Johns step): install, watch reasoning PGR log line and metrics"}
+                {"id": "477.1", "status": "done", "title": "Error checking: new posts only, silent fail, serial queue"},
+                {"id": "477.2", "status": "done", "title": "Cargo test coverage: node pure-helper tests plus validator"},
+                {"id": "477.3", "status": "done", "title": "Documentation: CHANGELOG entry"},
+                {"id": "477.4", "status": "pending", "title": "Live drill (Johns step): install, toggle on, hear crew"}
           ]
     }
-
   ]
 }
