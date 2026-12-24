@@ -207,7 +207,7 @@ impl Clone for Bus {
 
 #[async_trait::async_trait]
 impl BusInterface for Bus {
-    async fn publish(&self, to: &str, data: Value) -> crate::hy_evo::node::NodeResult {
+    async fn publish(&self, to: &str, data: Value) -> crate::node_result::NodeResult {
         let msg = Message {
             to: to.to_string(),
             from: "cpu".to_string(),
@@ -215,8 +215,8 @@ impl BusInterface for Bus {
             timestamp: now_ms(),
         };
         match self.publish(msg) {
-            Ok(()) => crate::hy_evo::node::NodeResult::None,
-            Err(e) => crate::hy_evo::node::NodeResult::Error(e),
+            Ok(()) => crate::node_result::NodeResult::None,
+            Err(e) => crate::node_result::NodeResult::Error(e),
         }
     }
 }

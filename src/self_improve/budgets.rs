@@ -204,13 +204,23 @@ impl CycleDeadline {
 /// mode/counters, not the continuity type — so lessons go through a
 /// fresh unified state, never `self.state`.)
 pub fn record_loop_lesson(
-    memory: &mut crate::memory::MemoryManager,
+    _memory: &mut crate::memory::MemoryManager,
     lesson: &str,
-    confidence: f32,
+    _confidence: f32,
 ) {
-    let mut state = crate::agents::agent_state::AgentState::new();
-    crate::agents::memory_continuity::record_lesson(&mut state, "self-improve", lesson, confidence);
-    crate::agents::memory_continuity::persist_memory_deltas(&mut state, memory);
+    // Task 462: lessons go through MemDirector policy into curated
+    // memory, never the record_lesson bypass.
+    let mut mem = crate::memory::curated::CuratedMemory::load();
+    let _ = mem.write_fast_with(
+        "lesson self-improve",
+        lesson,
+        "self-improve",
+        None,
+        crate::utils::now_ms(),
+        "self-improve",
+        "learning",
+        crate::memory::policy::MemoryPolicy::route("lesson self-improve"),
+    );
 }
 
 /// Record a loop outcome (intake, promotion, decline) in durable memory.

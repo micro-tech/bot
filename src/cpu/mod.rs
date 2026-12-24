@@ -6,7 +6,6 @@ pub mod executor;
 pub mod instructions;
 pub mod interfaces;
 pub mod state;
-pub mod workflow_executor;
 
 use std::sync::Arc;
 use std::time::Instant;
@@ -18,11 +17,6 @@ use crate::cpu::interfaces::{BusInterface, LlmInterface, MemoryInterface, SkillI
 use crate::cpu::state::{AgentState, HeartbeatState};
 use crate::reasoning::engine::ReasoningEngine;
 use log::{debug, error, info, warn};
-
-use crate::hy_evo::integration::{CpuExecutor as HyEvoCpuExecutor, HyEvoIntegration};
-use crate::hy_evo::reflection::ReflectionLlm;
-use crate::hy_evo::scoring::ExecutionMetrics;
-use crate::hy_evo::workflow::{Workflow, WorkflowContext};
 
 use crate::config::manifest::SystemManifest;
 use crate::io::ollama::LlmTarget;
@@ -46,7 +40,7 @@ use chrono::{Timelike, Utc};
 /// Main CPU struct, generic over the LLM type.
 pub struct Cpu<L>
 where
-    L: ReflectionLlm + LlmInterface + Send + Sync + 'static,
+    L: LlmInterface + Send + Sync + 'static,
 {
     pub state: AgentState,
     /// Task 315: the heartbeat's timing state, shared behind its own
@@ -58,7 +52,6 @@ where
     pub skills: Box<dyn SkillInterface>,
     pub llm: L,
     pub bus: Arc<Bus>,
-    pub hyevo: HyEvoIntegration<L>,
     pub manifest: SystemManifest,
     pub personality: String,
     pub reasoning: Option<ReasoningEngine>,
@@ -91,7 +84,7 @@ pub struct ConsolidationReport {
 
 impl<L> Cpu<L>
 where
-    L: ReflectionLlm + LlmInterface + Send + Sync + 'static,
+    L: LlmInterface + Send + Sync + 'static,
 {
     /// Replace the current router configuration at runtime.
     pub fn set_router_config(&mut self, config: RouterConfig) {
@@ -120,13 +113,12 @@ where
 /// struct — the same rule task 389 applied to the other long signatures).
 pub struct CpuArgs<L>
 where
-    L: ReflectionLlm + Send + Sync,
+    L: Send + Sync,
 {
     pub memory: MemoryManager,
     pub skills: Box<dyn SkillInterface>,
     pub llm: L,
     pub bus: Arc<Bus>,
-    pub hyevo: HyEvoIntegration<L>,
     pub manifest_path: String,
     pub reasoning_config: crate::config::reasoning::ReasoningConfig,
     pub artifacts_config: crate::config::artifacts::ArtifactsConfig,
@@ -134,7 +126,7 @@ where
 
 impl<L> Cpu<L>
 where
-    L: ReflectionLlm + LlmInterface + Send + Sync + 'static,
+    L: LlmInterface + Send + Sync + 'static,
 {
     pub fn new(args: CpuArgs<L>) -> std::io::Result<Self> {
         // Load the system manifest from disk
@@ -176,7 +168,6 @@ where
             skills: args.skills,
             llm: args.llm,
             bus: args.bus,
-            hyevo: args.hyevo,
             manifest,
             personality: "neutral".to_string(),
             reasoning: None,
@@ -786,7 +777,7 @@ where
             role_hint: "loop-worker".to_string(),
             timeout_secs: cfg.max_cycle_minutes.saturating_mul(60),
             max_tool_rounds: None,
-            local_only: false,
+            local_only: cfg.draft_local_only(),
         };
         let deadline = crate::self_improve::budgets::CycleDeadline::new(
             crate::utils::now_ms(),
@@ -926,7 +917,9 @@ where
         // The cycle deadline bounds the evaluation: a fresh worktree
         // build takes minutes, so skip it when the budget is spent.
         let eval_now = crate::utils::now_ms();
-        if deadline.expired(eval_now) {
+        if !cfg.allows_evaluate() {
+            log_to_file("self_improve: evaluation skipped: phase < 2");
+        } else if deadline.expired(eval_now) {
             log_to_file("self_improve: evaluation skipped: cycle deadline expired");
         } else {
             let mut runner = crate::self_improve::evaluator::RealRunner {
@@ -970,8 +963,8 @@ where
         // but skipping the work (and the log spam) when off is
         // cleaner. The cycle deadline bounds it.
         let deliver_now = crate::utils::now_ms();
-        if !cfg.pr_opening {
-            log_to_file("self_improve: delivery skipped: pr_opening is false");
+        if !cfg.allows_deliver() {
+            log_to_file("self_improve: delivery skipped: phase < 3 or pr_opening is false");
         } else if deadline.expired(deliver_now) {
             log_to_file("self_improve: delivery skipped: cycle deadline expired");
         } else {
@@ -1092,7 +1085,7 @@ where
             };
             report.chunks_drained += 1;
             let summary = match self.llm.summarize(&chunk).await {
-                crate::hy_evo::node::NodeResult::Text(s) => s,
+                crate::node_result::NodeResult::Text(s) => s,
                 _ => format!("[UNSUMMARIZED] {}", chunk),
             };
             let tagged = format!("[{}] {}", date, truncate_200(&summary));
@@ -1353,7 +1346,7 @@ where
                 .call("ollama", &prompt, &serde_json::Value::Null)
                 .await
             {
-                crate::hy_evo::node::NodeResult::Text(t) => t,
+                crate::node_result::NodeResult::Text(t) => t,
                 _ => {
                     transcript.push_str("\nLLM gave no usable reply; stopping.\n");
                     break;
@@ -1482,7 +1475,7 @@ where
             .call("ollama", &prompt, &serde_json::Value::Null)
             .await
         {
-            crate::hy_evo::node::NodeResult::Text(name) => name.trim().to_string(),
+            crate::node_result::NodeResult::Text(name) => name.trim().to_string(),
             _ => "noop".to_string(),
         }
     }
@@ -1985,7 +1978,7 @@ where
                     name
                 };
                 let result = self.skills.call(&skill_name, &args).await;
-                if let crate::hy_evo::node::NodeResult::Error(e) = result {
+                if let crate::node_result::NodeResult::Error(e) = result {
                     log::error!("Error running skill: {}", e);
                 }
             }
@@ -2022,7 +2015,7 @@ where
     }
 
     // -------------------------------------------------------------------------
-    // Heartbeat + HyEvo
+    // Heartbeat
     // -------------------------------------------------------------------------
 
     /// The heartbeat is John's job pump (task 199): a scheduler tick that
@@ -2037,7 +2030,7 @@ where
     /// Nothing else. Scheduled nightly work arrives as `routine_run` bus
     /// messages via `handle_routine_run`, fired by the cron registry
     /// scheduler — not from here. Removed from this path as LLM-introduced
-    /// drift: HyEvo evolution cycles, the reasoning-engine lifecycle
+    /// drift: the reasoning-engine lifecycle
     /// (auto-start / cycle / metrics), self-repair, and the old 2am
     /// maintenance block. Those remain available as explicit calls.
     pub fn handle_heartbeat(&self) {
@@ -2063,17 +2056,6 @@ where
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .tick_count
-    }
-
-    pub async fn run_hyevo_cycle(&mut self) -> anyhow::Result<()> {
-        let mut executor = CpuExecutorImpl {
-            memory: &mut self.memory as &mut dyn MemoryInterface,
-            skills: self.skills.as_ref(),
-            llm: &self.llm as &dyn LlmInterface,
-            bus: self.bus.as_ref() as &dyn BusInterface,
-        };
-
-        self.hyevo.run_and_evolve(&mut executor).await
     }
 } // ← closes impl Cpu<L>
 
@@ -2335,36 +2317,6 @@ fn extract_json_object(text: &str) -> Option<serde_json::Value> {
     serde_json::from_str(&text[start..=end]).ok()
 }
 
-struct CpuExecutorImpl<'a> {
-    memory: &'a mut dyn MemoryInterface,
-    skills: &'a dyn SkillInterface,
-    llm: &'a dyn LlmInterface,
-    bus: &'a dyn BusInterface,
-}
-
-#[async_trait::async_trait]
-impl<'a> HyEvoCpuExecutor for CpuExecutorImpl<'a> {
-    async fn execute_workflow(&mut self, workflow: &Workflow) -> anyhow::Result<ExecutionMetrics> {
-        let mut ctx = WorkflowContext {
-            memory: self.memory,
-            skills: self.skills,
-            llm: self.llm,
-            bus: self.bus,
-        };
-        let start = std::time::Instant::now();
-        let mut metrics = ExecutionMetrics::default();
-        for (i, _) in workflow.ordered_nodes.iter().enumerate() {
-            let result = workflow.execute_node(i, &mut ctx).await;
-            if let crate::hy_evo::node::NodeResult::Error(_) = result {
-                metrics.errors += 1;
-            }
-        }
-        metrics.latency_ms = start.elapsed().as_millis() as u64;
-        metrics.success = metrics.errors == 0;
-        Ok(metrics)
-    }
-}
-
 #[cfg(test)]
 mod heartbeat_tests {
     //! Task 199: prove the heartbeat ticks. These tests guard the exact bug
@@ -2373,11 +2325,8 @@ mod heartbeat_tests {
     use super::*;
     use crate::bus::Bus;
     use crate::cpu::interfaces::LlmInterface;
-    use crate::hy_evo::engine::HyEvoEngine;
-    use crate::hy_evo::integration::HyEvoIntegration;
-    use crate::hy_evo::node::NodeResult;
-    use crate::hy_evo::reflection::ReflectionLlm;
     use crate::memory::MemoryManager;
+    use crate::node_result::NodeResult;
     use crate::skills::SkillRegistry;
     use async_trait::async_trait;
     use serde_json::Value;
@@ -2385,20 +2334,6 @@ mod heartbeat_tests {
 
     #[derive(Clone)]
     struct DummyLlm;
-
-    #[async_trait]
-    impl ReflectionLlm for DummyLlm {
-        async fn reflect(
-            &self,
-            _workflow: &crate::hy_evo::genome::WorkflowGenome,
-            _metrics: &crate::hy_evo::scoring::ExecutionMetrics,
-        ) -> anyhow::Result<String> {
-            Ok("dummy reflection".to_string())
-        }
-        async fn evolve_code(&self, _feedback: &str, _code: &str) -> anyhow::Result<String> {
-            Ok("- dummy".to_string())
-        }
-    }
 
     #[async_trait]
     impl LlmInterface for DummyLlm {
@@ -2419,13 +2354,11 @@ mod heartbeat_tests {
         std::fs::write(&manifest_path, manifest_body).unwrap();
 
         let llm = DummyLlm;
-        let hyevo = HyEvoIntegration::new(HyEvoEngine::new(llm.clone()));
         Cpu::new(CpuArgs {
             memory: MemoryManager::new(100, 50),
             skills: Box::new(SkillRegistry::new()),
             llm,
             bus: Arc::new(Bus::new()),
-            hyevo,
             manifest_path: manifest_path.to_str().unwrap().to_string(),
             reasoning_config: crate::config::reasoning::ReasoningConfig::default(),
             artifacts_config: crate::config::artifacts::ArtifactsConfig::default(),
@@ -2630,11 +2563,8 @@ mod nightly_tests {
     use super::*;
     use crate::bus::Bus;
     use crate::cpu::interfaces::LlmInterface;
-    use crate::hy_evo::engine::HyEvoEngine;
-    use crate::hy_evo::integration::HyEvoIntegration;
-    use crate::hy_evo::node::NodeResult;
-    use crate::hy_evo::reflection::ReflectionLlm;
     use crate::memory::MemoryManager;
+    use crate::node_result::NodeResult;
     use crate::skills::SkillRegistry;
     use async_trait::async_trait;
     use serde_json::Value;
@@ -2642,20 +2572,6 @@ mod nightly_tests {
 
     #[derive(Clone)]
     struct DummyLlm;
-
-    #[async_trait]
-    impl ReflectionLlm for DummyLlm {
-        async fn reflect(
-            &self,
-            _workflow: &crate::hy_evo::genome::WorkflowGenome,
-            _metrics: &crate::hy_evo::scoring::ExecutionMetrics,
-        ) -> anyhow::Result<String> {
-            Ok("dummy reflection".to_string())
-        }
-        async fn evolve_code(&self, _feedback: &str, _code: &str) -> anyhow::Result<String> {
-            Ok("- dummy".to_string())
-        }
-    }
 
     #[async_trait]
     impl LlmInterface for DummyLlm {
@@ -2681,13 +2597,11 @@ mod nightly_tests {
         std::fs::write(&manifest_path, "# manifest\n").unwrap();
 
         let llm = DummyLlm;
-        let hyevo = HyEvoIntegration::new(HyEvoEngine::new(llm.clone()));
         let cpu = Cpu::new(CpuArgs {
             memory: MemoryManager::new(100, 50),
             skills: Box::new(SkillRegistry::new()),
             llm,
             bus: Arc::new(Bus::new()),
-            hyevo,
             manifest_path: manifest_path.to_str().unwrap().to_string(),
             reasoning_config: crate::config::reasoning::ReasoningConfig::default(),
             artifacts_config: crate::config::artifacts::ArtifactsConfig::default(),
