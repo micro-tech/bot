@@ -273,6 +273,200 @@ impl TrustStore {
     }
 }
 
+// ---------- 470: curiosity / exploration budget ----------
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CuriosityBudget {
+    pub daily_cap: u32,
+    pub spent_today: u32,
+    pub day_key: String,
+}
+
+impl CuriosityBudget {
+    pub fn new(daily_cap: u32, day_key: impl Into<String>) -> Self {
+        Self {
+            daily_cap,
+            spent_today: 0,
+            day_key: day_key.into(),
+        }
+    }
+    /// Spend one exploration unit; resets on a new day. False = capped.
+    pub fn spend(&mut self, day_key: &str, novelty: f64) -> bool {
+        if day_key != self.day_key {
+            self.day_key = day_key.to_string();
+            self.spent_today = 0;
+        }
+        if novelty < 0.3 || self.spent_today >= self.daily_cap {
+            return false;
+        }
+        self.spent_today += 1;
+        true
+    }
+}
+
+// ---------- 471: time / deadline / staleness ----------
+
+pub fn urgency(deadline_unix: i64, now_unix: i64) -> f64 {
+    let remaining = deadline_unix - now_unix;
+    if remaining <= 0 {
+        1.0
+    } else if remaining >= 7 * 24 * 3600 {
+        0.0
+    } else {
+        1.0 - (remaining as f64 / (7.0 * 24.0 * 3600.0))
+    }
+}
+
+/// Freshness decay: 1.0 fresh, halving every half_life_secs.
+pub fn freshness(age_secs: i64, half_life_secs: i64) -> f64 {
+    if age_secs <= 0 {
+        return 1.0;
+    }
+    if half_life_secs <= 0 {
+        return 0.0;
+    }
+    0.5_f64.powf(age_secs as f64 / half_life_secs as f64)
+}
+
+pub fn is_stale(age_secs: i64, half_life_secs: i64, threshold: f64) -> bool {
+    freshness(age_secs, half_life_secs) < threshold
+}
+
+// ---------- 472: structured crew protocol ----------
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CrewMessageKind {
+    Assign,
+    Report,
+    Escalate,
+    Question,
+    Answer,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CrewMessage {
+    pub kind: CrewMessageKind,
+    pub from: String,
+    pub to: String,
+    pub subject: String,
+    pub evidence: Vec<String>,
+    pub assignment_id: Option<u64>,
+}
+
+impl CrewMessage {
+    /// Reports and escalations must carry evidence; assignments need a
+    /// named owner. Returns Err with reason when malformed.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.from.is_empty() || self.to.is_empty() || self.subject.is_empty() {
+            return Err("from/to/subject required".into());
+        }
+        match self.kind {
+            CrewMessageKind::Report | CrewMessageKind::Escalate if self.evidence.is_empty() => {
+                Err("report/escalate requires evidence".into())
+            }
+            CrewMessageKind::Assign if self.assignment_id.is_none() => {
+                Err("assign requires assignment_id".into())
+            }
+            _ => Ok(()),
+        }
+    }
+}
+
+// ---------- 473: recovery / rollback checkpoints ----------
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Checkpoint {
+    pub id: u64,
+    pub label: String,
+    pub snapshot_json: String,
+    pub created_unix: i64,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+pub struct CheckpointStore {
+    checkpoints: Vec<Checkpoint>,
+    next_id: u64,
+    pub cap: usize,
+}
+
+impl CheckpointStore {
+    pub fn new(cap: usize) -> Self {
+        Self {
+            checkpoints: Vec::new(),
+            next_id: 0,
+            cap: cap.max(1),
+        }
+    }
+    pub fn save(
+        &mut self,
+        label: impl Into<String>,
+        snapshot_json: impl Into<String>,
+        now_unix: i64,
+    ) -> u64 {
+        self.next_id += 1;
+        let id = self.next_id;
+        self.checkpoints.push(Checkpoint {
+            id,
+            label: label.into(),
+            snapshot_json: snapshot_json.into(),
+            created_unix: now_unix,
+        });
+        while self.checkpoints.len() > self.cap {
+            self.checkpoints.remove(0);
+        }
+        id
+    }
+    /// Rollback target by id, or latest when id is None.
+    pub fn rollback(&self, id: Option<u64>) -> Option<&Checkpoint> {
+        match id {
+            Some(want) => self.checkpoints.iter().find(|c| c.id == want),
+            None => self.checkpoints.last(),
+        }
+    }
+}
+
+// ---------- 474: machine-checked constitution ----------
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ActionKind {
+    Merge,
+    PushMaster,
+    RestartLive,
+    SendEmail,
+    SpendMoney,
+    DeleteFiles,
+    ReadOnly,
+    AssignWork,
+    DraftProposal,
+}
+
+/// House rules checked in code, not prompt: returns Err(rule) when the
+/// action needs Johns explicit approval or is never allowed autonomously.
+pub fn constitution_check(action: ActionKind, john_approved: bool) -> Result<(), &'static str> {
+    match action {
+        ActionKind::Merge | ActionKind::PushMaster => {
+            if john_approved {
+                Ok(())
+            } else {
+                Err("merge/master push is Johns tap")
+            }
+        }
+        ActionKind::RestartLive
+        | ActionKind::SendEmail
+        | ActionKind::SpendMoney
+        | ActionKind::DeleteFiles => {
+            if john_approved {
+                Ok(())
+            } else {
+                Err("needs Johns explicit approval")
+            }
+        }
+        ActionKind::ReadOnly | ActionKind::AssignWork | ActionKind::DraftProposal => Ok(()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -338,5 +532,59 @@ mod tests {
             t.rank(&["lance", "vera", "new"]),
             vec!["vera", "new", "lance"]
         );
+    }
+    #[test]
+    fn curiosity_budget_caps_and_resets() {
+        let mut b = CuriosityBudget::new(2, "2026-12-23");
+        assert!(b.spend("2026-12-23", 0.9));
+        assert!(!b.spend("2026-12-23", 0.1));
+        assert!(b.spend("2026-12-23", 0.9));
+        assert!(!b.spend("2026-12-23", 0.9));
+        assert!(b.spend("2026-12-24", 0.9));
+    }
+
+    #[test]
+    fn time_urgency_and_staleness() {
+        assert_eq!(urgency(100, 200), 1.0);
+        assert_eq!(urgency(10 * 24 * 3600, 0), 0.0);
+        assert!(is_stale(10 * 3600, 3600, 0.1));
+        assert!(!is_stale(60, 3600, 0.1));
+    }
+
+    #[test]
+    fn crew_protocol_requires_evidence() {
+        let bad = CrewMessage {
+            kind: CrewMessageKind::Report,
+            from: "vera".into(),
+            to: "rook".into(),
+            subject: "done".into(),
+            evidence: vec![],
+            assignment_id: Some(1),
+        };
+        assert!(bad.validate().is_err());
+        let good = CrewMessage {
+            evidence: vec!["test output".into()],
+            ..bad
+        };
+        assert!(good.validate().is_ok());
+    }
+
+    #[test]
+    fn checkpoints_rollback_and_cap() {
+        let mut s = CheckpointStore::new(2);
+        s.save("a", "{}", 1);
+        let b = s.save("b", "{\"x\":1}", 2);
+        s.save("c", "{}", 3);
+        assert_eq!(s.rollback(None).unwrap().label, "c");
+        assert_eq!(s.rollback(Some(b)).unwrap().label, "b");
+        assert!(s.rollback(Some(1)).is_none());
+    }
+
+    #[test]
+    fn constitution_gates_john_actions() {
+        assert!(constitution_check(ActionKind::Merge, false).is_err());
+        assert!(constitution_check(ActionKind::Merge, true).is_ok());
+        assert!(constitution_check(ActionKind::DeleteFiles, false).is_err());
+        assert!(constitution_check(ActionKind::AssignWork, false).is_ok());
     }
 }
