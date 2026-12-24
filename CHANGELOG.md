@@ -5,6 +5,10 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
+### Changed (learning A+B, tasks 460-463)
+- Retired dead hy_evo; NodeResult moved to src/node_result.rs.
+- Self-improve config honesty: dead keys removed, phase arms enforced, draft local-pinned.
+- Learning intake: trajectory tips/rubrics, MemDirector lessons, Anchor gate, GUARD split, Rook promotion post. Routine stays disabled.
 
 ### Added (problem DAG + reliability compare, tasks 465/466)
 

@@ -11,7 +11,7 @@ async fn test_memory_write_read_context() {
     {
         let _ = ctx.memory.write("context", json!("hello world"));
         let read = ctx.memory.read("context");
-        assert!(matches!(read, helix::hy_evo::node::NodeResult::Value(_)));
+        assert!(matches!(read, helix::node_result::NodeResult::Value(_)));
     }
 
     ctx.shutdown().await;

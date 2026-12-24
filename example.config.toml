@@ -195,16 +195,13 @@ trace_file = "okf_traces.jsonl" # JSONL append target for POST /okf/traces
 # [self_improve]
 # enabled = false            # master switch, kill-switch #1 (default OFF)
 # phase = 0                  # 0=collect-only, 1=propose, 2=evaluate, 3=pr-if-allowed
-# cadence = "daily 03:30"    # routine schedule (task 281 seeds the same value)
 # max_proposals_per_week = 3 # hard budget: proposals per rolling week
 # max_open_per_signature = 1 # hard budget: open proposals per failing signature
 # max_cycle_minutes = 60     # hard budget: wall-clock minutes per cycle
 # max_diff_lines = 500       # hard budget: diff lines per proposal (enforced in Phase 2)
 # declined_cooldown_days = 30 # do not re-propose a declined signature for 30 days
 # failed_eval_cooldown_days = 7 # do not retry a failed-eval signature for 7 days
-# max_worktrees = 1          # max worktrees alive at once
-# triage_backend = "local"   # backend for measurement/triage (D3 default)
-# draft_backend = "gemini"   # backend for proposal drafting (D3 default)
+# draft_backend = "local"    # backend for proposal drafting (local-first, task 461)
 # pr_opening = false         # D1 RUNTIME: false = queue-only (default OFF)
 # eval_set_approved = false  # D5 gate: false = CLOSED, never promotes (task 242 set is DRAFT)
 # stop_file = "SELF_IMPROVE_OFF" # kill-switch #2 stop-file name (runtime dir)

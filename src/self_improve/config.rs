@@ -27,11 +27,6 @@ pub struct SelfImproveConfig {
     #[serde(default)]
     pub phase: u8,
 
-    /// Routine schedule string for the `self-improve` routine
-    /// (task 281 seeds the same value). Default "daily 03:30".
-    #[serde(default = "default_cadence")]
-    pub cadence: String,
-
     /// Hard budget: max proposals per rolling week. Default 3.
     #[serde(default = "default_proposals_per_week")]
     pub max_proposals_per_week: u32,
@@ -59,16 +54,9 @@ pub struct SelfImproveConfig {
     #[serde(default = "default_failed_eval_cooldown_days")]
     pub failed_eval_cooldown_days: u64,
 
-    /// Max worktrees alive at once. Default 1.
-    #[serde(default = "default_max_worktrees")]
-    pub max_worktrees: usize,
-
-    /// Backend for measurement/triage (D3 default: local).
-    #[serde(default = "default_triage_backend")]
-    pub triage_backend: String,
-
-    /// Backend for proposal drafting (D3 default: local-triage +
-    /// Gemini-draft). Default "gemini".
+    /// Backend for proposal drafting. Default "local" (task 461:
+    /// local-first, never cloud by default; John may set a named
+    /// local backend).
     #[serde(default = "default_draft_backend")]
     pub draft_backend: String,
 
@@ -100,9 +88,6 @@ pub struct SelfImproveConfig {
     pub ledger_path: String,
 }
 
-fn default_cadence() -> String {
-    "daily 03:30".to_string()
-}
 fn default_proposals_per_week() -> u32 {
     3
 }
@@ -121,14 +106,8 @@ fn default_declined_cooldown_days() -> u64 {
 fn default_failed_eval_cooldown_days() -> u64 {
     7
 }
-fn default_max_worktrees() -> usize {
-    1
-}
-fn default_triage_backend() -> String {
-    "local".to_string()
-}
 fn default_draft_backend() -> String {
-    "gemini".to_string()
+    "local".to_string()
 }
 fn default_stop_file() -> String {
     "SELF_IMPROVE_OFF".to_string()
@@ -145,15 +124,12 @@ impl Default for SelfImproveConfig {
         Self {
             enabled: false,
             phase: 0,
-            cadence: default_cadence(),
             max_proposals_per_week: default_proposals_per_week(),
             max_open_per_signature: default_open_per_signature(),
             max_cycle_minutes: default_cycle_minutes(),
             max_diff_lines: default_diff_lines(),
             declined_cooldown_days: default_declined_cooldown_days(),
             failed_eval_cooldown_days: default_failed_eval_cooldown_days(),
-            max_worktrees: default_max_worktrees(),
-            triage_backend: default_triage_backend(),
             draft_backend: default_draft_backend(),
             pr_opening: false,
             eval_set_approved: false,
@@ -169,6 +145,21 @@ impl SelfImproveConfig {
     /// string. Missing section (or unparseable input, or a wrong-typed
     /// value anywhere in the section) yields the fail-closed defaults.
     /// Fallbacks are logged (task 265) via `config::load_section`.
+    /// Phase arms (task 461): 1 propose, 2 evaluate, 3 deliver.
+    pub fn allows_propose(&self) -> bool {
+        self.phase >= 1
+    }
+    pub fn allows_evaluate(&self) -> bool {
+        self.phase >= 2
+    }
+    pub fn allows_deliver(&self) -> bool {
+        self.phase >= 3 && self.pr_opening
+    }
+    /// Drafting is always local-pinned (task 461).
+    pub fn draft_local_only(&self) -> bool {
+        true
+    }
+
     pub fn load_from_toml(toml_str: &str) -> Self {
         crate::config::load_section(toml_str, "[self_improve]", |v| {
             v.get("self_improve").cloned()
@@ -187,21 +178,34 @@ mod tests {
         let cfg = SelfImproveConfig::load_from_toml("[helix]\nname = \"x\"\n");
         assert!(!cfg.enabled);
         assert_eq!(cfg.phase, 0);
-        assert_eq!(cfg.cadence, "daily 03:30");
         assert_eq!(cfg.max_proposals_per_week, 3);
         assert_eq!(cfg.max_open_per_signature, 1);
         assert_eq!(cfg.max_cycle_minutes, 60);
         assert_eq!(cfg.max_diff_lines, 500);
         assert_eq!(cfg.declined_cooldown_days, 30);
         assert_eq!(cfg.failed_eval_cooldown_days, 7);
-        assert_eq!(cfg.max_worktrees, 1);
-        assert_eq!(cfg.triage_backend, "local");
-        assert_eq!(cfg.draft_backend, "gemini");
+        assert_eq!(cfg.draft_backend, "local");
         assert!(!cfg.pr_opening);
         assert!(!cfg.eval_set_approved);
         assert_eq!(cfg.stop_file, "SELF_IMPROVE_OFF");
         assert_eq!(cfg.worktree_dir, "self_improve/worktrees");
         assert_eq!(cfg.ledger_path, "self_improve/ledger.jsonl");
+    }
+
+    #[test]
+    fn phase_arms_and_local_pin() {
+        let mut cfg = SelfImproveConfig::default();
+        assert!(!cfg.allows_propose() && !cfg.allows_evaluate() && !cfg.allows_deliver());
+        cfg.phase = 1;
+        assert!(cfg.allows_propose() && !cfg.allows_evaluate());
+        cfg.phase = 2;
+        assert!(cfg.allows_evaluate() && !cfg.allows_deliver());
+        cfg.phase = 3;
+        assert!(!cfg.allows_deliver(), "pr_opening still required");
+        cfg.pr_opening = true;
+        assert!(cfg.allows_deliver());
+        assert!(cfg.draft_local_only());
+        assert_eq!(cfg.draft_backend, "local");
     }
 
     #[test]
@@ -246,7 +250,7 @@ mod tests {
     fn full_section_fixture_round_trip() {
         // GIVEN every key set (fixture TOML), THEN every key parses.
         let cfg = SelfImproveConfig::load_from_toml(
-            "[self_improve]\nenabled = true\nphase = 2\ncadence = \"daily 03:30\"\nmax_proposals_per_week = 2\nmax_open_per_signature = 1\nmax_cycle_minutes = 30\nmax_diff_lines = 250\ndeclined_cooldown_days = 14\nfailed_eval_cooldown_days = 3\nmax_worktrees = 1\ntriage_backend = \"local\"\ndraft_backend = \"gemini\"\npr_opening = false\neval_set_approved = false\nstop_file = \"SELF_IMPROVE_OFF\"\nworktree_dir = \"self_improve/worktrees\"\nledger_path = \"self_improve/ledger.jsonl\"\n",
+            "[self_improve]\nenabled = true\nphase = 2\nmax_proposals_per_week = 2\nmax_open_per_signature = 1\nmax_cycle_minutes = 30\nmax_diff_lines = 250\ndeclined_cooldown_days = 14\nfailed_eval_cooldown_days = 3\ndraft_backend = \"local\"\npr_opening = false\neval_set_approved = false\nstop_file = \"SELF_IMPROVE_OFF\"\nworktree_dir = \"self_improve/worktrees\"\nledger_path = \"self_improve/ledger.jsonl\"\n",
         );
         assert!(cfg.enabled);
         assert_eq!(cfg.phase, 2);

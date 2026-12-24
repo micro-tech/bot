@@ -20,13 +20,13 @@ mod cron;
 mod emotion; // task 446
 mod exec_log; // durable execution log (append-only JSONL + crash-resume scan)
 mod hooks;
-mod hy_evo;
 mod io;
 mod mcp_client;
 mod memory;
 mod mess_hall; // agent mess hall: voluntary crew chat, in-memory only
 mod model_template_check; // JFrog model-template checker (Sentinel monthly)
 mod network_capture; // task 376: hourly network capture log (24h archive)
+mod node_result;
 mod okf;
 mod persona;
 mod planning;
@@ -419,9 +419,6 @@ async fn run_helix() {
         }
         let ollama_router = std::sync::Arc::new(ollama_router);
         let llm = io::ollama::llm::OllamaLlm::new(ollama_router);
-        let hyevo = hy_evo::integration::HyEvoIntegration::new(hy_evo::engine::HyEvoEngine::new(
-            llm.clone(),
-        ));
         let reasoning_config = config::reasoning::ReasoningConfig::load_from_toml(&config_str);
         let artifacts_config = config::artifacts::ArtifactsConfig::load_from_toml(&config_str);
 
@@ -430,7 +427,6 @@ async fn run_helix() {
             skills,
             llm,
             bus: bus.clone(),
-            hyevo,
             manifest_path: manifest_path_str.clone(),
             reasoning_config,
             artifacts_config,

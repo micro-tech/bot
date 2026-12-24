@@ -12129,5 +12129,69 @@
           ]
     }
 
+    ,{
+          "id": 460,
+          "title": "Retire hy_evo, NodeResult neutral home",
+          "description": "Audit: hy_evo dead, zero callers, population never seeded. Move NodeResult to src/node_result.rs, delete module/cpu field/workflow executor/Ollama reflection impl.",
+          "status": "in_progress",
+          "dependencies": [],
+          "priority": "high",
+          "details": "Learning A+B best-of-three build, branch ranger-learning-ab. Live drill pending Johns install; routine not enabled.",
+          "testStrategy": "cargo fmt --check, clippy --all-targets -D warnings, targeted tests, validator, bins compile.",
+          "subtasks": [
+                {"id": "460.1", "status": "done", "title": "Error checking: fail-closed gates, inconclusive replay never trusts"},
+                {"id": "460.2", "status": "done", "title": "Cargo test coverage: targeted unit tests for this task"},
+                {"id": "460.3", "status": "done", "title": "Documentation: CHANGELOG entry and module docs"},
+                {"id": "460.4", "status": "pending", "title": "Live drill (Johns step): install and verify on R630"}
+          ]
+    }
+    ,{
+          "id": 461,
+          "title": "Self-improve config honesty and local pin",
+          "description": "Delete dead cadence/max_worktrees/triage_backend, enforce phase arms 1/2/3, draft_backend local default, local_only true.",
+          "status": "in_progress",
+          "dependencies": [],
+          "priority": "high",
+          "details": "Learning A+B best-of-three build, branch ranger-learning-ab. Live drill pending Johns install; routine not enabled.",
+          "testStrategy": "cargo fmt --check, clippy --all-targets -D warnings, targeted tests, validator, bins compile.",
+          "subtasks": [
+                {"id": "461.1", "status": "done", "title": "Error checking: fail-closed gates, inconclusive replay never trusts"},
+                {"id": "461.2", "status": "done", "title": "Cargo test coverage: targeted unit tests for this task"},
+                {"id": "461.3", "status": "done", "title": "Documentation: CHANGELOG entry and module docs"},
+                {"id": "461.4", "status": "pending", "title": "Live drill (Johns step): install and verify on R630"}
+          ]
+    }
+    ,{
+          "id": 462,
+          "title": "Learning intake tips rubrics Anchor",
+          "description": "Trajectory tips/rubrics from exec_log and assignment outcomes, lessons through MemDirector, Anchor replay gate before trusted.",
+          "status": "in_progress",
+          "dependencies": [],
+          "priority": "high",
+          "details": "Learning A+B best-of-three build, branch ranger-learning-ab. Live drill pending Johns install; routine not enabled.",
+          "testStrategy": "cargo fmt --check, clippy --all-targets -D warnings, targeted tests, validator, bins compile.",
+          "subtasks": [
+                {"id": "462.1", "status": "done", "title": "Error checking: fail-closed gates, inconclusive replay never trusts"},
+                {"id": "462.2", "status": "done", "title": "Cargo test coverage: targeted unit tests for this task"},
+                {"id": "462.3", "status": "done", "title": "Documentation: CHANGELOG entry and module docs"},
+                {"id": "462.4", "status": "pending", "title": "Live drill (Johns step): install and verify on R630"}
+          ]
+    }
+    ,{
+          "id": 463,
+          "title": "GUARD and Rook promotion",
+          "description": "Newly-broken vs never-solved split, lesson proposal mess-hall post, Rook promotion assignment, stability check. Routine stays disabled; 464 drill is Johns tap.",
+          "status": "in_progress",
+          "dependencies": [],
+          "priority": "high",
+          "details": "Learning A+B best-of-three build, branch ranger-learning-ab. Live drill pending Johns install; routine not enabled.",
+          "testStrategy": "cargo fmt --check, clippy --all-targets -D warnings, targeted tests, validator, bins compile.",
+          "subtasks": [
+                {"id": "463.1", "status": "done", "title": "Error checking: fail-closed gates, inconclusive replay never trusts"},
+                {"id": "463.2", "status": "done", "title": "Cargo test coverage: targeted unit tests for this task"},
+                {"id": "463.3", "status": "done", "title": "Documentation: CHANGELOG entry and module docs"},
+                {"id": "463.4", "status": "pending", "title": "Live drill (Johns step): install and verify on R630"}
+          ]
+    }
   ]
 }

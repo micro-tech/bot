@@ -2,7 +2,6 @@
 
 use crate::cpu::Cpu;
 use crate::cpu::interfaces::LlmInterface;
-use crate::hy_evo::reflection::ReflectionLlm;
 use log::info;
 
 /// Execute the `agent.run` command with optional trace logging.
@@ -13,7 +12,7 @@ pub async fn handle_agent_run<L>(
     trace: bool,
 ) -> anyhow::Result<String>
 where
-    L: ReflectionLlm + LlmInterface + Send + Sync + 'static,
+    L: LlmInterface + Send + Sync + 'static,
 {
     info!(
         "[CPU] Received agent.run command with goal: {} (trace={})",
