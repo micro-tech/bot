@@ -12235,5 +12235,21 @@
                 {"id": "475.3", "status": "done", "title": "Documentation: CHANGELOG entry and task close-out"}
           ]
     }
+
+    ,{
+          "id": 476,
+          "title": "Tok/s per reply in web UI for all backends",
+          "description": "John 2026-12-24: show tokens/sec on last run in Helix UI. Ollama eval_count/eval_duration exact, OpenAI-compat usage + wall clock, Gemini usageMetadata + wall clock. Aggregate across tool rounds, forward stats llm_response -> cpu -> web bridge -> UI line under reply.",
+          "status": "done",
+          "dependencies": [],
+          "priority": "medium",
+          "details": "ReplyStats in router/spend.rs; handlers attach stats; UI renders tok/s, completion tokens, elapsed.",
+          "testStrategy": "cargo test lib+bin, fmt --check, clippy --all-targets -D warnings, task validator.",
+          "subtasks": [
+                {"id": "476.1", "status": "done", "title": "Error checking: zero-token and zero-duration guards return no stats"},
+                {"id": "476.2", "status": "done", "title": "Cargo test coverage: reply_stats eval-duration and wall-clock tests"},
+                {"id": "476.3", "status": "done", "title": "Documentation: CHANGELOG entry"}
+          ]
+    }
   ]
 }

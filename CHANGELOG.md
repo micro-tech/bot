@@ -5,6 +5,9 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
+### Added (task 476)
+- Tok/s per reply under each web UI chat reply for Ollama (exact eval_duration), OpenAI-compat and Gemini (usage + wall clock), aggregated across tool rounds.
+
 ### Fixed (tasks 457/475)
 - Commander prompt trimmed to 1159 bytes, keeping Sentinel-by-name and crew coordination; CI tightness assert green.
 - Removed unused sqlx dependency left by hy_evo retirement; warning-free bar restored.

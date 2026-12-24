@@ -118,7 +118,7 @@ pub async fn handle_gemini_bus_message(message: Message, bus: &Arc<Bus>, model: 
     // Task 221: agentic tool loop (function calling) instead of the old
     // single-shot call — this is what lets the commander delegate.
     match call_gemini_tools(&client, &url, &api_key, &prompt, bus).await {
-        Ok(response) => {
+        Ok((response, stats)) => {
             info!("Gemini replied -- {} chars", response.len());
 
             // Task 223: record the completed turn for conversation history.
@@ -133,6 +133,7 @@ pub async fn handle_gemini_bus_message(message: Message, bus: &Arc<Bus>, model: 
                         "type": "llm_response",
                         "correlation_id": correlation_id,
                         "msg": response,
+                        "stats": stats,
                     })
                     .to_string(),
                     timestamp: now_ms(),
@@ -426,7 +427,10 @@ async fn call_gemini_tools(
     api_key: &str,
     prompt: &str,
     bus: &Arc<Bus>,
-) -> Result<String, Box<dyn std::error::Error + Send + Sync>> {
+) -> Result<
+    (String, Option<crate::router::spend::ReplyStats>),
+    Box<dyn std::error::Error + Send + Sync>,
+> {
     // Task 223: conversation history as proper user/model turns, so
     // follow-ups ("try again") resolve against prior turns. History is
     // always clean pairs (failed turns carry a marker), which satisfies
@@ -439,6 +443,8 @@ async fn call_gemini_tools(
     }
     contents.push(json!({"role": "user", "parts": [{"text": prompt}]}));
     let mut rounds = 0usize;
+    let started = std::time::Instant::now();
+    let mut total_usage = crate::router::spend::TokenUsage::default();
     let mut empty_nudged = false;
 
     loop {
@@ -520,6 +526,8 @@ async fn call_gemini_tools(
         // Task 236: real token metering from usageMetadata; estimate fallback
         // when the backend omits it.
         if let Some(usage) = crate::router::spend::parse_gemini_usage(&parsed) {
+            total_usage.prompt_tokens += usage.prompt_tokens;
+            total_usage.completion_tokens += usage.completion_tokens;
             crate::router::spend::note_api_usage(&crate::router::LLMBackend::Gemini, usage);
         } else {
             crate::router::note_api_call(&crate::router::LLMBackend::Gemini);
@@ -538,7 +546,8 @@ async fn call_gemini_tools(
                 }
                 return Err(gemini_response_text(&parsed).unwrap_err());
             }
-            return Ok(text);
+            let stats = crate::router::spend::reply_stats(total_usage, started.elapsed(), None);
+            return Ok((text, stats));
         }
 
         rounds += 1;
@@ -944,7 +953,7 @@ mod tests {
         let client = build_client();
         let url = format!("{}{}", server.url(), path);
 
-        let out = call_gemini_tools(
+        let (out, _stats) = call_gemini_tools(
             &client,
             &url,
             "fake-test-key",
@@ -1053,7 +1062,7 @@ mod tests {
         let client = build_client();
         let url = format!("{}{}", server.url(), path);
 
-        let out = call_gemini_tools(
+        let (out, _stats) = call_gemini_tools(
             &client,
             &url,
             "fake-test-key",

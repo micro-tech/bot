@@ -1047,7 +1047,7 @@ fn bridge_out_message(
             let dirty = retire_inflight();
             (
                 Some(
-                    json!({ "type": "llm_output", "from": msg.from, "backend": backend_display_name(&msg.from), "data": text, "correlation_id": cid })
+                    json!({ "type": "llm_output", "from": msg.from, "backend": backend_display_name(&msg.from), "data": text, "correlation_id": cid, "stats": inner["stats"].clone() })
                         .to_string(),
                 ),
                 dirty,
@@ -1062,7 +1062,7 @@ fn bridge_out_message(
             let dirty = retire_inflight();
             (
                 Some(
-                    json!({ "type": "ollama_response", "from": from, "backend": backend_display_name(&from), "data": text, "correlation_id": cid })
+                    json!({ "type": "ollama_response", "from": from, "backend": backend_display_name(&from), "data": text, "correlation_id": cid, "stats": inner["stats"].clone() })
                         .to_string(),
                 ),
                 dirty,
