@@ -352,17 +352,41 @@ pub fn reset_for_tests() {
     registry().write().unwrap().clear();
 }
 
+/// Test-only serialization for the process-global registry (CI flake
+/// 2026-12-24): every test that registers, resets, or asserts on the
+/// snapshot must hold this guard for its whole duration, in ANY module.
+/// A module-private lock cannot serialize against resets in other
+/// modules — that is exactly how the web snapshot test lost its row
+/// mid-test. `test_env_lock` also takes this guard (dispatch tests
+/// register rows), always in env-then-registry order; never take the
+/// env lock while holding this one.
+#[cfg(test)]
+static TEST_LOCK: OnceLock<std::sync::Mutex<()>> = OnceLock::new();
+
+#[cfg(test)]
+pub struct RegistryTestGuard {
+    _guard: std::sync::MutexGuard<'static, ()>,
+}
+
+#[cfg(test)]
+pub fn test_lock() -> RegistryTestGuard {
+    RegistryTestGuard {
+        _guard: TEST_LOCK
+            .get_or_init(|| std::sync::Mutex::new(()))
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     // Serialize registry tests: they share the process-global map.
-    static TLOCK: OnceLock<std::sync::Mutex<()>> = OnceLock::new();
-    fn tlock() -> std::sync::MutexGuard<'static, ()> {
-        TLOCK
-            .get_or_init(|| std::sync::Mutex::new(()))
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
+    // The lock lives at module level (test_lock) so cpu/web tests
+    // serialize against these too — a private lock here was the flake.
+    fn tlock() -> RegistryTestGuard {
+        test_lock()
     }
 
     fn rec(id: &str) -> SubagentRecord {

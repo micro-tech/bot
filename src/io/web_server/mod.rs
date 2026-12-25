@@ -5221,6 +5221,9 @@ mod tests {
     #[test]
     fn agent_status_snapshot_has_backends_activity_and_subagents() {
         use crate::agents::subagent_registry as reg;
+        // Hold the shared registry test lock: parallel tests reset the
+        // process-global registry and would clear our row mid-test.
+        let _t = reg::test_lock();
         // GIVEN one working sub-agent and one in-flight request on "server":
         reg::reset_for_tests();
         reg::register(reg::SubagentRecord::new(
@@ -5264,6 +5267,7 @@ mod tests {
     #[test]
     fn agents_status_counts_running_from_registry() {
         use crate::agents::subagent_registry as reg;
+        let _t = reg::test_lock();
         reg::reset_for_tests();
         reg::register(reg::SubagentRecord::new(
             "test-api-1".to_string(),
@@ -5494,6 +5498,7 @@ mod tests {
     #[test]
     fn bridge_retires_inflight_on_response_and_flips_activity() {
         use crate::agents::subagent_registry as reg;
+        let _t = reg::test_lock();
         // GIVEN backend "desktop" marked working by an in-flight request:
         let state = status_test_state();
         state
