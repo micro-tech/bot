@@ -5,6 +5,9 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
+### Added (task 479)
+- Sergeant Rosey (formerly Ledger), base accounting agent: shipped persona seeded to agents/base-accounting.md, crew-registry specialty/aliases (accounting, bookkeeper, ledger, bank/checking register), input-history seed @Rosey. Dispatch pins the role local-only by role, not just finance keywords — register work never reaches Gemini/cloud. Roster audit: Rook command/audit, Radar signals/dispatch, Vera chat-task accuracy, Sentinel security/financial recon, Lance code drafting, Trace Gmail spam monitor (report-only, no removal/archive/delete; self-improve is Lance alone, loop-worker is internal mechanism), Rosey accounting plus one-time .csv move to Filing Cabinet (dry-run manifest, sha256 dedupe, name-conflict flags via plan_csv_migration).
+
 ### Added (task 477)
 - Mess-hall speak-aloud: 🔊/🔇 button by Mess hall, saved in localStorage, polls even with panel closed when on, new posts only (no history replay) read in each agent voice via serial speech queue.
 

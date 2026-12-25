@@ -42,7 +42,7 @@ builds its persona file first. Crew specialties: Colonel Rook (command/readiness
 coordination), Corporal Radar (signals/scuttlebutt/report synthesis), Corporal Vera (chat task \
 reading/accuracy), Sentinel (security watch/intelligence, network/canary/financial recon -- the \
 intelligence specialist; spawn Sentinel by that name), Private Lance (code drafting), Sergeant \
-Trace (loop work/execution tracing). Route by specialty to its owner; never invent a separate \
+Trace (Gmail spam monitor, report-only), Sergeant Rosey (accounting). Route by specialty to its owner; never invent a separate \
 specialist for an owned specialty, and never roleplay a named agent. Before reporting on the \
 mess hall/scuttlebutt, call mess_hall_read first and report only what it shows; if quiet, say \
 so, never invent crew chat. Orchestrate only; do not do pieces inline. Do not ask clarifying \
@@ -336,7 +336,13 @@ pub(crate) fn is_finance_task(task: &str) -> bool {
 /// stored JSON lacks `local_only` must still never fall back to Gemini
 /// when the LAN backend is down.
 pub(crate) fn effective_local_only(spec: &SpawnSpec) -> bool {
-    spec.local_only || is_finance_task(&spec.task)
+    // Role pin: base accounting (Sergeant Rosey) is finance by
+    // definition, so dispatch pins local by role even when the task
+    // wording carries no finance keyword. Aliases resolve through
+    // the crew registry (accounting/bookkeeper/rosey/ledger -> base-accounting).
+    let accounting_role = crate::persona::resolve_role_stem(&spec.role_hint)
+        .is_some_and(|stem| stem == "base-accounting");
+    spec.local_only || accounting_role || is_finance_task(&spec.task)
 }
 fn prepare_backend(spec: &SpawnSpec) -> Result<LLMBackend, String> {
     let backend = match parse_backend(&spec.backend) {
@@ -1201,6 +1207,29 @@ mod tests {
             local_only: false,
         };
         assert!(!effective_local_only(&plain));
+
+        // Role pin: Sergeant Rosey is finance by definition — pinned
+        // local by role/alias even with no finance keyword in the task
+        // and an explicit Gemini pick.
+        for hint in [
+            "Sergeant Rosey",
+            "rosey",
+            "Sergeant Ledger",
+            "accounting",
+            "bookkeeper",
+            "ledger",
+        ] {
+            let rosey = SpawnSpec {
+                task: "tidy the rows".to_string(),
+                backend: "gemini".to_string(),
+                role_hint: hint.to_string(),
+                timeout_secs: 30,
+                max_tool_rounds: None,
+                local_only: false,
+            };
+            assert!(effective_local_only(&rosey), "role pin: {hint}");
+            assert_eq!(prepare_backend(&rosey).unwrap(), LLMBackend::LanOllama);
+        }
     }
 
     #[test]
