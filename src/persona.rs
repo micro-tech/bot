@@ -155,7 +155,7 @@ pub const CREW_SPECIALTIES: &[CrewSpecialty] = &[
     CrewSpecialty {
         role: "base-accounting",
         display_name: "Sergeant Rosey",
-        specialty: "base accounting, bank register, checking register, receipts and balances",
+        specialty: "base accounting, bank register, checking register, receipts, balances and csv filing",
         aliases: &[
             "sergeant-rosey",
             "rosey",
@@ -167,13 +167,21 @@ pub const CREW_SPECIALTIES: &[CrewSpecialty] = &[
             "bookkeeping",
             "bank-register",
             "checking-register",
+            "csv-filing",
+            "csv-migration",
         ],
     },
     CrewSpecialty {
-        role: "loop-worker",
+        role: "gmail-monitor",
         display_name: "Sergeant Trace",
-        specialty: "self-improve loop work, investigation, execution tracing",
-        aliases: &["sergeant-trace", "loop-work", "execution-tracing"],
+        specialty: "Gmail monitor, spam check, report-only inbox watch",
+        aliases: &[
+            "sergeant-trace",
+            "gmail",
+            "spam-check",
+            "spam",
+            "inbox-watch",
+        ],
     },
 ];
 
@@ -458,7 +466,7 @@ pub fn canonical_agent_name(role: &str) -> Option<(&'static str, &'static str)> 
     match role {
         "loop-drafter" => Some(("Loop Drafter", "Private Lance")),
         "chat-task-read" => Some(("Chat Task Read", "Corporal Vera")),
-        "loop-worker" => Some(("Loop Worker", "Sergeant Trace")),
+        "loop-worker" => Some(("Sergeant Trace", "Loop Worker")),
         _ => None,
     }
 }
@@ -504,9 +512,13 @@ const SHIPPED_PERSONAS: &[(&str, &str)] = &[
         "base-accounting",
         include_str!("../assets/personas/base-accounting.md"),
     ),
+    (
+        "gmail-monitor",
+        include_str!("../assets/personas/gmail-monitor.md"),
+    ),
 ];
 
-/// Seed shipped personas (Rook, Radar, Sentinel, Rosey) into the runtime agents dir,
+/// Seed shipped personas (Rook, Radar, Sentinel, Rosey, Trace) into the runtime agents dir,
 /// never overwriting, and migrate old default names on seeded copies
 /// (rename only exact old name/heading lines; user edits preserved).
 pub fn ensure_shipped_personas_in(dir: &Path) {
@@ -1855,7 +1867,10 @@ mod tests {
         assert!(path.ends_with("chat-task-read.md"), "{path:?}");
         // Lance/Trace aliases resolve the same way:
         assert_eq!(resolve_role_stem("Private Lance").unwrap(), "loop-drafter");
-        assert_eq!(resolve_role_stem("Sergeant Trace").unwrap(), "loop-worker");
+        assert_eq!(
+            resolve_role_stem("Sergeant Trace").unwrap(),
+            "gmail-monitor"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1956,8 +1971,9 @@ mod tests {
             ("security watch", "sentinel"),
             ("financial recon", "sentinel"),
             ("code drafting", "loop-drafter"),
-            ("execution tracing", "loop-worker"),
-            ("loop work", "loop-worker"),
+            ("spam check", "gmail-monitor"),
+            ("gmail", "gmail-monitor"),
+            ("accounting", "base-accounting"),
         ] {
             assert_eq!(resolve_role_stem(hint).unwrap(), want, "hint {hint}");
         }
@@ -1994,23 +2010,18 @@ mod tests {
                 assert!(seed.contains(alias), "{role} seed missing alias {alias}");
             }
         }
-        for (role, seed) in [
-            (
-                "loop-drafter",
+        // Lance seed mirrors registry too (loop-worker is internal
+        // mechanism now, no crew specialty to mirror):
+        let crew = crew_specialty("loop-drafter").unwrap();
+        assert_eq!(
+            frontmatter_value(
                 crate::self_improve::draft::LOOP_DRAFTER_PERSONA,
-            ),
-            (
-                "loop-worker",
-                crate::self_improve::worker::LOOP_WORKER_PERSONA,
-            ),
-        ] {
-            let crew = crew_specialty(role).unwrap();
-            assert_eq!(
-                frontmatter_value(seed, "specialty").as_deref(),
-                Some(crew.specialty),
-                "{role} seed specialty"
-            );
-        }
+                "specialty"
+            )
+            .as_deref(),
+            Some(crew.specialty),
+            "loop-drafter seed specialty"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -2036,9 +2047,11 @@ mod tests {
     #[test]
     fn military_names_rename_only_old_defaults_and_seed_rook_radar() {
         // Rename exact old defaults, preserve user edits/names:
-        let old = "---\nname: \"Loop Worker\"\nrole: loop-worker\ncustom: mine\n---\n# Loop Worker\nMy orders.\n";
+        // Trace moved to gmail-monitor: a seeded loop-worker file still
+        // carrying his name renames back to the internal Loop Worker.
+        let old = "---\nname: \"Sergeant Trace\"\nrole: loop-worker\ncustom: mine\n---\n# Sergeant Trace\nMy orders.\n";
         let r = rename_default_agent_name("loop-worker", old).unwrap();
-        assert!(r.contains("name: \"Sergeant Trace\"") && r.contains("# Sergeant Trace"));
+        assert!(r.contains("name: \"Loop Worker\"") && r.contains("# Loop Worker"));
         assert!(r.contains("custom: mine") && r.contains("My orders."));
         assert!(rename_default_agent_name("loop-worker", "name: \"Bob\"\n").is_none());
         // Chat generator emits Corporal Vera:

@@ -480,7 +480,7 @@ mod tests {
                 "corporal-radar",
                 "sentinel",
                 "loop-drafter",
-                "loop-worker",
+                "gmail-monitor",
             ]
         );
     }

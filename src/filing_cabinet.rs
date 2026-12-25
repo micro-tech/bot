@@ -308,6 +308,109 @@ impl OffsiteGateway for GatewayStub<'_> {
     }
 }
 
+/// One .csv found by the migration planner (dry-run manifest row).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CsvMigrationEntry {
+    pub source: PathBuf,
+    pub name: String,
+    pub sha256: String,
+    pub size: u64,
+    /// True when an earlier entry already carries this exact hash:
+    /// dedupe keeps the first as canonical, lists the rest.
+    pub duplicate_of: Option<PathBuf>,
+    /// True when another entry has the same file name but different
+    /// content — John resolves before anything moves.
+    pub name_conflict: bool,
+}
+
+/// Dry-run manifest for Rosey's one-time .csv move into the cabinet.
+/// Planning moves nothing; `dry_run` is always true here.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CsvMigrationPlan {
+    pub drawer: String,
+    pub dry_run: bool,
+    pub entries: Vec<CsvMigrationEntry>,
+}
+
+impl CsvMigrationPlan {
+    pub fn canonical(&self) -> usize {
+        self.entries
+            .iter()
+            .filter(|e| e.duplicate_of.is_none())
+            .count()
+    }
+    pub fn duplicates(&self) -> usize {
+        self.entries
+            .iter()
+            .filter(|e| e.duplicate_of.is_some())
+            .count()
+    }
+    pub fn conflicts(&self) -> usize {
+        self.entries.iter().filter(|e| e.name_conflict).count()
+    }
+}
+
+/// Walk `root` recursively, inventory every .csv (case-insensitive),
+/// hash it, dedupe by sha256, flag name conflicts. Read-only: no file
+/// is moved, copied, or deleted. Symlinks are not followed.
+pub fn plan_csv_migration(root: &Path, drawer: &str) -> CabinetResult<CsvMigrationPlan> {
+    if !valid_segment(drawer) {
+        return Err(CabinetError::InvalidDrawer(drawer.into()));
+    }
+    let mut found: Vec<PathBuf> = Vec::new();
+    let mut stack = vec![root.to_path_buf()];
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir)? {
+            let entry = entry?;
+            let ft = entry.file_type()?;
+            if ft.is_dir() {
+                stack.push(entry.path());
+            } else if ft.is_file()
+                && entry
+                    .path()
+                    .extension()
+                    .is_some_and(|e| e.eq_ignore_ascii_case("csv"))
+            {
+                found.push(entry.path());
+            }
+        }
+    }
+    found.sort();
+    let mut entries: Vec<CsvMigrationEntry> = Vec::new();
+    for source in found {
+        let data = std::fs::read(&source)?;
+        let hash = sha256_hex(&data);
+        let name = source
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let duplicate_of = entries
+            .iter()
+            .find(|e| e.sha256 == hash)
+            .map(|e| e.source.clone());
+        let name_conflict =
+            duplicate_of.is_none() && entries.iter().any(|e| e.name == name && e.sha256 != hash);
+        if name_conflict {
+            for e in entries.iter_mut().filter(|e| e.name == name) {
+                e.name_conflict = true;
+            }
+        }
+        entries.push(CsvMigrationEntry {
+            source,
+            name,
+            sha256: hash,
+            size: data.len() as u64,
+            duplicate_of,
+            name_conflict,
+        });
+    }
+    Ok(CsvMigrationPlan {
+        drawer: drawer.into(),
+        dry_run: true,
+        entries,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -414,6 +517,34 @@ mod tests {
                 Err(CabinetError::NotConfigured(_))
             ));
         }
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn csv_migration_plan_dry_run_dedupes_and_flags_conflicts() {
+        let root = temp_root("csvplan");
+        std::fs::create_dir_all(root.join("sub")).unwrap();
+        std::fs::write(root.join("register.csv"), b"a,1\n").unwrap();
+        std::fs::write(root.join("sub").join("register.csv"), b"a,1\n").unwrap();
+        std::fs::write(root.join("sub").join("other.CSV"), b"b,2\n").unwrap();
+        std::fs::write(root.join("notes.txt"), b"ignore").unwrap();
+        let plan = plan_csv_migration(&root, "finance").unwrap();
+        assert!(plan.dry_run);
+        assert_eq!(plan.entries.len(), 3);
+        assert_eq!(plan.canonical(), 2);
+        assert_eq!(plan.duplicates(), 1);
+        assert_eq!(plan.conflicts(), 0);
+        // Dry-run moved nothing:
+        assert!(root.join("register.csv").exists());
+        // Same name, different content = conflict on both rows:
+        std::fs::write(root.join("sub").join("register.csv"), b"a,9\n").unwrap();
+        let plan = plan_csv_migration(&root, "finance").unwrap();
+        assert_eq!(plan.duplicates(), 0);
+        assert_eq!(plan.conflicts(), 2);
+        assert!(matches!(
+            plan_csv_migration(&root, "../etc"),
+            Err(CabinetError::InvalidDrawer(_))
+        ));
         let _ = std::fs::remove_dir_all(root);
     }
 }
