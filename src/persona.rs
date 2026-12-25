@@ -153,6 +153,21 @@ pub const CREW_SPECIALTIES: &[CrewSpecialty] = &[
         aliases: &["private-lance", "code-drafting", "code-drafter"],
     },
     CrewSpecialty {
+        role: "base-accounting",
+        display_name: "Sergeant Ledger",
+        specialty: "base accounting, bank register, checking register, receipts and balances",
+        aliases: &[
+            "sergeant-ledger",
+            "ledger",
+            "accounting",
+            "accountant",
+            "bookkeeper",
+            "bookkeeping",
+            "bank-register",
+            "checking-register",
+        ],
+    },
+    CrewSpecialty {
         role: "loop-worker",
         display_name: "Sergeant Trace",
         specialty: "self-improve loop work, investigation, execution tracing",
@@ -483,9 +498,13 @@ const SHIPPED_PERSONAS: &[(&str, &str)] = &[
         include_str!("../assets/personas/corporal-radar.md"),
     ),
     ("sentinel", include_str!("../assets/personas/sentinel.md")),
+    (
+        "base-accounting",
+        include_str!("../assets/personas/base-accounting.md"),
+    ),
 ];
 
-/// Seed shipped personas (Rook, Radar, Sentinel) into the runtime agents dir,
+/// Seed shipped personas (Rook, Radar, Sentinel, Ledger) into the runtime agents dir,
 /// never overwriting, and migrate old default names on seeded copies
 /// (rename only exact old name/heading lines; user edits preserved).
 pub fn ensure_shipped_personas_in(dir: &Path) {
@@ -575,6 +594,19 @@ struct StarterProfile {
 /// different personality/voice/emotion defaults (same agent, same file).
 fn starter_profile(role: &str) -> StarterProfile {
     let has = |words: &[&str]| words.iter().any(|w| role.contains(w));
+    if has(&["accounting", "ledger", "bookkeep", "register"]) {
+        return StarterProfile {
+            personality: "exact, dry, numbers-first; reconciles before reporting",
+            valence: "0.0",
+            arousal: "-1.0",
+            voice: "F1",
+            rate: "0.96",
+            pitch: "0",
+            speech_style: "exact numbers, short lines",
+            autonomy: "supervised-read-only",
+            schedule: "on-demand accounting and register work",
+        };
+    }
     if has(&["sentinel", "watch", "guard", "sentry"]) {
         return StarterProfile {
             personality: "vigilant, terse, alert-first; speaks up only on change",

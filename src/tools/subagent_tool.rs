@@ -336,7 +336,13 @@ pub(crate) fn is_finance_task(task: &str) -> bool {
 /// stored JSON lacks `local_only` must still never fall back to Gemini
 /// when the LAN backend is down.
 pub(crate) fn effective_local_only(spec: &SpawnSpec) -> bool {
-    spec.local_only || is_finance_task(&spec.task)
+    // Role pin: base accounting (Sergeant Ledger) is finance by
+    // definition, so dispatch pins local by role even when the task
+    // wording carries no finance keyword. Aliases resolve through
+    // the crew registry (accounting/bookkeeper/ledger -> base-accounting).
+    let accounting_role = crate::persona::resolve_role_stem(&spec.role_hint)
+        .is_some_and(|stem| stem == "base-accounting");
+    spec.local_only || accounting_role || is_finance_task(&spec.task)
 }
 fn prepare_backend(spec: &SpawnSpec) -> Result<LLMBackend, String> {
     let backend = match parse_backend(&spec.backend) {
@@ -1201,6 +1207,22 @@ mod tests {
             local_only: false,
         };
         assert!(!effective_local_only(&plain));
+
+        // Role pin: Sergeant Ledger is finance by definition — pinned
+        // local by role/alias even with no finance keyword in the task
+        // and an explicit Gemini pick.
+        for hint in ["Sergeant Ledger", "accounting", "bookkeeper", "ledger"] {
+            let ledger = SpawnSpec {
+                task: "tidy the rows".to_string(),
+                backend: "gemini".to_string(),
+                role_hint: hint.to_string(),
+                timeout_secs: 30,
+                max_tool_rounds: None,
+                local_only: false,
+            };
+            assert!(effective_local_only(&ledger), "role pin: {hint}");
+            assert_eq!(prepare_backend(&ledger).unwrap(), LLMBackend::LanOllama);
+        }
     }
 
     #[test]
