@@ -5304,7 +5304,7 @@ mod tests {
     #[test]
     fn roster_merges_persona_and_registry_only_agents() {
         let persona = vec![(
-            "loop-worker".to_string(),
+            "gmail-monitor".to_string(),
             "Sergeant Trace".to_string(),
             "".to_string(),
         )];
@@ -5312,7 +5312,7 @@ mod tests {
             json!({"role_hint":"quartermaster","status":"done","task_summary":"Check the Gmail inbox","started_at_ms":10}),
             json!({"role_hint":"quartermaster","status":"working","task_summary":"Check the Gmail inbox again","started_at_ms":20}),
             json!({"role_hint":"builder","status":"done","task_summary":"build it","started_at_ms":5}),
-            json!({"role_hint":"loop-worker","status":"done","task_summary":"trace","started_at_ms":7}),
+            json!({"role_hint":"gmail-monitor","status":"done","task_summary":"trace","started_at_ms":7}),
         ];
         let roster = merge_agent_roster(&persona, &subs);
         assert_eq!(roster.len(), 3);
@@ -5325,7 +5325,10 @@ mod tests {
         assert_eq!(q["has_persona"], false);
         assert_eq!(q["history_count"], 2);
         assert_eq!(q["last_task"], "Check the Gmail inbox again");
-        let t = roster.iter().find(|a| a["role"] == "loop-worker").unwrap();
+        let t = roster
+            .iter()
+            .find(|a| a["role"] == "gmail-monitor")
+            .unwrap();
         assert_eq!(t["name"], "Sergeant Trace");
         assert_eq!(t["has_persona"], true);
         assert_eq!(roster[0]["role"], "quartermaster"); // working first
@@ -5419,8 +5422,8 @@ mod tests {
                 "".to_string(),
             ),
             (
-                "loop-worker".to_string(),
-                "Loop Worker".to_string(),
+                "gmail-monitor".to_string(),
+                "Sergeant Trace".to_string(),
                 "".to_string(),
             ),
             (
@@ -5445,8 +5448,8 @@ mod tests {
         assert_eq!(by_role("chat-task-read")["last_task"], "read task");
         assert_eq!(by_role("loop-drafter")["name"], "Private Lance");
         assert_eq!(by_role("loop-drafter")["history_count"], 1);
-        assert_eq!(by_role("loop-worker")["name"], "Sergeant Trace");
-        assert_eq!(by_role("loop-worker")["status"], "working");
+        assert_eq!(by_role("gmail-monitor")["name"], "Sergeant Trace");
+        assert_eq!(by_role("gmail-monitor")["status"], "working");
         assert_eq!(by_role("sentinel")["name"], "Sentinel");
         assert_eq!(by_role("sentinel")["history_count"], 2);
         assert_eq!(by_role("sentinel")["last_task"], "sentinel watch");
@@ -5458,7 +5461,7 @@ mod tests {
             "corporal-radar",
             "sentinel",
             "loop-drafter",
-            "loop-worker",
+            "gmail-monitor",
         ] {
             assert_eq!(
                 by_role(role)["specialty"],

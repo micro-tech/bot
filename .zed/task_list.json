@@ -12251,19 +12251,21 @@
                 {"id": "477.4", "status": "pending", "title": "Live drill (Johns step): install, toggle on, hear crew"}
           ]
     }
+
     ,{
-          "id": 478,
-          "title": "Fix CI flake: subagent registry test race",
-          "description": "Surveyor 2026-12-24: ubuntu CI flake, global subagent_registry reset by parallel tests in other modules cleared rows mid-assert.",
-          "status": "done",
+          "id": 479,
+          "title": "Sergeant Rosey base accounting agent, roster audit",
+          "description": "John 2026-12-24: Rook made accounting agent in chat but nothing persisted (grep accounting empty on R630). Build persona properly, finance local-only pinned never cloud, check rest of roster.",
+          "status": "in_progress",
           "dependencies": [],
           "priority": "high",
-          "details": "One shared registry test lock; test_env_lock takes it too; web tests hold it directly. Targeted parallel x20 green.",
-          "testStrategy": "Targeted agent_status/agents_status/subagent_registry/self_improve x20, full lib/bin, fmt, clippy, validator.",
+          "details": "Branch ranger-accounting-agent. Shipped seed base-accounting, crew registry aliases, dispatch role pin, input-history @Rosey seed. Rosey one-time csv move to Filing Cabinet dry-run manifest/dedupe (plan_csv_migration). Trace reassigned self-improve to Gmail spam monitor report-only (gmail-monitor persona, no removal/archive/delete); loop-worker internal only, Lance owns self-improve. Live drill pending install.",
+          "testStrategy": "persona + subagent_tool targeted tests, node input-history, fmt, clippy, validator, bins.",
           "subtasks": [
-                {"id": "478.1", "status": "done", "title": "Error checking: audit every reset/register/snapshot test across registry cpu web dispatch"},
-                {"id": "478.2", "status": "done", "title": "Cargo test coverage: targeted parallel x20 plus full lib and bin suites"},
-                {"id": "478.3", "status": "done", "title": "Documentation: CHANGELOG entry and lock-ordering comment"}
+                {"id": "479.1", "status": "done", "title": "Error checking: role pin overrides explicit Gemini, aliases resolve canonical"},
+                {"id": "479.2", "status": "done", "title": "Cargo test coverage: targeted persona/dispatch tests plus node seed test"},
+                {"id": "479.3", "status": "done", "title": "Documentation: CHANGELOG entry and roster audit list"},
+                {"id": "479.4", "status": "pending", "title": "Live drill (Johns step): install, roster shows Rosey, spawn accounting task local"}
           ]
     }
   ]

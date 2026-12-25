@@ -511,7 +511,7 @@ mod tests {
         for (hint, want) in [
             ("Corporal Vera", "chat-task-read"),
             ("Private Lance", "loop-drafter"),
-            ("Sergeant Trace", "loop-worker"),
+            ("Sergeant Trace", "gmail-monitor"),
             ("Intelligence Specialist", "sentinel"),
             ("intelligence", "sentinel"),
             ("security watch", "sentinel"),
