@@ -1,0 +1,24 @@
+// Mess-hall pop-up tests. Run: node src/io/web_server/static/messhall-popup.test.js
+"use strict";
+const fs = require("fs"), path = require("path"), assert = require("assert");
+const html = fs.readFileSync(path.join(__dirname, "index.html"), "utf8");
+const m = html.match(/\/\/ ==== VOICE-275-PURE-START ====([\s\S]*?)\/\/ ==== VOICE-275-PURE-END ====/);
+assert.ok(m, "pure block not found");
+const { messHallFontClamp } = new Function(m[1] + "\nreturn { messHallFontClamp };")();
+assert.strictEqual(messHallFontClamp(null), 18);
+assert.strictEqual(messHallFontClamp("junk"), 18);
+assert.strictEqual(messHallFontClamp(10), 14);
+assert.strictEqual(messHallFontClamp(20), 20);
+assert.strictEqual(messHallFontClamp(99), 28);
+assert.ok(html.includes('id="mess-hall-backdrop"'), "popup backdrop");
+assert.ok(html.includes('class="mess-hall-modal"'), "popup modal");
+assert.ok(html.includes("width: min(1100px, 96vw)"), "roomy width");
+assert.ok(html.includes("font-size: 18px"), "big default font");
+assert.ok(html.includes("helix_messhall_font"), "font saved");
+assert.ok(html.includes("mess-hall-font-up") && html.includes("mess-hall-font-down"), "A-/A+ controls");
+assert.ok((html.match(/class="mess-hall-speak-btn"/g) || []).length === 2, "speak toggle sidebar + popup");
+assert.ok(html.includes("helix_messhall_speak"), "speak setting preserved");
+assert.ok(html.includes("e.key === 'Escape'"), "escape closes");
+assert.ok(!html.includes('id="mess-hall" hidden'), "cramped inline panel gone");
+assert.ok(html.indexOf('id="mess-hall-backdrop"') < html.indexOf("<script>"), "modal before script binds listeners");
+console.log("ok - messhall popup 16 checks");
