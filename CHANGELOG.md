@@ -5,6 +5,9 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
+### Fixed (task 478)
+- CI flake: registry-touching tests across registry/cpu/web modules now serialize on one shared test lock (test_env_lock takes it too); parallel resets can no longer clear another test row mid-assert.
+
 ### Added (task 477)
 - Mess-hall speak-aloud: 🔊/🔇 button by Mess hall, saved in localStorage, polls even with panel closed when on, new posts only (no history replay) read in each agent voice via serial speech queue.
 

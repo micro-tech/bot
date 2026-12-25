@@ -823,6 +823,11 @@ static TEST_LOCK: OnceLock<std::sync::Mutex<()>> = OnceLock::new();
 #[cfg(test)]
 pub struct TestEnvGuard {
     _guard: std::sync::MutexGuard<'static, ()>,
+    // Dispatch under this lock registers rows in the process-global
+    // subagent registry, so env-locked tests must also serialize
+    // against registry/web/cpu tests that reset or assert on it
+    // (CI flake 2026-12-24). Order is always env, then registry.
+    _registry_guard: crate::agents::subagent_registry::RegistryTestGuard,
 }
 
 #[cfg(test)]
@@ -832,6 +837,7 @@ pub fn test_env_lock() -> TestEnvGuard {
             .get_or_init(|| std::sync::Mutex::new(()))
             .lock()
             .unwrap_or_else(|e| e.into_inner()),
+        _registry_guard: crate::agents::subagent_registry::test_lock(),
     }
 }
 

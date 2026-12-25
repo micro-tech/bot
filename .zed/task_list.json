@@ -12251,5 +12251,20 @@
                 {"id": "477.4", "status": "pending", "title": "Live drill (Johns step): install, toggle on, hear crew"}
           ]
     }
+    ,{
+          "id": 478,
+          "title": "Fix CI flake: subagent registry test race",
+          "description": "Surveyor 2026-12-24: ubuntu CI flake, global subagent_registry reset by parallel tests in other modules cleared rows mid-assert.",
+          "status": "done",
+          "dependencies": [],
+          "priority": "high",
+          "details": "One shared registry test lock; test_env_lock takes it too; web tests hold it directly. Targeted parallel x20 green.",
+          "testStrategy": "Targeted agent_status/agents_status/subagent_registry/self_improve x20, full lib/bin, fmt, clippy, validator.",
+          "subtasks": [
+                {"id": "478.1", "status": "done", "title": "Error checking: audit every reset/register/snapshot test across registry cpu web dispatch"},
+                {"id": "478.2", "status": "done", "title": "Cargo test coverage: targeted parallel x20 plus full lib and bin suites"},
+                {"id": "478.3", "status": "done", "title": "Documentation: CHANGELOG entry and lock-ordering comment"}
+          ]
+    }
   ]
 }
