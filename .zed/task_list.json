@@ -12268,5 +12268,22 @@
                 {"id": "479.4", "status": "pending", "title": "Live drill (Johns step): install, roster shows Rosey, spawn accounting task local"}
           ]
     }
+
+    ,{
+          "id": 480,
+          "title": "Mess hall pop-up window bigger font",
+          "description": "John 2026-12-25: messhall little sidebar window hard to read, not enough room, wants pop-up/tab and bigger font.",
+          "status": "in_progress",
+          "dependencies": [],
+          "priority": "medium",
+          "details": "Branch sapper-messhall-popup. Inline .85em/300px panel replaced with 1100px/88vh modal, 18px default, A-/A+ 14-28px saved localStorage, speak toggle preserved sidebar+popup synced, Esc/backdrop/close, scroll preserved when reading up. Live drill pending install.",
+          "testStrategy": "node messhall-popup + messhall-speak tests, fmt, clippy, validator, bins.",
+          "subtasks": [
+                {"id": "480.1", "status": "done", "title": "Error checking: font clamp bounds, modal before script, speak toggle synced"},
+                {"id": "480.2", "status": "done", "title": "Cargo test coverage: node popup tests plus validator and bins"},
+                {"id": "480.3", "status": "done", "title": "Documentation: CHANGELOG entry"},
+                {"id": "480.4", "status": "pending", "title": "Live drill (Johns step): install, open pop-up, A+ readable, speak toggle works"}
+          ]
+    }
   ]
 }
