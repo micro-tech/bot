@@ -97,6 +97,19 @@ pub const DISPATCH_CHUNK_BYTES: usize = 7500;
 /// Expected sender of a reply in the results room (hub stamps the
 /// sender from the token name).
 pub const REPLY_SENDER: &str = "cobble-jr";
+/// Reply-watchdog ack deadline (task 481): no reply within this window
+/// after a dispatch (or the one resend) triggers the next watchdog
+/// step. Overridable for drills via HELIX_COBBLEJR_ACK_SECS.
+pub const ACK_DEADLINE_MS: u64 = 30 * 60 * 1000;
+
+pub fn ack_deadline_ms() -> u64 {
+    std::env::var("HELIX_COBBLEJR_ACK_SECS")
+        .ok()
+        .and_then(|v| v.parse::<u64>().ok())
+        .filter(|v| *v > 0)
+        .map(|v| v * 1000)
+        .unwrap_or(ACK_DEADLINE_MS)
+}
 
 // ── Correlation tag ────────────────────────────────────────────────────────
 
@@ -252,6 +265,21 @@ pub struct OutstandingTask {
     pub dispatched_at_ms: u64,
     pub dispatched: bool,
     pub noted_stale: bool,
+    /// Full prompt, kept so the watchdog can resend the exact dispatch
+    /// (same task id) if no reply arrives by the ack deadline.
+    #[serde(default)]
+    pub prompt: String,
+    /// Last time the dispatch was (re)sent; the ack deadline runs from
+    /// here. 0 on pre-watchdog records = use dispatched_at_ms.
+    #[serde(default)]
+    pub last_sent_at_ms: u64,
+    /// Watchdog resends so far. Hard cap 1: resend once, then
+    /// troubleshoot and report — never spam the hub, never fall back.
+    #[serde(default)]
+    pub resends: u32,
+    /// Troubleshoot report already sent for this task (once only).
+    #[serde(default)]
+    pub troubleshoot_noted: bool,
 }
 
 /// How a store load went. Missing and corrupt are distinguished for
@@ -367,6 +395,59 @@ impl OutstandingStore {
         }
     }
 
+    /// Watchdog step 1: dispatched, never resent, ack deadline passed
+    /// with no reply. Returns (task_id, prompt) to resend once with the
+    /// SAME id so a late original reply still matches and duplicate
+    /// work is recognisable by id.
+    pub fn watchdog_resend_due(&self, now_ms: u64) -> Vec<(u64, String)> {
+        let mut due: Vec<(u64, String)> = self
+            .tasks
+            .values()
+            .filter(|t| {
+                t.dispatched
+                    && t.resends == 0
+                    && !t.prompt.is_empty()
+                    && now_ms.saturating_sub(t.last_sent_at_ms.max(t.dispatched_at_ms))
+                        >= ack_deadline_ms()
+            })
+            .map(|t| (t.task_id, t.prompt.clone()))
+            .collect();
+        due.sort_unstable();
+        due
+    }
+
+    pub fn mark_resent(&mut self, task_id: u64, now_ms: u64) {
+        if let Some(t) = self.tasks.get_mut(&task_id) {
+            t.resends += 1;
+            t.last_sent_at_ms = now_ms;
+        }
+    }
+
+    /// Watchdog step 2: resent once, another ack deadline passed, still
+    /// no reply, no troubleshoot report yet.
+    pub fn watchdog_troubleshoot_due(&self, now_ms: u64) -> Vec<u64> {
+        let mut ids: Vec<u64> = self
+            .tasks
+            .values()
+            .filter(|t| {
+                t.dispatched
+                    && t.resends >= 1
+                    && !t.troubleshoot_noted
+                    && now_ms.saturating_sub(t.last_sent_at_ms.max(t.dispatched_at_ms))
+                        >= ack_deadline_ms()
+            })
+            .map(|t| t.task_id)
+            .collect();
+        ids.sort_unstable();
+        ids
+    }
+
+    pub fn mark_troubleshoot_noted(&mut self, task_id: u64) {
+        if let Some(t) = self.tasks.get_mut(&task_id) {
+            t.troubleshoot_noted = true;
+        }
+    }
+
     pub fn last_seen_id(&self) -> i64 {
         self.last_seen_id
     }
@@ -398,6 +479,10 @@ pub fn handle_dispatch(
             dispatched_at_ms: crate::utils::now_ms(),
             dispatched: false,
             noted_stale: false,
+            prompt: prompt.to_string(),
+            last_sent_at_ms: crate::utils::now_ms(),
+            resends: 0,
+            troubleshoot_noted: false,
         });
         let _ = guard.save();
     }
@@ -421,6 +506,62 @@ pub fn handle_dispatch(
         let _ = guard.save();
     }
     publish_llm_response(bus, "cobblejr", task_id, &text);
+}
+
+static SHARED_STORE: std::sync::OnceLock<Arc<Mutex<OutstandingStore>>> = std::sync::OnceLock::new();
+
+/// Main registers the one outstanding store here so spawn_subagent
+/// (Major Cobble jr, task 481) dispatches into the same store the
+/// return watcher and reply watchdog already sweep.
+pub fn set_shared_store(store: Arc<Mutex<OutstandingStore>>) {
+    let _ = SHARED_STORE.set(store);
+}
+
+/// Dispatch a Major Cobble jr buildout order over the hub: record it
+/// outstanding (watchdog armed), post it, mark dispatched. Blocking —
+/// call from spawn_blocking. Cobble-jr ONLY: any failure is returned
+/// loudly with the task id; there is no fallback backend.
+pub fn dispatch_major(task_id: u64, prompt: &str) -> Result<(), CobbleJrError> {
+    let Some(store) = SHARED_STORE.get() else {
+        return Err(CobbleJrError::ChatToolsUnavailable { task_id });
+    };
+    let framed = format!(
+        "Major Cobble jr (Army Corps of Engineers) buildout order. Everything buildout runs through Cobble jr: do this build, verify with tests/evidence, report back with the PR link and drill owed.\n\n{prompt}"
+    );
+    {
+        let mut guard = store.lock().unwrap_or_else(|e| e.into_inner());
+        guard.record(OutstandingTask {
+            task_id,
+            prompt_preview: prompt.chars().take(200).collect(),
+            dispatched_at_ms: crate::utils::now_ms(),
+            dispatched: false,
+            noted_stale: false,
+            prompt: framed.clone(),
+            last_sent_at_ms: crate::utils::now_ms(),
+            resends: 0,
+            troubleshoot_noted: false,
+        });
+        let _ = guard.save();
+    }
+    let outcome = dispatch_task(task_id, &framed);
+    let mut guard = store.lock().unwrap_or_else(|e| e.into_inner());
+    if outcome.is_ok() {
+        guard.mark_dispatched(task_id);
+    } else {
+        guard.remove(task_id);
+    }
+    let _ = guard.save();
+    outcome
+}
+
+/// Hub health for the watchdog troubleshoot report: Some(true/false)
+/// when the probe tool exists, None when chat-mcp offers no probe.
+pub fn hub_health() -> Option<bool> {
+    let health = resolve_health_tool()?;
+    match crate::mcp_client::try_execute(&health, &serde_json::json!({})) {
+        None => Some(false),
+        Some(out) => Some(!crate::chat_command::reply::is_send_error(&out)),
+    }
 }
 
 /// Publish an `llm_response` to the `cpu` topic; the CPU-Forwarder
@@ -578,6 +719,61 @@ pub fn run_watcher_iteration(
             log::info!("cobble-jr watcher: delivered answer for task {task_id}");
         }
     }
+    // Reply watchdog (task 481), step 2 first (a task cannot be both):
+    // resent once + another silent ack deadline -> troubleshoot report.
+    // The task stays outstanding; nothing fails, nothing falls back.
+    for task_id in guard.watchdog_troubleshoot_due(now_ms) {
+        let health = match hub_health() {
+            Some(true) => "hub health probe OK (dispatch path alive; reply side is the suspect)",
+            Some(false) => "hub health probe FAILED (hub or chat-mcp unreachable)",
+            None => "no hub health probe offered by chat-mcp",
+        };
+        publish_llm_response(
+            bus,
+            "cobblejr",
+            task_id,
+            &format!(
+                "cobble-jr task {task_id}: reply watchdog — no reply after the original dispatch and one resend (same task id). Troubleshoot: {health}; results room {RESULTS_ROOM} watcher is polling; task stays outstanding, NOT failed and NOT rerouted to another backend. Check the hub {DISPATCH_ROOM} room for the tagged post and whether Cobble jr picked it up."
+            ),
+        );
+        guard.mark_troubleshoot_noted(task_id);
+        log::warn!("cobble-jr watchdog: troubleshoot report sent for task {task_id} ({health})");
+    }
+    let _ = guard.save();
+    // Step 1: ack deadline passed, never resent -> resend ONCE, same
+    // task id, exact prompt. Blocking MCP send; drop the lock first.
+    let resend_due = guard.watchdog_resend_due(now_ms);
+    drop(guard);
+    for (task_id, prompt) in resend_due {
+        let body = format!(
+            "WATCHDOG RESEND of cobble-jr task {task_id} — same task id, idempotent: if the original is already being worked, do not start duplicate work; just reply with the tag when done.\n\n{prompt}"
+        );
+        match dispatch_task(task_id, &body) {
+            Ok(()) => {
+                let mut guard = store.lock().unwrap_or_else(|e| e.into_inner());
+                guard.mark_resent(task_id, now_ms);
+                let _ = guard.save();
+                publish_llm_response(
+                    bus,
+                    "cobblejr",
+                    task_id,
+                    &format!(
+                        "cobble-jr task {task_id}: reply watchdog — no reply by the ack deadline, resent once with the same task id. Still awaiting; no fallback backend used."
+                    ),
+                );
+                log::warn!("cobble-jr watchdog: resent task {task_id} once (same id)");
+            }
+            Err(e) => {
+                // Resend itself failed: count it so we do not loop, and
+                // let step 2 troubleshoot on the next deadline.
+                let mut guard = store.lock().unwrap_or_else(|e| e.into_inner());
+                guard.mark_resent(task_id, now_ms);
+                let _ = guard.save();
+                log::error!("cobble-jr watchdog: resend of task {task_id} failed: {e}");
+            }
+        }
+    }
+    let mut guard = store.lock().unwrap_or_else(|e| e.into_inner());
     for task_id in guard.stale_unnoted(now_ms) {
         publish_llm_response(
             bus,
@@ -614,6 +810,10 @@ mod tests {
             dispatched_at_ms: 1_000,
             dispatched: true,
             noted_stale: false,
+            prompt: "do the build".to_string(),
+            last_sent_at_ms: 1_000,
+            resends: 0,
+            troubleshoot_noted: false,
         }
     }
 
@@ -739,6 +939,54 @@ mod tests {
         pending.dispatched = false;
         store.record(pending);
         assert!(store.stale_unnoted(1_000 + 48 * 60 * 60 * 1000).is_empty());
+    }
+
+    #[test]
+    fn watchdog_resends_once_then_troubleshoots() {
+        let mut store = test_store();
+        store.record(outstanding(42));
+        let t0 = 1_000;
+        // Before the ack deadline: quiet.
+        assert!(
+            store
+                .watchdog_resend_due(t0 + ACK_DEADLINE_MS - 1)
+                .is_empty()
+        );
+        // At the deadline: resend due, same id, exact prompt.
+        assert_eq!(
+            store.watchdog_resend_due(t0 + ACK_DEADLINE_MS),
+            vec![(42, "do the build".to_string())]
+        );
+        store.mark_resent(42, t0 + ACK_DEADLINE_MS);
+        // Never a second resend.
+        assert!(
+            store
+                .watchdog_resend_due(t0 + 10 * ACK_DEADLINE_MS)
+                .is_empty()
+        );
+        // Troubleshoot only after another silent deadline, once.
+        assert!(
+            store
+                .watchdog_troubleshoot_due(t0 + 2 * ACK_DEADLINE_MS - 1)
+                .is_empty()
+        );
+        assert_eq!(
+            store.watchdog_troubleshoot_due(t0 + 2 * ACK_DEADLINE_MS),
+            vec![42]
+        );
+        store.mark_troubleshoot_noted(42);
+        assert!(
+            store
+                .watchdog_troubleshoot_due(t0 + 10 * ACK_DEADLINE_MS)
+                .is_empty()
+        );
+        // Answered tasks leave the watchdog entirely.
+        store.mark_answered(42);
+        assert!(
+            store
+                .watchdog_resend_due(t0 + 10 * ACK_DEADLINE_MS)
+                .is_empty()
+        );
     }
 
     #[test]

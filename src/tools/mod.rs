@@ -690,7 +690,7 @@ fn static_tool_definitions() -> &'static Vec<Value> {
                             },
                             "backend": {
                                 "type": "string",
-                                "description": "Which backend runs the sub-agent: local_ollama (fast, free), lan_ollama, gemini (strong, costs API budget), grok (not wired yet), or auto to let the router decide from the task. Default: auto."
+                                "description": "Which backend runs the sub-agent: local_ollama (fast, free), lan_ollama, gemini (strong, costs API budget), grok (not wired yet), or auto to let the router decide from the task. Default: auto. Per-agent persona backend pins apply on auto; Major Cobble jr / buildout orders always dispatch cobble-jr only, no fallback."
                             },
                             "role_hint": {
                                 "type": "string",

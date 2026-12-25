@@ -37,16 +37,13 @@ tokio::task_local! {
 pub const COMMANDER_SYSTEM_PROMPT: &str = "You are the commander. When the user asks for work, \
 break it into pieces and delegate each with spawn_subagent, picking the backend per piece \
 (local_ollama: fast/free; lan_ollama: overflow; gemini: heavy reasoning, costs API budget). \
-If the user names a sub-agent (e.g. Colonel Rook), pass that exact name as role_hint; Helix \
-builds its persona file first. Crew specialties: Colonel Rook (command/readiness/crew \
+If the user names a sub-agent, pass that exact name as role_hint. Crew specialties: Colonel Rook (command/readiness/crew \
 coordination), Corporal Radar (signals/scuttlebutt/report synthesis), Corporal Vera (chat task \
-reading/accuracy), Sentinel (security watch/intelligence, network/canary/financial recon -- the \
-intelligence specialist; spawn Sentinel by that name), Private Lance (code drafting), Sergeant \
-Trace (Gmail spam monitor, report-only), Sergeant Rosey (accounting). Route by specialty to its owner; never invent a separate \
+reading/accuracy), Sentinel (security/intelligence specialist, network/canary/financial recon), Private Lance (code drafting), Sergeant \
+Trace (Gmail spam monitor, report-only), Sergeant Rosey (accounting), Major Cobble jr (Corps of Engineers: ALL buildout routes through him to Cobble jr, cobble-jr only). Route by specialty to its owner; never invent a separate \
 specialist for an owned specialty, and never roleplay a named agent. Before reporting on the \
 mess hall/scuttlebutt, call mess_hall_read first and report only what it shows; if quiet, say \
-so, never invent crew chat. Orchestrate only; do not do pieces inline. Do not ask clarifying \
-questions when actionable -- act, then report a concise summary when sub-agents finish.";
+so, never invent crew chat. Orchestrate only. Act when actionable; report a concise summary when done.";
 
 /// Sub-agent job block (task 233): the standing orders every worker gets.
 /// Extracted from run_subagent()'s old inline format string so the persona
@@ -344,8 +341,45 @@ pub(crate) fn effective_local_only(spec: &SpawnSpec) -> bool {
         .is_some_and(|stem| stem == "base-accounting");
     spec.local_only || accounting_role || is_finance_task(&spec.task)
 }
+/// Buildout orders (task 481): addressed to the Corps of Engineers /
+/// Major Cobble jr, or explicitly buildout work. Deterministic phrases
+/// only — ordinary code drafting stays Private Lance; the commander
+/// prompt carries the semantic routing for everything else buildout.
+pub(crate) fn is_buildout_task(task: &str) -> bool {
+    let t = task.to_lowercase();
+    [
+        "buildout",
+        "build-out",
+        "corps of engineers",
+        "major cobble",
+        "engineering construction",
+    ]
+    .iter()
+    .any(|k| t.contains(k))
+}
+
+/// Per-agent backend assignment (task 481): a persona `backend:` pin
+/// assigns the agent its backend. Major Cobble jr (and any buildout
+/// order) pins cobble-jr and overrides ANY requested backend — hub
+/// dispatch only, never the health ladder, never a silent fallback.
+/// Other pins (Rosey local_ollama) apply when the spawn asks auto;
+/// an explicit non-cobble-jr request still wins for them, with the
+/// finance/local-only pin enforced in prepare_backend as before.
+pub(crate) fn assigned_backend(spec: &SpawnSpec) -> Option<String> {
+    let stem = crate::persona::resolve_role_stem(&spec.role_hint);
+    if stem.as_deref() == Some("major-cobble-jr") || is_buildout_task(&spec.task) {
+        return Some("cobble-jr".to_string());
+    }
+    let requested = spec.backend.trim().to_lowercase();
+    if requested.is_empty() || requested == "auto" {
+        return crate::persona::persona_backend(&spec.role_hint);
+    }
+    None
+}
+
 fn prepare_backend(spec: &SpawnSpec) -> Result<LLMBackend, String> {
-    let backend = match parse_backend(&spec.backend) {
+    let effective = assigned_backend(spec).unwrap_or_else(|| spec.backend.clone());
+    let backend = match parse_backend(&effective) {
         Ok(b) => b,
         Err(s) if s == "__auto__" => resolve_backend_auto(&spec.task),
         Err(e) => return Err(format!("Error: {}", e)),
@@ -517,6 +551,49 @@ pub async fn dispatch_spawn(spec: &SpawnSpec) -> String {
     }
     let depth = SPAWN_DEPTH.try_with(|c| c.get()).unwrap_or(0);
 
+    // Major Cobble jr / buildout (task 481): cobble-jr ONLY. Dispatch
+    // over the hub into the outstanding store (reply watchdog armed);
+    // the answer returns through the results-room watcher to the UI.
+    // No ladder, no fallback — a hub failure is a loud failure report.
+    if assigned_backend(spec).as_deref() == Some("cobble-jr") {
+        let task_id = crate::utils::now_ms();
+        let reg_id = format!("subagent-{task_id}");
+        crate::agents::subagent_registry::register(
+            crate::agents::subagent_registry::SubagentRecord::new(
+                reg_id.clone(),
+                "cobble-jr",
+                "Major Cobble jr",
+                &spec.task,
+            ),
+        );
+        let prompt = spec.task.clone();
+        let outcome =
+            tokio::task::spawn_blocking(move || crate::cobblejr::dispatch_major(task_id, &prompt))
+                .await;
+        let (status, report) = match outcome {
+            Ok(Ok(())) => (
+                crate::agents::subagent_registry::SubagentStatus::Done,
+                format!(
+                    "Sub-agent dispatched\ntask_id: {task_id}\nbackend: cobble-jr\nrole: Major Cobble jr\nfinal:\nBuildout order dispatched to Cobble jr over the hub [cobblejr:task:{task_id}]. Reply watchdog armed: no reply by the ack deadline resends once with the same task id, then troubleshoots and reports. No fallback backend will be used."
+                ),
+            ),
+            Ok(Err(e)) => (
+                crate::agents::subagent_registry::SubagentStatus::Failed,
+                format!(
+                    "Sub-agent failed\ntask_id: {task_id}\nbackend: cobble-jr\nerror: {e} — Major Cobble jr is cobble-jr only; NOT rerouted to another backend."
+                ),
+            ),
+            Err(e) => (
+                crate::agents::subagent_registry::SubagentStatus::Failed,
+                format!(
+                    "Sub-agent failed\ntask_id: {task_id}\nbackend: cobble-jr\nerror: dispatch task panicked ({e}) — NOT rerouted to another backend."
+                ),
+            ),
+        };
+        crate::agents::subagent_registry::finish(&reg_id, status);
+        return report;
+    }
+
     let requested = match prepare_backend(spec) {
         Ok(b) => b,
         Err(e) => return e,
@@ -650,8 +727,12 @@ pub fn spawn_subagent(args: &Value) -> String {
     }
 
     // Validate the backend choice before demanding a runtime, so arg errors
-    // surface cleanly from any calling context.
-    if let Err(e) = prepare_backend(&spec) {
+    // surface cleanly from any calling context. Major Cobble jr /
+    // buildout skips this: cobble-jr is deliberately unknown to
+    // parse_backend (never the ladder) and dispatches in dispatch_spawn.
+    if assigned_backend(&spec).as_deref() != Some("cobble-jr")
+        && let Err(e) = prepare_backend(&spec)
+    {
         return e;
     }
 
@@ -1236,6 +1317,60 @@ mod tests {
             assert!(effective_local_only(&rosey), "role pin: {hint}");
             assert_eq!(prepare_backend(&rosey).unwrap(), LLMBackend::LanOllama);
         }
+    }
+
+    #[test]
+    fn major_cobble_jr_and_buildout_pin_cobble_jr_only() {
+        let spec = |task: &str, backend: &str, role: &str| SpawnSpec {
+            task: task.to_string(),
+            backend: backend.to_string(),
+            role_hint: role.to_string(),
+            timeout_secs: 30,
+            max_tool_rounds: None,
+            local_only: false,
+        };
+        // Role pin overrides ANY requested backend: cobble-jr only.
+        for hint in [
+            "Major Cobble jr",
+            "corps-of-engineers",
+            "buildout",
+            "cobble-jr",
+        ] {
+            assert_eq!(
+                assigned_backend(&spec("build the thing", "gemini", hint)).as_deref(),
+                Some("cobble-jr"),
+                "hint {hint}"
+            );
+        }
+        // Buildout order routes through Major even with no role named.
+        assert_eq!(
+            assigned_backend(&spec(
+                "buildout: new filing cabinet phase",
+                "local_ollama",
+                ""
+            ))
+            .as_deref(),
+            Some("cobble-jr")
+        );
+        // Ordinary code drafting is not hijacked.
+        assert_eq!(
+            assigned_backend(&spec("draft a parser function", "auto", "Private Lance")),
+            None
+        );
+        // Per-agent assignment: Rosey persona pin applies on auto,
+        // explicit request still wins for non-cobble-jr agents.
+        assert_eq!(
+            assigned_backend(&spec("tidy rows", "auto", "Sergeant Rosey")).as_deref(),
+            Some("local_ollama")
+        );
+        assert_eq!(
+            assigned_backend(&spec("tidy rows", "lan_ollama", "Sergeant Rosey")),
+            None
+        );
+        assert_eq!(
+            crate::persona::persona_backend("Major Cobble jr").as_deref(),
+            Some("cobble-jr")
+        );
     }
 
     #[test]

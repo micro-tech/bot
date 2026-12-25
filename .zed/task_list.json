@@ -12285,5 +12285,22 @@
                 {"id": "480.4", "status": "pending", "title": "Live drill (Johns step): install, open pop-up, A+ readable, speak toggle works"}
           ]
     }
+  
+    ,{
+          "id": 481,
+          "title": "Major Cobble jr Corps of Engineers cobble-jr only plus reply watchdog",
+          "description": "John 2026-12-25: Major Cobble jr is in the Army Corps of Engineers, everything buildout runs through Cobble jr; add someone to check for reply, resend or troubleshoot if nothing came back.",
+          "status": "in_progress",
+          "dependencies": [],
+          "priority": "high",
+          "details": "Branch ranger-major-cobble-jr. Persona backend pin per agent (persona_backend); Major/buildout orders dispatch hub cobble-jr only overriding any requested backend, no ladder no fallback; reply watchdog ack deadline 30m resend once same task id then troubleshoot report, task stays outstanding.",
+          "testStrategy": "cargo test assigned_backend watchdog persona, fmt, clippy all-targets, validator, bins.",
+          "subtasks": [
+                {"id": "481.1", "status": "done", "title": "Error checking: hub failure loud with task id, no fallback, resend cap one"},
+                {"id": "481.2", "status": "done", "title": "Cargo test coverage: pin, buildout routing, watchdog resend/troubleshoot tests"},
+                {"id": "481.3", "status": "done", "title": "Documentation: CHANGELOG entry and persona orders"},
+                {"id": "481.4", "status": "pending", "title": "Live drill (Johns step): install, spawn Major Cobble jr buildout, reply returns; watchdog drill with short ack env"}
+          ]
+    }
   ]
 }
