@@ -12254,18 +12254,18 @@
 
     ,{
           "id": 479,
-          "title": "Sergeant Ledger base accounting agent, roster audit",
+          "title": "Sergeant Rosey base accounting agent, roster audit",
           "description": "John 2026-12-24: Rook made accounting agent in chat but nothing persisted (grep accounting empty on R630). Build persona properly, finance local-only pinned never cloud, check rest of roster.",
           "status": "in_progress",
           "dependencies": [],
           "priority": "high",
-          "details": "Branch ranger-accounting-agent. Shipped seed base-accounting, crew registry aliases, dispatch role pin, input-history @Ledger seed. Live drill pending install.",
+          "details": "Branch ranger-accounting-agent. Shipped seed base-accounting, crew registry aliases, dispatch role pin, input-history @Rosey seed. Live drill pending install.",
           "testStrategy": "persona + subagent_tool targeted tests, node input-history, fmt, clippy, validator, bins.",
           "subtasks": [
                 {"id": "479.1", "status": "done", "title": "Error checking: role pin overrides explicit Gemini, aliases resolve canonical"},
                 {"id": "479.2", "status": "done", "title": "Cargo test coverage: targeted persona/dispatch tests plus node seed test"},
                 {"id": "479.3", "status": "done", "title": "Documentation: CHANGELOG entry and roster audit list"},
-                {"id": "479.4", "status": "pending", "title": "Live drill (Johns step): install, roster shows Ledger, spawn accounting task local"}
+                {"id": "479.4", "status": "pending", "title": "Live drill (Johns step): install, roster shows Rosey, spawn accounting task local"}
           ]
     }
   ]

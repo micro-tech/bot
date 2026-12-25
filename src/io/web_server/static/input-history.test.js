@@ -19,7 +19,7 @@ function check(name, fn) { fn(); n++; console.log("ok - " + name); }
 
 check("seeds are agent names in order", () => {
     assert.deepStrictEqual(api.CHAT_HISTORY_SEEDS, [
-        "@Rook", "@Vera", "@Radar", "@Trace", "@Lance", "@Sentinel", "@Ledger",
+        "@Rook", "@Vera", "@Radar", "@Trace", "@Lance", "@Sentinel", "@Rosey",
     ]);
 });
 check("add dedupes consecutive and caps at 100", () => {
@@ -43,7 +43,7 @@ check("up: seeds first, then newest to oldest; down restores draft", () => {
         seen.push(s.value);
     }
     assert.deepStrictEqual(seen, [
-        "@Rook", "@Vera", "@Radar", "@Trace", "@Lance", "@Sentinel", "@Ledger",
+        "@Rook", "@Vera", "@Radar", "@Trace", "@Lance", "@Sentinel", "@Rosey",
         "new cmd", "old cmd",
     ]);
     // Extra Up at oldest stays put.

@@ -154,9 +154,11 @@ pub const CREW_SPECIALTIES: &[CrewSpecialty] = &[
     },
     CrewSpecialty {
         role: "base-accounting",
-        display_name: "Sergeant Ledger",
+        display_name: "Sergeant Rosey",
         specialty: "base accounting, bank register, checking register, receipts and balances",
         aliases: &[
+            "sergeant-rosey",
+            "rosey",
             "sergeant-ledger",
             "ledger",
             "accounting",
@@ -504,7 +506,7 @@ const SHIPPED_PERSONAS: &[(&str, &str)] = &[
     ),
 ];
 
-/// Seed shipped personas (Rook, Radar, Sentinel, Ledger) into the runtime agents dir,
+/// Seed shipped personas (Rook, Radar, Sentinel, Rosey) into the runtime agents dir,
 /// never overwriting, and migrate old default names on seeded copies
 /// (rename only exact old name/heading lines; user edits preserved).
 pub fn ensure_shipped_personas_in(dir: &Path) {
