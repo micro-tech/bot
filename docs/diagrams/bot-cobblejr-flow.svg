@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg viewBox="0 0 960 580" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="bot-cobblejr-flow-title bot-cobblejr-flow-desc" id="bot-cobblejr-flow-root">
         <title id="bot-cobblejr-flow-title">Helix — Cobble-jr backend flow</title>
-        <desc id="bot-cobblejr-flow-desc">Data-flow detail of the Helix Cobble-jr backend: an explicit picker pick routes the chat request to bus topic cobblejr; the dispatch listener posts it to the hub general room with a correlation tag; Cobble jr does the work and replies in cobblejr-results with the same tag; the return watcher long-polls the results room and delivers matched answers to the UI; outstanding tasks and the poll cursor persist in cobblejr/outstanding.json.</desc>
+        <desc id="bot-cobblejr-flow-desc">Data-flow detail of the Helix Cobble-jr backend: an explicit picker pick routes the chat request to bus topic cobblejr; the dispatch listener posts it to the hub general room with a correlation tag; Cobble jr does the work and replies in cobblejr-results with the same tag; the return watcher long-polls the results room and delivers matched answers to the UI; outstanding tasks and the poll cursor persist in cobblejr/outstanding.json. Dec 25 follow-up (task 481, PR #178): Major Cobble jr, the Army Corps of Engineers buildout persona, is assigned cobble-jr only — persona backend: frontmatter is now machine-read (persona_backend in src/persona.rs, live file then shipped seed), and assigned_backend in the sub-agent tool pins Major and any buildout order to cobble-jr, overriding any requested backend; dispatch_major posts into the same shared outstanding store the return watcher sweeps (set_shared_store in main.rs), so the reply watchdog covers Major dispatches too. The watchdog is deterministic code in src/cobblejr.rs, not an agent: each outstanding record keeps the full prompt, last-sent time, resend count (hard cap 1), and a troubleshoot flag; no reply within the 30-minute ack deadline (HELIX_COBBLEJR_ACK_SECS overrides for drills) resends once with the same task id and posts a still-awaiting note, and another silent deadline posts one troubleshoot report with hub-health probe result — the task stays outstanding, is never auto-failed, and is never rerouted to another backend. Answered tasks leave the watchdog entirely.</desc>
         <defs>
       <style>@import url('https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&amp;family=Geist:wght@400;500;600&amp;family=Geist+Mono:wght@400;500;600&amp;family=Noto+Serif:ital@0;1&amp;family=Noto+Sans+KR:wght@400;500;600&amp;family=Noto+Serif+KR:wght@400&amp;family=Noto+Sans+TC:wght@400;500;600&amp;family=Noto+Serif+TC:wght@400&amp;display=swap');
       #bot-cobblejr-flow-root { --color-paper:   #f5f5f5;
@@ -93,7 +93,7 @@
         <rect x="48" y="68" width="32" height="12" rx="2" fill="none" stroke="#5a6580" stroke-width="0.8" stroke-opacity="0.40"/>
         <text x="64" y="77" fill="#5a6580" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">INPUT</text>
         <text x="130" y="92" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Web UI</text>
-        <text x="130" y="108" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">picker · cobble-jr last</text>
+        <text x="130" y="108" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">picker last · Major buildout</text>
         <text x="130" y="124" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">chat · llm = cobble-jr</text>
 
         <!-- Node: Helix core (focal) -->
@@ -112,7 +112,7 @@
         <text x="674" y="77" fill="#2d3142" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">DISPATCH</text>
         <text x="780" y="92" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Dispatch listener</text>
         <text x="780" y="108" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">src/cobblejr.rs · main.rs</text>
-        <text x="780" y="124" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">posts task · immediate UI ack</text>
+        <text x="780" y="124" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">posts task · watchdog armed</text>
 
         <!-- Node: Chat hub -->
         <rect x="640" y="200" width="280" height="72" rx="6" fill="#f5f5f5"/>
@@ -139,7 +139,7 @@
         <text x="364" y="337" fill="#4f5d75" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">STORE</text>
         <text x="460" y="352" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Outstanding store</text>
         <text x="460" y="368" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">cobblejr/outstanding.json</text>
-        <text x="460" y="384" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">2 h note · no auto-fail</text>
+        <text x="460" y="384" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">30m ack · resend once · report</text>
 
         <!-- Node: Return watcher -->
         <rect x="640" y="320" width="280" height="72" rx="6" fill="#f5f5f5"/>
@@ -151,8 +151,8 @@
         <text x="780" y="384" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">strict tag match · strips tag</text>
 
         <!-- Guards notes -->
-        <text x="480" y="470" fill="#4f5d75" font-size="8.5" font-family="'Geist Mono', monospace" text-anchor="middle">Guardrails: never in the health ladder · explicit pick only · failures name the task id</text>
-        <text x="480" y="486" fill="#4f5d75" font-size="8.5" font-family="'Geist Mono', monospace" text-anchor="middle">No auto-fail: one 'still awaiting' note after 2 h · the answer arrives as a new chat message</text>
+        <text x="480" y="470" fill="#4f5d75" font-size="8.5" font-family="'Geist Mono', monospace" text-anchor="middle">Guardrails: never in the health ladder · explicit pick or Major pin · failures name the task id</text>
+        <text x="480" y="486" fill="#4f5d75" font-size="8.5" font-family="'Geist Mono', monospace" text-anchor="middle">Watchdog: 30m ack deadline → resend once, same id → troubleshoot report · never auto-fail, never reroute</text>
 
         <!-- Legend strip -->
         <line x1="40" y1="516" x2="920" y2="516" stroke="#2d3142" stroke-width="0.8" stroke-opacity="0.10"/>
