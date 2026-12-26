@@ -172,6 +172,19 @@ pub const CREW_SPECIALTIES: &[CrewSpecialty] = &[
         ],
     },
     CrewSpecialty {
+        role: "major-cobble-jr",
+        display_name: "Major Cobble jr",
+        specialty: "Army Corps of Engineers buildout, engineering construction, build routing through Cobble jr",
+        aliases: &[
+            "major-cobble-jr",
+            "cobble-jr",
+            "corps-of-engineers",
+            "army-corps-of-engineers",
+            "buildout",
+            "engineering-buildout",
+        ],
+    },
+    CrewSpecialty {
         role: "gmail-monitor",
         display_name: "Sergeant Trace",
         specialty: "Gmail monitor, spam check, report-only inbox watch",
@@ -219,6 +232,27 @@ pub fn canonical_display_name(stem: &str) -> Option<&'static str> {
 /// Sanitize + resolve a display-name alias to its canonical role stem.
 pub fn resolve_role_stem(role: &str) -> Option<String> {
     sanitize_role(role).map(|stem| canonical_role_stem(&stem).to_string())
+}
+
+/// Per-agent backend assignment (task 481): the `backend:` frontmatter
+/// line of the role's live persona file, falling back to the shipped
+/// seed so a fresh install pins correctly before seeding runs. This is
+/// how an agent is assigned its model/backend: Major Cobble jr pins
+/// `cobble-jr`, Rosey pins `local_ollama`. None = no assignment, the
+/// spawn request / router decides as before.
+pub fn persona_backend(role: &str) -> Option<String> {
+    let stem = resolve_role_stem(role)?;
+    if let Some(path) = persona_path(Some(&stem))
+        && let Ok(text) = std::fs::read_to_string(&path)
+        && let Some(b) = frontmatter_value(&text, "backend")
+    {
+        return Some(b.trim().to_lowercase());
+    }
+    SHIPPED_PERSONAS
+        .iter()
+        .find(|(r, _)| *r == stem)
+        .and_then(|(_, seed)| frontmatter_value(seed, "backend"))
+        .map(|b| b.trim().to_lowercase())
 }
 
 /// Resolve the persona file path. `None` role -> `<rt>/agent.md`;
@@ -516,9 +550,13 @@ const SHIPPED_PERSONAS: &[(&str, &str)] = &[
         "gmail-monitor",
         include_str!("../assets/personas/gmail-monitor.md"),
     ),
+    (
+        "major-cobble-jr",
+        include_str!("../assets/personas/major-cobble-jr.md"),
+    ),
 ];
 
-/// Seed shipped personas (Rook, Radar, Sentinel, Rosey, Trace) into the runtime agents dir,
+/// Seed shipped personas (Rook, Radar, Sentinel, Rosey, Trace, Major Cobble jr) into the runtime agents dir,
 /// never overwriting, and migrate old default names on seeded copies
 /// (rename only exact old name/heading lines; user edits preserved).
 pub fn ensure_shipped_personas_in(dir: &Path) {

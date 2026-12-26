@@ -903,6 +903,7 @@ async fn run_helix() {
             crate::cobblejr::StoreLoad::Missing => {}
         }
         let store = std::sync::Arc::new(std::sync::Mutex::new(store));
+        crate::cobblejr::set_shared_store(store.clone());
         if store
             .lock()
             .unwrap_or_else(|e| e.into_inner())
