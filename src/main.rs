@@ -42,6 +42,7 @@ mod ssh;
 mod support_watch;
 mod task_list; // M28 (task 415): task-list validator
 mod tools;
+mod filing_cabinet; // task 485: web upload/download storage (phase 1 task 476)
 mod trajectory; // task 482: ATIF-v1.8 trajectory.json export (off hot path)
 mod utils;
 mod voice;
