@@ -62,6 +62,87 @@ pub fn execute(name: &str, args: &Value) -> String {
     result
 }
 
+/// True for tools that transmit email: built-in send_email plus MCP
+/// mail/gmail send/reply tools (mcp__mail__send_message and kin).
+fn is_mail_send_tool(name: &str) -> bool {
+    if name == "send_email" {
+        return true;
+    }
+    let lower = name.to_lowercase();
+    lower.starts_with("mcp__")
+        && (lower.contains("__mail__") || lower.contains("__gmail__") || lower.contains("mail"))
+        && (lower.contains("send") || lower.contains("reply"))
+}
+
+/// Recipients from common arg shapes: to/recipient/recipients/email/cc/bcc,
+/// string or array of strings/objects.
+fn mail_recipients(args: &Value) -> Vec<String> {
+    let mut out = Vec::new();
+    for key in ["to", "recipient", "recipients", "email", "cc", "bcc"] {
+        match &args[key] {
+            Value::String(v) => out.extend(email_tools::extract_recipients(v)),
+            Value::Array(items) => {
+                for item in items {
+                    match item {
+                        Value::String(v) => out.extend(email_tools::extract_recipients(v)),
+                        Value::Object(_) => {
+                            if let Some(v) =
+                                item["email"].as_str().or_else(|| item["address"].as_str())
+                            {
+                                out.extend(email_tools::extract_recipients(v));
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+fn mail_arg(args: &Value, keys: &[&str]) -> String {
+    keys.iter()
+        .find_map(|k| args[*k].as_str())
+        .unwrap_or("")
+        .to_string()
+}
+
+/// Some(result) when the guard stops the send (blocked or staged);
+/// None when the approved-send scope lets it transmit.
+fn email_guard(name: &str, args: &Value) -> Option<String> {
+    let recipients = mail_recipients(args);
+    if recipients.is_empty() {
+        return Some(format!(
+            "Blocked by email guard: tool '{}' has no recipient address. Nothing was sent.",
+            name
+        ));
+    }
+    for recipient in &recipients {
+        if let Err(reason) = email_tools::validate_recipient(recipient) {
+            log::warn!("email guard blocked {}: {}", name, reason);
+            return Some(format!("Blocked by email guard: {}", reason));
+        }
+    }
+    if email_tools::approved_send_scope_active() {
+        return None;
+    }
+    let to = recipients.join(", ");
+    let subject = mail_arg(args, &["subject", "title"]);
+    let body = mail_arg(args, &["body", "text", "message", "content"]);
+    match crate::support_watch::drafts::stage_direct_draft(&to, &subject, &body, name) {
+        Ok(draft) => Some(format!(
+            "Approval required: email to {} was NOT sent. Staged as pending draft {}              for John's review — /support drafts, then /support approve {} and              /support send {}.",
+            to, draft.id, draft.id, draft.id
+        )),
+        Err(e) => Some(format!(
+            "Blocked by email guard: could not stage draft for approval ({}). Nothing was sent.",
+            e
+        )),
+    }
+}
+
 fn execute_inner(name: &str, args: &Value) -> String {
     // Task 235: validate arguments against the untrusted-content corpus
     // BEFORE dispatch. A Block verdict means the args look lifted verbatim
@@ -75,6 +156,20 @@ fn execute_inner(name: &str, args: &Value) -> String {
             log::warn!("Injection guard warning for tool '{}': {}", name, reason);
         }
         crate::security::Verdict::Allow => {}
+    }
+
+    // Task 483 email guard: EVERY mail-send tool (built-in send_email and
+    // MCP mail/gmail send tools) passes here. [support] auto_send=false
+    // only gated the support poll tick; a direct model call bypassed it
+    // and bounced mail to customer@example.com. Placeholder/test
+    // recipients are hard-blocked; unapproved sends are staged as pending
+    // drafts for John's /support approve + /support send taps. Only
+    // drafts::send_draft (approved, or auto_send opt-in) enters the
+    // internal approved-send scope.
+    if is_mail_send_tool(name)
+        && let Some(blocked) = email_guard(name, args)
+    {
+        return blocked;
     }
 
     // Built-in tools first
@@ -392,7 +487,7 @@ fn static_tool_definitions() -> &'static Vec<Value> {
                 "type": "function",
                 "function": {
                     "name": "send_email",
-                    "description": "Send an email via SMTP. Falls back to logs/email_outbox.md when SMTP is not configured.",
+                    "description": "Stage an email for Johns approval (pending draft; /support approve + /support send transmits). Direct sends never transmit immediately; placeholder/test recipients are blocked.",
                     "parameters": {
                         "type": "object",
                         "properties": {
@@ -1258,5 +1353,46 @@ max_depth = 1
             "local scan result should not contain an error key. Got: {}",
             result
         );
+    }
+    #[test]
+    fn email_guard_blocks_placeholder_and_stages_direct_sends() {
+        let _g = crate::tools::subagent_tool::test_env_lock();
+        let dir = std::env::temp_dir().join("helix-email-guard-test");
+        let _ = std::fs::remove_dir_all(&dir);
+        crate::support_watch::override_runtime_dir_for_tests(dir);
+        // Placeholder via MCP mail tool: hard block, no draft staged.
+        let out = execute(
+            "mcp__mail__send_message",
+            &json!({"to": "customer@example.com", "subject": "Hi", "body": "Test"}),
+        );
+        assert!(out.contains("Blocked by email guard"), "got: {out}");
+        assert!(crate::support_watch::drafts::list_drafts().is_empty());
+        // Real recipient, direct call: staged pending, nothing sent.
+        let out = execute(
+            "send_email",
+            &json!({"to": "customer@micro-tech.xyz", "subject": "Hi", "body": "Test"}),
+        );
+        assert!(out.contains("Approval required"), "got: {out}");
+        assert!(out.contains("NOT sent"), "got: {out}");
+        let drafts = crate::support_watch::drafts::list_drafts();
+        assert_eq!(drafts.len(), 1);
+        assert_eq!(
+            drafts[0].status,
+            crate::support_watch::drafts::DraftStatus::Pending
+        );
+        // Approved scope (send_draft path) transmits: stub MCP send.
+        crate::mcp_client::clear_test_overrides();
+        crate::mcp_client::override_tool_definitions_for_tests(vec![json!(
+            {"type":"function","function":{"name":"mcp__mail__send_message","description":"send","parameters":{}}}
+        )]);
+        crate::mcp_client::stub_try_execute_for_tests("mcp__mail__send_message", "message queued");
+        let out = email_tools::with_approved_send_scope(|| {
+            execute(
+                "mcp__mail__send_message",
+                &json!({"to": "customer@micro-tech.xyz", "subject": "Hi", "body": "Test"}),
+            )
+        });
+        assert!(out.contains("message queued"), "got: {out}");
+        crate::mcp_client::clear_test_overrides();
     }
 }

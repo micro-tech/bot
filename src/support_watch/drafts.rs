@@ -10,14 +10,16 @@
 //!   because sending email is irreversible and John's standing rule demands
 //!   his explicit go-ahead for irreversible actions.
 //!
-//! SCOPE (review S1 — read this before quoting the guarantee): the invariant
-//! covers the automated paths — the poll loop, this draft store, and the
-//! web UI buttons. It does NOT cover a model session invoking
-//! `mcp__mail__send_message` directly through the tool loop: the task-235
-//! validator only WARNS on it (same posture as the built-in `send_email`),
-//! so a nudged or injected model could send with at most a log line. Do not
-//! claim "no code path sends without John's tap" system-wide — the promise
-//! is "no AUTOMATED path sends without John's tap."
+//! SCOPE (task 483, Dec 27 2026): direct model tool calls are covered
+//! too. support@ bounced mail to customer@example.com while
+//! `[support] auto_send = false` — auto_send only ever gated this poll
+//! tick, and a model invoking `send_email`/`mcp__mail__send_message`
+//! directly bypassed it. Now tools::execute intercepts every mail-send
+//! tool: placeholder/test recipients are hard-blocked, and unapproved
+//! sends are staged here as pending drafts (stage_direct_draft) instead
+//! of transmitting. Only send_draft — after John's approve tap, or
+//! auto_send_draft under his explicit auto_send opt-in — enters the
+//! internal approved-send scope that lets a send through.
 //!
 //! Auto-send: John's 2026-10-14 call blessed auto-send for the support
 //! desk. It is config-gated behind `[support] auto_send` (default false):
@@ -134,6 +136,30 @@ pub fn stage_draft(
     Ok(draft)
 }
 
+/// Stage a direct model-initiated send (task 483) as a pending draft.
+/// tools::execute calls this instead of transmitting: John reviews with
+/// /support drafts, then /support approve <id> and /support send <id>.
+pub fn stage_direct_draft(
+    to: &str,
+    subject: &str,
+    body: &str,
+    source_tool: &str,
+) -> Result<SupportDraft, String> {
+    let dir = drafts_dir();
+    let draft = SupportDraft {
+        id: generate_id(),
+        in_reply_to: format!("direct:{source_tool}"),
+        to: to.to_string(),
+        subject: subject.to_string(),
+        body: body.to_string(),
+        playbook_refs: vec![format!("direct-send:{source_tool}")],
+        created_at_ms: crate::utils::now_ms(),
+        status: DraftStatus::Pending,
+    };
+    save_draft(&dir, &draft)?;
+    Ok(draft)
+}
+
 /// List all drafts, pending/approved first (actionable), then the rest.
 pub fn list_drafts() -> Vec<SupportDraft> {
     let dir = drafts_dir();
@@ -216,21 +242,32 @@ pub fn send_draft(id: &str) -> Result<SupportDraft, String> {
             draft.id, draft.status, draft.id
         ));
     }
-    let tools = resolve_mail_tools().ok_or_else(|| {
-        "cannot send: no mcp__mail__* send tool available (is mail-mcp installed?)".to_string()
-    })?;
-    // Best-effort arg shape until task 255.3 confirms mail-mcp's exact
-    // surface; the server ignores unknown fields.
+    // Task 483: placeholder/test recipients never transmit, even from an
+    // approved draft (the customer@example.com bounce). Draft stays
+    // Approved so John can discard it; nothing is sent.
+    crate::tools::email_tools::validate_recipients(&draft.to)
+        .map_err(|reason| format!("refusing to send draft '{}': {}", draft.id, reason))?;
     let args = serde_json::json!({
         "to": draft.to,
         "subject": draft.subject,
         "body": draft.body,
         "in_reply_to": draft.in_reply_to,
     });
-    // tools::execute applies the task-235 injection guard to args and tags
-    // the result; a Warn verdict is logged, a Block verdict returns an
-    // error string instead of sending.
-    let result = crate::tools::execute(&tools.send, &args);
+    // Only this approved path enters the approved-send scope; direct
+    // model calls to the same tools are staged/blocked in tools::execute.
+    // No MCP mail tool: fall back to the built-in SMTP send_email under
+    // the same scope (direct drafts staged from send_email need it).
+    let (send_name, result) =
+        crate::tools::email_tools::with_approved_send_scope(|| match resolve_mail_tools() {
+            Some(tools) => {
+                let result = crate::tools::execute(&tools.send, &args);
+                (tools.send, result)
+            }
+            None => (
+                "send_email".to_string(),
+                crate::tools::email_tools::send_email(&args),
+            ),
+        });
     // MCP results arrive wrapped in <untrusted-data> tags — strip them
     // before shape-checking, or a tagged transport error would slip
     // through as "sent" (review B3).
@@ -242,7 +279,7 @@ pub fn send_draft(id: &str) -> Result<SupportDraft, String> {
         log::warn!(
             "support: send of draft '{}' failed via {}: {}",
             draft.id,
-            tools.send,
+            send_name,
             stripped.chars().take(200).collect::<String>()
         );
         return Err(format!("send failed (not delivered): {}", stripped));
@@ -254,7 +291,7 @@ pub fn send_draft(id: &str) -> Result<SupportDraft, String> {
     log::info!(
         "support: sent draft '{}' via {} ({} chars)",
         draft.id,
-        tools.send,
+        send_name,
         result.len()
     );
     Ok(draft)
@@ -265,6 +302,11 @@ pub fn send_draft(id: &str) -> Result<SupportDraft, String> {
 /// (John's 2026-10-14 call). A send failure leaves the draft Approved —
 /// visible for John's manual retry — and is NOT retried automatically.
 pub fn auto_send_draft(id: &str) -> Result<SupportDraft, String> {
+    // Placeholder recipients stay Pending (never approved, never sent)
+    // even under the auto_send opt-in.
+    let draft = load_draft(&drafts_dir(), id)?;
+    crate::tools::email_tools::validate_recipients(&draft.to)
+        .map_err(|reason| format!("refusing to auto-send draft '{}': {}", draft.id, reason))?;
     approve_draft(id)?;
     send_draft(id)
 }
@@ -279,6 +321,12 @@ pub fn auto_send_draft(id: &str) -> Result<SupportDraft, String> {
 /// the server-flagged `is_error` marker, or an unknown-tool fallthrough.
 fn send_failed(result: &str) -> bool {
     result.starts_with("Blocked by injection guard:")
+        || result.starts_with("Blocked by email guard:")
+        || result.starts_with("Approval required:")
+        || result.starts_with("⚠️  SMTP not configured")
+        || result.starts_with("❌ SMTP error")
+        || result.starts_with("Invalid ")
+        || result.starts_with("Error")
         || result.starts_with("mcp: ")
         || result.starts_with("MCP tool reported an error:")
         || result.starts_with("Unknown tool '")
@@ -298,7 +346,7 @@ mod tests {
     fn test_msg() -> IncomingMail {
         IncomingMail {
             id: "m1".into(),
-            from: "customer@example.com".into(),
+            from: "customer@micro-tech.xyz".into(),
             subject: "laptop dead".into(),
             snippet: "won't turn on".into(),
         }
@@ -367,9 +415,12 @@ mod tests {
         // GIVEN a staged draft and no mail tools available:
         let d = stage_draft(&test_msg(), "body", vec![]).unwrap();
         // WHEN auto-send runs THEN the approve step succeeds but the send
-        // fails at tool resolution:
-        let err = auto_send_draft(&d.id).expect_err("send without tools must fail");
-        assert!(err.contains("no mcp__mail__"), "unexpected error: {err}");
+        // fails (no MCP tool, SMTP unconfigured -> outbox is not delivery):
+        let err = auto_send_draft(&d.id).expect_err("send without mail transport must fail");
+        assert!(
+            err.contains("not delivered") || err.contains("failed"),
+            "unexpected error: {err}"
+        );
         // AND the draft is Approved (not Pending, not Sent) — visible for
         // John's manual retry, never silently dropped or auto-retried.
         let back = load_draft(&drafts_dir(), &d.id).unwrap();
@@ -488,6 +539,37 @@ mod tests {
         approve_draft(&d.id).unwrap();
         // Approving twice is an error, not a silent no-op.
         assert!(approve_draft(&d.id).is_err());
+    }
+
+    #[test]
+    fn placeholder_draft_never_sends_even_when_approved() {
+        let _g = with_drafts_dir("helix-drafts-test-placeholder");
+        let mut msg = test_msg();
+        msg.from = "customer@example.com".into();
+        let d = stage_draft(&msg, "body", vec![]).unwrap();
+        // Auto-send refuses before approving: stays Pending.
+        assert!(auto_send_draft(&d.id).is_err());
+        assert_eq!(
+            load_draft(&drafts_dir(), &d.id).unwrap().status,
+            DraftStatus::Pending
+        );
+        // Manual approve + send still refuses to transmit.
+        approve_draft(&d.id).unwrap();
+        let err = send_draft(&d.id).expect_err("placeholder must not send");
+        assert!(err.contains("placeholder"), "unexpected: {err}");
+        assert_eq!(
+            load_draft(&drafts_dir(), &d.id).unwrap().status,
+            DraftStatus::Approved
+        );
+    }
+
+    #[test]
+    fn direct_draft_stages_pending() {
+        let _g = with_drafts_dir("helix-drafts-test-direct");
+        let d = stage_direct_draft("a@micro-tech.xyz", "Hi", "Body", "send_email").unwrap();
+        assert_eq!(d.status, DraftStatus::Pending);
+        assert_eq!(d.to, "a@micro-tech.xyz");
+        assert!(list_drafts().iter().any(|x| x.id == d.id));
     }
 
     #[test]

@@ -4017,7 +4017,7 @@ mod tests {
     fn support_stage_draft() -> crate::support_watch::drafts::SupportDraft {
         let msg = crate::support_watch::IncomingMail {
             id: "m-route-1".into(),
-            from: "customer@example.com".into(),
+            from: "customer@micro-tech.xyz".into(),
             subject: "help".into(),
             snippet: "x".into(),
         };
@@ -5859,7 +5859,7 @@ mod tests {
     fn stage_one(body: &str) -> crate::support_watch::drafts::SupportDraft {
         let msg = crate::support_watch::IncomingMail {
             id: "m-cmd-1".into(),
-            from: "customer@example.com".into(),
+            from: "customer@micro-tech.xyz".into(),
             subject: "help".into(),
             snippet: "x".into(),
         };

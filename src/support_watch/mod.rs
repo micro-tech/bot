@@ -972,7 +972,7 @@ mod tests {
         // cannot mask a parser shape mismatch again.
         crate::mcp_client::stub_try_execute_for_tests(
             "mcp__mail__check_inbox",
-            r#"{"mailbox":"INBOX","criteria":"ALL","returned":1,"messages":[{"uid":4242,"from":"customer@example.com","subject":"laptop won't turn on","body":"My laptop won't turn on. It was working yesterday."}]}"#,
+            r#"{"mailbox":"INBOX","criteria":"ALL","returned":1,"messages":[{"uid":4242,"from":"customer@micro-tech.xyz","subject":"laptop won't turn on","body":"My laptop won't turn on. It was working yesterday."}]}"#,
         );
         crate::mcp_client::stub_try_execute_for_tests(
             "mcp__mail__send_message",
@@ -1048,7 +1048,7 @@ mod tests {
         );
         assert_eq!(
             sends[0].1.get("to").and_then(|v| v.as_str()).unwrap_or(""),
-            "customer@example.com"
+            "customer@micro-tech.xyz"
         );
 
         crate::mcp_client::clear_test_overrides();

@@ -2281,8 +2281,8 @@ mod tests {
         });
         let result = tools::execute_tool("send_email", args);
         assert!(
-            result.contains("SMTP") || result.contains("email_outbox") || result.contains("queued"),
-            "Expected SMTP/outbox response, got: {}",
+            result.contains("Blocked by email guard") && result.contains("placeholder"),
+            "Expected placeholder block, got: {}",
             result
         );
     }

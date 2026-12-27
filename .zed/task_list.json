@@ -12318,5 +12318,21 @@
                 {"id": "482.4", "status": "pending", "title": "Live drill (Johns step): install, run helix export-trajectory on R630, inspect trajectory.json"}
           ]
     }
+    ,{
+          "id": 483,
+          "title": "send_email guard placeholder block plus approval gate",
+          "description": "John 2026-12-27: support@ bounced undeliverable to customer@example.com while [support] auto_send=false. Trace: auto_send only gates support draft poll tick; direct model send_email or mcp mail send bypassed it with no recipient check or approval.",
+          "status": "in_progress",
+          "dependencies": [],
+          "priority": "high",
+          "details": "Branch ranger-send-email-guard. tools::execute intercepts every mail-send tool: placeholder/test/reserved recipients hard-blocked, unapproved direct sends staged as pending support drafts for /support approve plus /support send, only send_draft (approved or auto_send opt-in) enters internal approved-send scope. send_draft validates recipient and falls back to SMTP when no MCP mail tool. Live drill pending install.",
+          "testStrategy": "cargo test email_guard placeholder direct_send drafts support, fmt check touched, clippy all-targets, validator, bins.",
+          "subtasks": [
+                {"id": "483.1", "status": "done", "title": "Error checking: placeholder blocked even approved, direct send staged not transmitted"},
+                {"id": "483.2", "status": "done", "title": "Cargo test coverage: recipient validator, guard staging, approved scope, draft placeholder tests"},
+                {"id": "483.3", "status": "done", "title": "Documentation: CHANGELOG entry and drafts module scope update"},
+                {"id": "483.4", "status": "pending", "title": "Live drill (Johns step): install, direct send stages pending, approve plus send transmits"}
+          ]
+    }
   ]
 }

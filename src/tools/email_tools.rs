@@ -28,10 +28,166 @@ use lettre::transport::smtp::authentication::Credentials;
 use lettre::{Message, SmtpTransport, Transport};
 use log::{error, info, warn};
 use serde_json::Value;
+use std::cell::Cell;
 use std::fs;
 use std::io::Write;
 use std::net::{TcpStream, ToSocketAddrs};
 use std::time::Duration;
+
+// ── send guard (task 483) ───────────────────────────────────────────────────
+//
+// Dec 27 2026: support@ bounced mail to customer@example.com while
+// [support] auto_send = false. Trace: auto_send only gates the support
+// draft poll tick; a model session could invoke send_email or the MCP
+// mail send tool directly through tools::execute with no recipient check
+// and no approval. The guard below is enforced in tools::execute for
+// every mail-send tool, and again here for direct callers.
+
+thread_local! {
+    /// Depth of the internal approved-send scope. Set ONLY by
+    /// support_watch::drafts::send_draft after John's approve tap (or
+    /// auto_send_draft when John opted into [support] auto_send = true).
+    /// A model cannot set this: it is not an argument, env var, or config.
+    static APPROVED_SEND_DEPTH: Cell<u32> = const { Cell::new(0) };
+}
+
+/// Run `f` inside the approved-send scope (see above).
+pub(crate) fn with_approved_send_scope<T>(f: impl FnOnce() -> T) -> T {
+    APPROVED_SEND_DEPTH.with(|d| d.set(d.get() + 1));
+    let out = f();
+    APPROVED_SEND_DEPTH.with(|d| d.set(d.get().saturating_sub(1)));
+    out
+}
+
+pub(crate) fn approved_send_scope_active() -> bool {
+    APPROVED_SEND_DEPTH.with(|d| d.get() > 0)
+}
+
+/// Extract bare addresses from a recipient field: handles
+/// "Name <a@b.c>", comma/semicolon lists, and bare addresses.
+pub fn extract_recipients(raw: &str) -> Vec<String> {
+    raw.split([',', ';'])
+        .filter_map(|part| {
+            let part = part.trim();
+            if part.is_empty() {
+                return None;
+            }
+            if let Some(a) = part.find('<')
+                && let Some(b) = part[a..].find('>')
+            {
+                let inner = part[a + 1..a + b].trim();
+                if !inner.is_empty() {
+                    return Some(inner.to_string());
+                }
+            }
+            part.split_whitespace()
+                .find(|t| t.contains('@'))
+                .map(|t| {
+                    t.trim_matches(|c| c == '<' || c == '>' || c == '"')
+                        .to_string()
+                })
+                .or_else(|| Some(part.to_string()))
+        })
+        .collect()
+}
+
+/// Validate one recipient. Err(reason) for malformed, reserved, test, or
+/// placeholder addresses — those must never reach SMTP/MCP, approved or
+/// not. This is the customer@example.com bounce class.
+pub fn validate_recipient(raw: &str) -> Result<String, String> {
+    let addrs = extract_recipients(raw);
+    if addrs.len() != 1 {
+        return Err(format!(
+            "recipient {:?} is not a single address",
+            raw.trim()
+        ));
+    }
+    let addr = addrs.into_iter().next().unwrap();
+    let lower = addr.to_lowercase();
+    let Some((local, domain)) = lower.rsplit_once('@') else {
+        return Err(format!("recipient {:?} has no @", addr));
+    };
+    let domain = domain.trim_end_matches('.');
+    if local.is_empty()
+        || domain.is_empty()
+        || lower.chars().any(|c| c.is_whitespace() || c.is_control())
+        || lower.matches('@').count() != 1
+    {
+        return Err(format!("recipient {:?} is malformed", addr));
+    }
+    let labels: Vec<&str> = domain.split('.').collect();
+    let tld = labels.last().copied().unwrap_or("");
+    if labels.len() < 2
+        || tld.len() < 2
+        || !tld.chars().all(|c| c.is_ascii_alphabetic())
+        || labels.iter().any(|l| {
+            l.is_empty()
+                || l.starts_with('-')
+                || l.ends_with('-')
+                || !l.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        })
+    {
+        return Err(format!("recipient {:?} has an invalid domain", addr));
+    }
+    // Reserved / documentation / test domains (RFC 2606/6761) and
+    // placeholder shapes a model invents when it has no real address.
+    let reserved = domain == "example.com"
+        || domain == "example.net"
+        || domain == "example.org"
+        || domain.ends_with(".example.com")
+        || domain.ends_with(".example.net")
+        || domain.ends_with(".example.org")
+        || labels.first() == Some(&"example")
+        || matches!(
+            tld,
+            "example" | "test" | "invalid" | "localhost" | "local" | "internal"
+        )
+        || domain == "localhost"
+        || matches!(
+            domain,
+            "test.com"
+                | "domain.com"
+                | "yourdomain.com"
+                | "your-domain.com"
+                | "placeholder.com"
+                | "example"
+                | "test"
+        );
+    let placeholder_local =
+        matches!(
+            local,
+            "customer"
+                | "user"
+                | "test"
+                | "placeholder"
+                | "example"
+                | "recipient"
+                | "someone"
+                | "name"
+                | "your-email"
+                | "youremail"
+                | "john.doe"
+                | "jane.doe"
+                | "foo"
+                | "bar"
+        ) && (reserved || domain.contains("example") || domain.contains("placeholder"));
+    if reserved || placeholder_local || lower.contains("placeholder") {
+        return Err(format!(
+            "recipient {:?} is a placeholder/test address — refusing to send.              Use the real recipient address from the original message.",
+            addr
+        ));
+    }
+    Ok(addr)
+}
+
+/// Validate every recipient in a field (lists allowed).
+pub fn validate_recipients(raw: &str) -> Result<Vec<String>, String> {
+    let addrs = extract_recipients(raw);
+    if addrs.is_empty() {
+        return Err("no recipient address given".to_string());
+    }
+    addrs.iter().map(|a| validate_recipient(a)).collect()
+}
 
 // ── send_email ────────────────────────────────────────────────────────────────
 
@@ -48,6 +204,16 @@ pub fn send_email(args: &Value) -> String {
 
     if to.is_empty() {
         return "Error: 'to' address is required.".to_string();
+    }
+    if let Err(reason) = validate_recipients(&to) {
+        warn!("send_email blocked: {}", reason);
+        return format!("Blocked by email guard: {}", reason);
+    }
+    if !approved_send_scope_active() {
+        // Defense in depth: tools::execute stages direct sends as pending
+        // drafts before dispatch; a direct caller gets the same refusal.
+        return "Approval required: direct email sends are staged for John's                 approval and never sent immediately. Nothing was sent."
+            .to_string();
     }
 
     // ── Read SMTP config from environment ─────────────────────────────────
@@ -384,16 +550,56 @@ mod tests {
             std::env::remove_var("SMTP_USER");
             std::env::remove_var("SMTP_PASSWORD");
         }
-        let result = send_email(&json!({
-            "to": "test@example.com",
-            "subject": "Test",
-            "body": "Hello"
-        }));
+        let result = with_approved_send_scope(|| {
+            send_email(&json!({
+                "to": "customer@micro-tech.xyz",
+                "subject": "Test",
+                "body": "Hello"
+            }))
+        });
         assert!(
             result.contains("SMTP not configured") || result.contains("email_outbox"),
             "got: {}",
             result
         );
+    }
+
+    #[test]
+    fn placeholder_recipients_are_blocked() {
+        for bad in [
+            "customer@example.com",
+            "test@example.com",
+            "someone@example.org",
+            "user@sub.example.net",
+            "a@foo.test",
+            "a@bar.invalid",
+            "a@localhost",
+            "a@yourdomain.com",
+            "placeholder@micro-tech.xyz",
+            "not-an-address",
+            "a@nodot",
+            "",
+        ] {
+            assert!(validate_recipient(bad).is_err(), "should block {bad:?}");
+            let out = send_email(&json!({"to": bad, "subject": "x", "body": "y"}));
+            assert!(
+                out.contains("Blocked") || out.contains("Error"),
+                "{bad}: {out}"
+            );
+        }
+        assert!(validate_recipient("jeffmcconnell64@yahoo.com").is_ok());
+        assert!(validate_recipient("Jeff <jeffmcconnell64@yahoo.com>").is_ok());
+        assert!(validate_recipients("a@micro-tech.xyz, b@yahoo.com").is_ok());
+        assert!(validate_recipients("a@micro-tech.xyz, customer@example.com").is_err());
+    }
+
+    #[test]
+    fn direct_send_without_approval_is_refused() {
+        let out = send_email(&json!({
+            "to": "customer@micro-tech.xyz", "subject": "Hi", "body": "Test"
+        }));
+        assert!(out.contains("Approval required"), "got: {out}");
+        assert!(out.contains("Nothing was sent"), "got: {out}");
     }
 
     #[test]

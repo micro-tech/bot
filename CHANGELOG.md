@@ -5,6 +5,9 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
+### Fixed (task 483)
+- Email send guard: support@ bounced mail to customer@example.com while [support] auto_send=false — auto_send only gated the support draft poll tick, and direct model calls to send_email / MCP mail send bypassed it. tools::execute now intercepts every mail-send tool: placeholder/test/reserved recipients (example.com, .test, .invalid, yourdomain.com, ...) are hard-blocked even from approved drafts, and unapproved direct sends are staged as pending drafts for John's /support approve + /support send taps instead of transmitting. Only send_draft (approved, or auto_send opt-in) enters the internal approved-send scope; it also falls back to built-in SMTP when no MCP mail tool exists, and an unconfigured-SMTP outbox write no longer counts as delivered.
+
 ### Added (task 482)
 - ATIF trajectory export: `helix export-trajectory [path]` writes an ATIF-v1.8 `trajectory.json` (agent name/version/model/tool definitions, sequential system/user/agent steps, tool calls paired with observations, session/trajectory ids, final_metrics token/cost/step totals with llm_call_count in extra, embedded subagent_trajectories, extra metadata). Built from chat history, exec log (metadata only — arg keys and outcome summaries, never values or result bodies), and the sub-agent registry; runtime-trace builder carries the rich in-memory form. Export is explicit-only and runs in spawn_blocking with an atomic write — nothing hooks the chat/tool hot paths. Deterministic canonical serializer plus structural validator; docs in docs/trajectory-export.md.
 
