@@ -487,14 +487,45 @@ fn install() {
 // File helpers  — NO pre-delete; overwrite in place (with backup)
 // ---------------------------------------------------------------------------
 
+/// True when `path` is a regular file with at least one byte. Task 484:
+/// an empty config is never a valid deploy source and must never replace
+/// a nonempty live copy (Dec 27 2026: a zeroed primary config was copied
+/// over the good /etc/helix copy, twice).
+fn nonempty_file(path: &Path) -> bool {
+    fs::metadata(path)
+        .map(|m| m.is_file() && m.len() > 0)
+        .unwrap_or(false)
+}
+
+/// Atomically replace `dest` with `data`: write a sibling temp file,
+/// fsync, then rename over `dest`. A crash mid-write leaves the old
+/// file intact instead of a truncated/zeroed one.
+fn atomic_write(dest: &Path, data: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let tmp_name = format!("{}.tmp-{}", dest.display(), std::process::id());
+    let tmp = Path::new(&tmp_name);
+    let result = (|| {
+        let mut f = fs::File::create(tmp)?;
+        f.write_all(data)?;
+        f.sync_all()?;
+        drop(f);
+        fs::rename(tmp, dest)
+    })();
+    if result.is_err() {
+        let _ = fs::remove_file(tmp);
+    }
+    result
+}
+
 /// Back up `dest` to `<dest>.bak-<unix-epoch>` before it gets overwritten.
-/// Prints where the backup went. No-op when `dest` doesn't exist yet (fresh
-/// install) — there's nothing to lose. Old backups are pruned (task 398 /
-/// M8): without pruning, every reinstall adds another `.bak-*` and they
-/// pile up forever.
-fn backup_existing(dest: &Path) {
-    if !dest.exists() {
-        return;
+/// Returns false when a nonempty `dest` could not be backed up — the
+/// caller must then refuse the overwrite (fail closed, task 484).
+/// Missing/empty `dest` needs no backup. The backup itself is written
+/// atomically and size-verified, so a `.bak-*` is never a zeroed copy
+/// of a good file. Old backups are pruned (task 398 / M8).
+fn backup_existing(dest: &Path) -> bool {
+    if !nonempty_file(dest) {
+        return true;
     }
     let epoch = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -502,16 +533,29 @@ fn backup_existing(dest: &Path) {
         .unwrap_or(0);
     let backup_name = format!("{}.bak-{}", dest.display(), epoch);
     let backup = Path::new(&backup_name);
-    match fs::copy(dest, backup) {
-        Ok(_) => {
+    let copied = fs::read(dest).and_then(|bytes| {
+        let len = bytes.len() as u64;
+        atomic_write(backup, &bytes)?;
+        if fs::metadata(backup).map(|m| m.len()).unwrap_or(0) == len {
+            Ok(())
+        } else {
+            Err(std::io::Error::other("backup size mismatch"))
+        }
+    });
+    match copied {
+        Ok(()) => {
             println!("Backed up {} -> {}", dest.display(), backup.display());
             prune_backups(dest);
+            true
         }
-        Err(e) => eprintln!(
-            "WARNING: could not back up {}: {} — proceeding with overwrite",
-            dest.display(),
-            e
-        ),
+        Err(e) => {
+            eprintln!(
+                "WARNING: could not back up {}: {} — refusing to overwrite it",
+                dest.display(),
+                e
+            );
+            false
+        }
     }
 }
 
@@ -543,11 +587,19 @@ fn prune_backups(dest: &Path) {
         })
         .collect();
     backups.sort();
-    if backups.len() <= MAX_BACKUPS {
+    // Task 484: zero-byte backups are worthless and must not push a good
+    // backup out of the retention window — drop them, keep newest
+    // MAX_BACKUPS nonempty ones.
+    let (empty, mut good): (Vec<_>, Vec<_>) = backups.into_iter().partition(|p| !nonempty_file(p));
+    for old in &empty {
+        let _ = fs::remove_file(old);
+    }
+    if good.len() <= MAX_BACKUPS {
         return;
     }
-    for old in &backups[..backups.len() - MAX_BACKUPS] {
-        if let Err(e) = fs::remove_file(old) {
+    let excess = good.len() - MAX_BACKUPS;
+    for old in good.drain(..excess) {
+        if let Err(e) = fs::remove_file(&old) {
             eprintln!(
                 "WARNING: could not prune old backup {}: {}",
                 old.display(),
@@ -562,7 +614,8 @@ fn prune_backups(dest: &Path) {
 /// process umask — the installer runs as root, so the default umask
 /// would leave them world-readable.
 fn is_secret_file(name: &str) -> bool {
-    name == ".env" || name == "key.pem"
+    // config.toml holds API keys/tokens too (task 484).
+    name == ".env" || name == "key.pem" || name == "config.toml"
 }
 
 /// Restrict a just-written secret file to owner-only access (Unix).
@@ -576,64 +629,78 @@ fn set_secret_mode(path: &Path) {
     }
 }
 
-/// Copy `src` to <primary_runtime_dir>/<name> and /etc/helix/<name>.
-/// Does NOT delete the destination first — overwrites in place, but backs up
-/// any existing destination first (see `backup_existing`).
+/// Deploy `data` as <dir>/<name> in both runtime dirs (task 484 guard).
 ///
-/// Policy: <primary_runtime_dir>/<name> is the canonical live copy (the
-/// systemd service runs with WorkingDirectory=<primary_runtime_dir>, so
-/// main.rs resolves ./config.toml to it). /etc/helix/<name> is a
-/// byte-identical fallback that only matters if the primary ever goes
-/// missing. The installer keeps both in sync; if they ever diverge, the
-/// primary wins at runtime (first-exists-wins in main.rs).
-fn safe_copy_to_both(name: &str, src: &Path, primary_runtime_dir: &str) {
-    let src_canonical = src.canonicalize().ok();
-
-    for dest_dir in [primary_runtime_dir, "/etc/helix"] {
-        let dest = Path::new(dest_dir).join(name);
-
-        if let Some(ref sc) = src_canonical
-            && dest.canonicalize().ok().as_ref() == Some(sc)
+/// - Nonempty `data`: atomic write to both, after a verified backup of
+///   any nonempty destination; a failed backup refuses that overwrite.
+/// - Empty `data` (zeroed source file, empty embedded default): NEVER
+///   overwrites a nonempty destination. If exactly one side still has
+///   a nonempty copy, that copy restores the empty/missing side — the
+///   Dec 27 failure was a zeroed primary being copied over the good
+///   /etc/helix config. If both sides are nonempty they are left
+///   untouched (divergence is verify_installation's job to report).
+/// - Empty `data` and no nonempty copy anywhere: create the empty
+///   file only where missing (fresh-install manifest placeholder).
+fn deploy_to_dirs(name: &str, data: &[u8], dirs: [&Path; 2]) {
+    let dests = [dirs[0].join(name), dirs[1].join(name)];
+    if data.is_empty() {
+        let good: Vec<&PathBuf> = dests.iter().filter(|d| nonempty_file(d)).collect();
+        if good.is_empty() {
+            for dest in &dests {
+                if !dest.exists() {
+                    match atomic_write(dest, data) {
+                        Ok(()) => println!("Wrote {} -> {}", name, dest.display()),
+                        Err(e) => {
+                            eprintln!("WARNING: failed to write {}: {}", dest.display(), e)
+                        }
+                    }
+                }
+            }
+            return;
+        }
+        eprintln!(
+            "WARNING: {} deploy source is EMPTY — preserving existing nonempty copy/copies, not overwriting",
+            name
+        );
+        if good.len() == 1
+            && let Ok(bytes) = fs::read(good[0])
         {
+            for dest in &dests {
+                if !nonempty_file(dest) {
+                    match atomic_write(dest, &bytes) {
+                        Ok(()) => println!(
+                            "Restored {} -> {} from surviving copy {}",
+                            name,
+                            dest.display(),
+                            good[0].display()
+                        ),
+                        Err(e) => {
+                            eprintln!("WARNING: failed to restore {}: {}", dest.display(), e)
+                        }
+                    }
+                    if is_secret_file(name) {
+                        #[cfg(unix)]
+                        set_secret_mode(dest);
+                    }
+                }
+            }
+        }
+        return;
+    }
+    for dest in &dests {
+        if fs::read(dest).map(|b| b == data).unwrap_or(false) {
             println!("Skipped {} (already in place at {})", name, dest.display());
             continue;
         }
-
-        backup_existing(&dest);
-        match fs::copy(src, &dest) {
-            Ok(_) => {
-                println!("Copied {} -> {}", name, dest.display());
-                // Task 398 / M8: secrets (.env, key.pem) get owner-only
-                // perms instead of the process umask.
-                if is_secret_file(name) {
-                    #[cfg(unix)]
-                    set_secret_mode(&dest);
-                }
-            }
-            Err(e) => eprintln!(
-                "WARNING: failed to copy {} -> {}: {}",
-                name,
-                dest.display(),
-                e
-            ),
+        if !backup_existing(dest) {
+            continue;
         }
-    }
-}
-
-/// Write `data` to <primary>/<name> and /etc/helix/<name>.
-/// Backs up any existing destination first (see `backup_existing`).
-fn safe_write_to_both(name: &str, data: &[u8], primary_runtime_dir: &str) {
-    for dest_dir in [primary_runtime_dir, "/etc/helix"] {
-        let dest = Path::new(dest_dir).join(name);
-        backup_existing(&dest);
-        match fs::write(&dest, data) {
-            Ok(_) => {
+        match atomic_write(dest, data) {
+            Ok(()) => {
                 println!("Wrote {} -> {}", name, dest.display());
-                // Task 398 / M8: secrets (.env, key.pem) get owner-only
-                // perms instead of the process umask.
                 if is_secret_file(name) {
                     #[cfg(unix)]
-                    set_secret_mode(&dest);
+                    set_secret_mode(dest);
                 }
             }
             Err(e) => eprintln!("WARNING: failed to write {}: {}", dest.display(), e),
@@ -641,15 +708,57 @@ fn safe_write_to_both(name: &str, data: &[u8], primary_runtime_dir: &str) {
     }
 }
 
-/// Deploy a tracked config file.
-/// Uses the live copy from `source_dir` if present; otherwise writes the
-/// content embedded in the binary at compile time.
+/// Copy `src` to <primary_runtime_dir>/<name> and /etc/helix/<name>,
+/// under the task 484 empty-source guard (see `deploy_to_dirs`).
+/// Policy: <primary_runtime_dir>/<name> is the canonical live copy;
+/// /etc/helix/<name> is the byte-identical fallback.
+fn safe_copy_to_both(name: &str, src: &Path, primary_runtime_dir: &str) {
+    let data = fs::read(src).unwrap_or_default();
+    deploy_to_dirs(
+        name,
+        &data,
+        [Path::new(primary_runtime_dir), Path::new("/etc/helix")],
+    );
+}
+
+/// Write `data` to <primary>/<name> and /etc/helix/<name>, under the
+/// task 484 empty-source guard (see `deploy_to_dirs`).
+fn safe_write_to_both(name: &str, data: &[u8], primary_runtime_dir: &str) {
+    deploy_to_dirs(
+        name,
+        data,
+        [Path::new(primary_runtime_dir), Path::new("/etc/helix")],
+    );
+}
+
+/// Deploy a tracked config file. A nonempty live copy in `source_dir`
+/// wins; a missing OR EMPTY source falls back to the embedded default
+/// (task 484 — an empty source config must not deploy as empty), and
+/// `deploy_to_dirs` still refuses to clobber a nonempty destination
+/// with empty data.
 fn deploy_tracked_file(name: &str, source_dir: &Path, embedded: &str, primary_runtime_dir: &str) {
     let src = source_dir.join(name);
-    if src.exists() {
+    if nonempty_file(&src) {
         safe_copy_to_both(name, &src, primary_runtime_dir);
+    } else if nonempty_file(&Path::new(primary_runtime_dir).join(name))
+        || nonempty_file(&Path::new("/etc/helix").join(name))
+    {
+        // A live copy survives somewhere: preserve/restore it rather
+        // than replacing real settings with the embedded example.
+        eprintln!(
+            "WARNING: {} source missing/empty but a live copy exists — preserving it",
+            name
+        );
+        safe_write_to_both(name, &[], primary_runtime_dir);
     } else {
-        println!("{} — deploying embedded default", name);
+        if src.exists() {
+            eprintln!(
+                "WARNING: {} in source dir is EMPTY — deploying embedded default instead",
+                name
+            );
+        } else {
+            println!("{} — deploying embedded default", name);
+        }
         safe_write_to_both(name, embedded.as_bytes(), primary_runtime_dir);
         println!(
             "  !! Review {}/{} and update any environment-specific settings.",
@@ -768,7 +877,9 @@ fn verify_installation(primary_runtime_dir: &str) {
 
     check_path("/usr/local/bin/helix", true, &mut all_good);
 
-    // Tracked config files — required.
+    // Tracked config files — required. config.toml must also be
+    // NONEMPTY (task 484): a zero-byte config silently defaults the
+    // web UI to localhost and drops every backend/key.
     for f in ["config.toml", "system_manifest.md"] {
         check_path(
             &format!("{}/{}", primary_runtime_dir, f),
@@ -776,6 +887,15 @@ fn verify_installation(primary_runtime_dir: &str) {
             &mut all_good,
         );
         check_path(&format!("/etc/helix/{}", f), true, &mut all_good);
+    }
+    for p in [
+        format!("{}/config.toml", primary_runtime_dir),
+        "/etc/helix/config.toml".to_string(),
+    ] {
+        if !nonempty_file(Path::new(&p)) {
+            eprintln!("✗ {} is EMPTY — restore from a .bak-* copy", p);
+            all_good = false;
+        }
     }
 
     // Dual-deploy coherence: the two copies of each tracked config must be
@@ -848,5 +968,102 @@ fn print_check(path: &str, exists: bool) {
         println!("✓ {} exists", path);
     } else {
         eprintln!("✗ {} MISSING", path);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn dirs(tag: &str) -> (PathBuf, PathBuf) {
+        let root = std::env::temp_dir().join(format!(
+            "helix-installer-guard-{}-{}",
+            std::process::id(),
+            tag
+        ));
+        let _ = fs::remove_dir_all(&root);
+        let a = root.join("primary");
+        let b = root.join("etc");
+        fs::create_dir_all(&a).unwrap();
+        fs::create_dir_all(&b).unwrap();
+        (a, b)
+    }
+
+    #[test]
+    fn empty_source_restores_primary_from_surviving_copy() {
+        // Dec 27 2026: primary zeroed, /etc copy good. Empty deploy
+        // must restore primary and leave /etc untouched.
+        let (a, b) = dirs("restore");
+        fs::write(a.join("config.toml"), b"").unwrap();
+        fs::write(b.join("config.toml"), b"[web]\nbind = \"0.0.0.0\"\n").unwrap();
+        deploy_to_dirs("config.toml", b"", [&a, &b]);
+        assert_eq!(
+            fs::read(a.join("config.toml")).unwrap(),
+            b"[web]\nbind = \"0.0.0.0\"\n"
+        );
+        assert_eq!(
+            fs::read(b.join("config.toml")).unwrap(),
+            b"[web]\nbind = \"0.0.0.0\"\n"
+        );
+    }
+
+    #[test]
+    fn empty_source_never_clobbers_nonempty_both() {
+        let (a, b) = dirs("preserve");
+        fs::write(a.join("config.toml"), b"primary").unwrap();
+        fs::write(b.join("config.toml"), b"etc-copy").unwrap();
+        deploy_to_dirs("config.toml", b"", [&a, &b]);
+        assert_eq!(fs::read(a.join("config.toml")).unwrap(), b"primary");
+        assert_eq!(fs::read(b.join("config.toml")).unwrap(), b"etc-copy");
+    }
+
+    #[test]
+    fn nonempty_deploy_updates_both_with_nonempty_backup() {
+        let (a, b) = dirs("update");
+        fs::write(a.join("config.toml"), b"old-primary").unwrap();
+        fs::write(b.join("config.toml"), b"old-etc").unwrap();
+        deploy_to_dirs("config.toml", b"new-config", [&a, &b]);
+        assert_eq!(fs::read(a.join("config.toml")).unwrap(), b"new-config");
+        assert_eq!(fs::read(b.join("config.toml")).unwrap(), b"new-config");
+        for dir in [&a, &b] {
+            let backups: Vec<_> = fs::read_dir(dir)
+                .unwrap()
+                .flatten()
+                .map(|e| e.path())
+                .filter(|p| {
+                    p.file_name()
+                        .and_then(|n| n.to_str())
+                        .map(|n| n.contains(".bak-"))
+                        .unwrap_or(false)
+                })
+                .collect();
+            assert_eq!(backups.len(), 1, "one backup in {}", dir.display());
+            assert!(nonempty_file(&backups[0]), "backup must not be zeroed");
+        }
+    }
+
+    #[test]
+    fn fresh_install_creates_both_and_no_temp_leftovers() {
+        let (a, b) = dirs("fresh");
+        deploy_to_dirs("config.toml", b"[helix]\n", [&a, &b]);
+        assert!(nonempty_file(&a.join("config.toml")));
+        assert!(nonempty_file(&b.join("config.toml")));
+        for dir in [&a, &b] {
+            for e in fs::read_dir(dir).unwrap().flatten() {
+                assert!(
+                    !e.file_name().to_string_lossy().contains(".tmp-"),
+                    "temp leftover {}",
+                    e.path().display()
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn empty_everywhere_creates_placeholder_only() {
+        let (a, b) = dirs("empty");
+        deploy_to_dirs("system_manifest.md", b"", [&a, &b]);
+        assert!(a.join("system_manifest.md").exists());
+        assert!(b.join("system_manifest.md").exists());
     }
 }

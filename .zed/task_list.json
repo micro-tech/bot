@@ -12316,6 +12316,21 @@
                 {"id": "482.2", "status": "done", "title": "Cargo test coverage: builders, metrics sums, deterministic serializer round-trip, async export"},
                 {"id": "482.3", "status": "done", "title": "Documentation: docs/trajectory-export.md and CHANGELOG entry"},
                 {"id": "482.4", "status": "pending", "title": "Live drill (Johns step): install, run helix export-trajectory on R630, inspect trajectory.json"}
+          ]    },
+    {
+          "id": 484,
+          "title": "Installer must never zero config.toml",
+          "description": "Dec 27 2026 twice: primary ~/helix/config.toml zeroed before/during install, installer copied empty over good /etc/helix copy, web UI fell back to localhost defaults. Guard deploy: empty source never overwrites nonempty dest, surviving copy restores empty side, atomic write plus verified nonempty backup, failed backup refuses overwrite, verify flags empty config.",
+          "status": "in_progress",
+          "dependencies": [],
+          "priority": "high",
+          "details": "Branch ranger-installer-config-guard. src/bin/installer.rs deploy_to_dirs core for safe_copy/write/deploy_tracked; config.toml secret mode 0600; prune drops zero-byte backups so they cannot evict good ones. Note install.sh itself is untracked in Johns home and may be what zeroed primary first; installer now cannot propagate or worsen it.",
+          "testStrategy": "cargo test --bin installer targeted guard tests, full cargo test, clippy all-targets -D warnings, fmt check touched file, task list validator.",
+          "subtasks": [
+                {"id": "484.1", "status": "done", "title": "Error checking: empty source preserves/restores, failed backup refuses overwrite, atomic rename, empty config verify fails"},
+                {"id": "484.2", "status": "done", "title": "Cargo test coverage: installer guard tests restore/preserve/update-backup/fresh/empty"},
+                {"id": "484.3", "status": "done", "title": "Documentation: CHANGELOG entry task 484"},
+                {"id": "484.4", "status": "pending", "title": "Live drill (Johns step): merge, install on R630, confirm both config copies nonempty and web UI on 0.0.0.0:8443"}
           ]
     }
   ]
