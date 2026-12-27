@@ -114,7 +114,7 @@ fn valid_segment(s: &str) -> bool {
         && s.len() <= 128
         && !s.starts_with('.')
         && s.chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ' '))
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | ' ' | '(' | ')'))
         && !s.contains("..")
 }
 

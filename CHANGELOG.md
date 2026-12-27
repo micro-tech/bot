@@ -5,8 +5,8 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
-### Fixed (task 484)
-- Installer can no longer zero `config.toml`: an empty deploy source never overwrites a nonempty live copy in the primary dir or /etc/helix, a surviving nonempty copy restores the empty side, writes are atomic (temp + fsync + rename) after a size-verified nonempty backup, a failed backup refuses the overwrite, zero-byte backups are pruned instead of evicting good ones, `config.toml` gets secret-file mode 0600, and install verification fails loud on an empty config instead of passing existence.
+### Added (task 485)
+- Filing Cabinet web storage: + button in the chat input uploads into the Filing Cabinet (manifest + sha256, 0600), money documents (csv/xlsx/pdf/ofx/qfx) default to Sergeant Rosey finance-2027 drawer for next year money handling, other files to uploads; drawer allowlist uploads/finance-2027/documents/township. Token-gated cabinet list panel with per-file Download buttons; download verifies cabinet hash and serves attachment. Rosey persona orders: finance-2027 is her local-only intake, inventory and dry-run before register work, hash mismatch stops work.
 
 ### Added (task 482)
 - ATIF trajectory export: `helix export-trajectory [path]` writes an ATIF-v1.8 `trajectory.json` (agent name/version/model/tool definitions, sequential system/user/agent steps, tool calls paired with observations, session/trajectory ids, final_metrics token/cost/step totals with llm_call_count in extra, embedded subagent_trajectories, extra metadata). Built from chat history, exec log (metadata only — arg keys and outcome summaries, never values or result bodies), and the sub-agent registry; runtime-trace builder carries the rich in-memory form. Export is explicit-only and runs in spawn_blocking with an atomic write — nothing hooks the chat/tool hot paths. Deterministic canonical serializer plus structural validator; docs in docs/trajectory-export.md.

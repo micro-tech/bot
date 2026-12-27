@@ -521,7 +521,8 @@
             }
             /* ── Voice (tasks 267.4, 268.4) ───────────────────────── */
             #chat-mic,
-            #chat-upload {
+            #chat-upload,
+            #chat-cabinet {
                 padding: 10px 14px;
                 background: var(--panel);
                 color: var(--text);
@@ -1390,7 +1391,13 @@
                     ></div>
                 </div>
                 <div id="chat-messages"></div>
+                <div id="cabinet-panel" style="display:none; padding:8px 16px; border-top:1px solid var(--border); max-height:220px; overflow-y:auto"></div>
                 <div id="chat-input-row">
+                    <button
+                        id="chat-upload"
+                        title="Upload a file to the Filing Cabinet (money docs go to Rosey finance-2027)"
+                        onclick="document.getElementById('chat-file').click()"
+                    >+</button>
                     <input
                         type="text"
                         id="chat-input"
@@ -1408,10 +1415,10 @@
                         ontouchend="micStop()"
                     >🎤</button>
                     <button
-                        id="chat-upload"
-                        title="Upload a file to Helix (saved in uploads/)"
-                        onclick="document.getElementById('chat-file').click()"
-                    >📎</button>
+                        id="chat-cabinet"
+                        title="Filing Cabinet downloads"
+                        onclick="toggleCabinet()"
+                    >🗄</button>
                     <input
                         type="file"
                         id="chat-file"
@@ -3252,8 +3259,8 @@
                     if (j && j.ok) {
                         if (status)
                             status.textContent =
-                                "Uploaded " + j.filename + " (" + j.size + " bytes) → " + j.path;
-                        previewUpload(j.path);
+                                "Filed " + j.filename + " (" + j.size + " bytes) → " + j.path;
+                        refreshCabinet();
                     } else {
                         if (status)
                             status.textContent =
@@ -3264,6 +3271,59 @@
                         status.textContent =
                             "Upload failed: " + (e && e.message ? e.message : String(e));
                 }
+            }
+
+            // Task 485: Filing Cabinet download list. Token-gated list +
+            // blob download (a plain link cannot send the token header).
+            async function toggleCabinet() {
+                const panel = document.getElementById("cabinet-panel");
+                if (!panel) return;
+                panel.style.display = panel.style.display === "none" ? "block" : "none";
+                if (panel.style.display === "block") refreshCabinet();
+            }
+            async function refreshCabinet() {
+                const panel = document.getElementById("cabinet-panel");
+                if (!panel || panel.style.display === "none") return;
+                try {
+                    const r = await opsFetch("/api/cabinet/list", { prompt: false });
+                    const j = await r.json();
+                    panel.textContent = "";
+                    const head = document.createElement("div");
+                    head.textContent = "🗄 Filing Cabinet";
+                    head.style.fontWeight = "bold";
+                    panel.appendChild(head);
+                    const entries = (j && j.entries) || [];
+                    if (!entries.length) {
+                        const empty = document.createElement("div");
+                        empty.textContent = "Empty — use + to file a document.";
+                        panel.appendChild(empty);
+                    }
+                    entries.forEach(function (e) {
+                        const row = document.createElement("div");
+                        row.style.cssText = "display:flex;gap:8px;align-items:center;margin-top:4px";
+                        const label = document.createElement("span");
+                        label.textContent = e.drawer + "/" + e.name + " (" + e.size + " bytes)";
+                        label.style.flex = "1";
+                        const btn = document.createElement("button");
+                        btn.textContent = "Download";
+                        btn.onclick = function () { downloadCabinet(e); };
+                        row.appendChild(label);
+                        row.appendChild(btn);
+                        panel.appendChild(row);
+                    });
+                } catch (e) {
+                    panel.textContent = "Cabinet list failed.";
+                }
+            }
+            async function downloadCabinet(entry) {
+                const r = await opsFetch(entry.download_url, { prompt: false });
+                if (!r.ok) return;
+                const blob = await r.blob();
+                const a = document.createElement("a");
+                a.href = URL.createObjectURL(blob);
+                a.download = entry.name;
+                a.click();
+                setTimeout(function () { URL.revokeObjectURL(a.href); }, 5000);
             }
 
             // Task 422: file preview. After an upload succeeds, fetch the

@@ -596,6 +596,14 @@ pub async fn start_web_server(
     // (413) ever sees it. The handler limit stays authoritative.
     let uploads = Router::new()
         .route("/api/upload", post(file_upload))
+        // Task 485: Filing Cabinet storage. Uploads land in the cabinet
+        // (finance-2027 for money docs, uploads otherwise); list and
+        // download are token-gated like the upload itself.
+        .route("/api/cabinet/list", get(cabinet_list))
+        .route(
+            "/api/cabinet/download/{drawer}/{name}",
+            get(cabinet_download),
+        )
         // Task 422: file display — structured rendering for the web UI
         // preview card, and raw bytes for image previews. Both token-gated
         // like the upload itself: uploads/ may hold sensitive files (bank
@@ -3079,7 +3087,7 @@ async fn voice_transcribe(mut multipart: Multipart) -> impl IntoResponse {
 /// Auth via require_web_token middleware (task 240).
 /// Multipart: file (any bytes) -> {"ok": true, "filename": "...", "size": N,
 /// "path": "uploads/..."}.
-/// Saves under `uploads/` in the Helix runtime dir
+/// Saves in the Filing Cabinet under the Helix runtime dir
 /// (support_watch::runtime_dir — the working dir in production, e.g.
 /// /home/cobble/helix, so the file lands in uploads/ next to the config).
 /// 10 MB limit, matching voice_transcribe. Filenames are sanitized to bare
@@ -3092,6 +3100,7 @@ async fn file_upload(mut multipart: Multipart) -> impl IntoResponse {
         (status, Json(json!({"ok": false, "error": msg}))).into_response()
     };
     let mut upload: Option<(Vec<u8>, String)> = None; // (bytes, filename)
+    let mut drawer_field: Option<String> = None;
     loop {
         let mut field = match multipart.next_field().await {
             Ok(Some(f)) => f,
@@ -3101,6 +3110,10 @@ async fn file_upload(mut multipart: Multipart) -> impl IntoResponse {
                 return bad(StatusCode::BAD_REQUEST, "bad multipart body");
             }
         };
+        if field.name().unwrap_or("") == "drawer" {
+            drawer_field = field.text().await.ok();
+            continue;
+        }
         if field.name().unwrap_or("") != "file" {
             continue;
         }
@@ -3131,25 +3144,170 @@ async fn file_upload(mut multipart: Multipart) -> impl IntoResponse {
         Some((_, _)) => return bad(StatusCode::BAD_REQUEST, "empty file"),
         None => return bad(StatusCode::BAD_REQUEST, "missing file field"),
     };
-    let dir = crate::support_watch::runtime_dir().join("uploads");
-    if let Err(e) = std::fs::create_dir_all(&dir) {
-        warn!("file upload: cannot create uploads dir: {e}");
-        return bad(
-            StatusCode::INTERNAL_SERVER_ERROR,
-            "cannot create uploads directory",
-        );
-    }
-    if let Err(e) = std::fs::write(dir.join(&filename), &bytes) {
-        warn!("file upload: write failed: {e}");
-        return bad(StatusCode::INTERNAL_SERVER_ERROR, "failed saving file");
-    }
+    // Task 485: store in the Filing Cabinet, not loose uploads/.
+    // Money documents (csv/xlsx/pdf statements, receipts) default to
+    // Rosey's finance-2027 drawer; everything else to uploads. An
+    // explicit drawer field must be on the allowlist.
+    let drawer = match drawer_field.as_deref() {
+        Some(d) if CABINET_DRAWERS.contains(&d) => d.to_string(),
+        Some(_) => return bad(StatusCode::BAD_REQUEST, "invalid drawer"),
+        None => default_cabinet_drawer(&filename).to_string(),
+    };
+    let entry = {
+        let _g = cabinet_lock().lock().unwrap_or_else(|e| e.into_inner());
+        let mut cab = match open_cabinet() {
+            Ok(c) => c,
+            Err(e) => {
+                warn!("file upload: cabinet open failed: {e}");
+                return bad(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "filing cabinet unavailable",
+                );
+            }
+        };
+        match cab.put(&drawer, &filename, &bytes) {
+            Ok(e) => e,
+            Err(crate::filing_cabinet::CabinetError::InvalidName(_)) => {
+                return bad(StatusCode::BAD_REQUEST, "invalid filename");
+            }
+            Err(e) => {
+                warn!("file upload: cabinet put failed: {e}");
+                return bad(StatusCode::INTERNAL_SERVER_ERROR, "failed saving file");
+            }
+        }
+    };
     Json(json!({
         "ok": true,
-        "filename": filename,
-        "size": bytes.len(),
-        "path": format!("uploads/{filename}"),
+        "filename": entry.name,
+        "size": entry.size,
+        "drawer": entry.drawer,
+        "sha256": entry.sha256,
+        "path": format!("cabinet/{}/{}", entry.drawer, entry.name),
+        "download_url": format!("/api/cabinet/download/{}/{}", entry.drawer, entry.name),
     }))
     .into_response()
+}
+
+/// Drawers the web UI may write to (task 485). Anything else is rejected
+/// so a crafted multipart body cannot invent cabinet locations.
+const CABINET_DRAWERS: &[&str] = &["uploads", "finance-2027", "documents", "township"];
+
+/// Money documents go to Rosey's next-year finance drawer by default.
+fn default_cabinet_drawer(filename: &str) -> &'static str {
+    let lower = filename.to_ascii_lowercase();
+    if [".csv", ".xlsx", ".xls", ".pdf", ".ofx", ".qfx"]
+        .iter()
+        .any(|ext| lower.ends_with(ext))
+    {
+        "finance-2027"
+    } else {
+        "uploads"
+    }
+}
+
+/// Serializes cabinet manifest access across concurrent requests.
+fn cabinet_lock() -> &'static Mutex<()> {
+    static LOCK: std::sync::OnceLock<Mutex<()>> = std::sync::OnceLock::new();
+    LOCK.get_or_init(|| Mutex::new(()))
+}
+
+fn open_cabinet() -> crate::filing_cabinet::CabinetResult<crate::filing_cabinet::FilingCabinet> {
+    crate::filing_cabinet::FilingCabinet::open(crate::filing_cabinet::FilingCabinetConfig {
+        enabled: true,
+        root: crate::support_watch::runtime_dir().join("filing-cabinet"),
+        ..Default::default()
+    })
+}
+
+#[derive(Deserialize)]
+struct CabinetListQuery {
+    drawer: Option<String>,
+}
+
+/// GET /api/cabinet/list — token-gated cabinet index for the download
+/// list. Metadata only (drawer/name/size/sha256/stored), no contents.
+async fn cabinet_list(Query(q): Query<CabinetListQuery>) -> impl IntoResponse {
+    if let Some(d) = q.drawer.as_deref()
+        && !CABINET_DRAWERS.contains(&d)
+    {
+        return (
+            StatusCode::BAD_REQUEST,
+            Json(json!({"ok": false, "error": "invalid drawer"})),
+        )
+            .into_response();
+    }
+    let _g = cabinet_lock().lock().unwrap_or_else(|e| e.into_inner());
+    let cab = match open_cabinet() {
+        Ok(c) => c,
+        Err(e) => {
+            warn!("cabinet list: open failed: {e}");
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                Json(json!({"ok": false, "error": "filing cabinet unavailable"})),
+            )
+                .into_response();
+        }
+    };
+    let entries: Vec<Value> = cab
+        .list(q.drawer.as_deref())
+        .iter()
+        .map(|e| {
+            json!({
+                "drawer": e.drawer, "name": e.name, "size": e.size,
+                "sha256": e.sha256, "stored_unix": e.stored_unix,
+                "download_url": format!("/api/cabinet/download/{}/{}", e.drawer, e.name),
+            })
+        })
+        .collect();
+    Json(json!({"ok": true, "entries": entries})).into_response()
+}
+
+/// GET /api/cabinet/download/{drawer}/{name} — token-gated download.
+/// Drawer allowlist + cabinet manifest/hash verification fail closed:
+/// traversal, unknown entries, and tampered files never serve bytes.
+async fn cabinet_download(
+    AxumPath((drawer, name)): AxumPath<(String, String)>,
+) -> impl IntoResponse {
+    let bad = |status: StatusCode, msg: &'static str| {
+        (status, HeaderMap::new(), msg.as_bytes().to_vec()).into_response()
+    };
+    if !CABINET_DRAWERS.contains(&drawer.as_str())
+        || sanitize_upload_filename(&name).is_none()
+        || name.contains('"')
+    {
+        return bad(StatusCode::BAD_REQUEST, "invalid cabinet path");
+    }
+    let bytes = {
+        let _g = cabinet_lock().lock().unwrap_or_else(|e| e.into_inner());
+        let cab = match open_cabinet() {
+            Ok(c) => c,
+            Err(_) => {
+                return bad(
+                    StatusCode::INTERNAL_SERVER_ERROR,
+                    "filing cabinet unavailable",
+                );
+            }
+        };
+        match cab.get(&drawer, &name) {
+            Ok(b) => b,
+            Err(crate::filing_cabinet::CabinetError::NotFound(_)) => {
+                return bad(StatusCode::NOT_FOUND, "cabinet file not found");
+            }
+            Err(e) => {
+                warn!("cabinet download refused: {e}");
+                return bad(StatusCode::BAD_REQUEST, "cabinet file failed verification");
+            }
+        }
+    };
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        header::CONTENT_TYPE,
+        header::HeaderValue::from_static("application/octet-stream"),
+    );
+    if let Ok(v) = format!("attachment; filename=\"{name}\"").parse() {
+        headers.insert(header::CONTENT_DISPOSITION, v);
+    }
+    (StatusCode::OK, headers, bytes).into_response()
 }
 
 /// Bare-filename check for uploads (task 421): the name must be a single
@@ -4373,6 +4531,11 @@ mod tests {
         let token_state = Arc::new(support_test_token());
         Router::new()
             .route("/api/upload", post(file_upload))
+            .route("/api/cabinet/list", get(cabinet_list))
+            .route(
+                "/api/cabinet/download/{drawer}/{name}",
+                get(cabinet_download),
+            )
             // Mirror the production route (10 MiB + 64 KiB framing slack):
             // without this, axum's default 2 MB body limit rejects a
             // 10 MB upload in the extractor (400) before the handler's
@@ -4421,7 +4584,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn file_upload_saves_file_under_uploads() {
+    async fn file_upload_saves_file_in_cabinet() {
         use tower::ServiceExt;
         let _g = crate::tools::subagent_tool::test_env_lock();
         let dir = file_upload_test_env("helix-file-upload-saves");
@@ -4443,9 +4606,60 @@ mod tests {
         assert_eq!(v["ok"], true);
         assert_eq!(v["filename"], "statement.csv");
         assert_eq!(v["size"], content.len());
-        assert_eq!(v["path"], "uploads/statement.csv");
-        let saved = std::fs::read(dir.join("uploads").join("statement.csv")).unwrap();
+        // Task 485: money docs file into Rosey finance-2027 drawer.
+        assert_eq!(v["drawer"], "finance-2027");
+        assert_eq!(v["path"], "cabinet/finance-2027/statement.csv");
+        let saved = std::fs::read(
+            dir.join("filing-cabinet")
+                .join("finance-2027")
+                .join("statement.csv"),
+        )
+        .unwrap();
         assert_eq!(saved, content);
+        // List + download roundtrip, token-gated.
+        let req = display_get("/api/cabinet/list", None);
+        let resp = file_upload_test_app().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::UNAUTHORIZED);
+        let req = display_get("/api/cabinet/list", Some(tok.as_str()));
+        let resp = file_upload_test_app().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let b = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&b).unwrap();
+        assert_eq!(v["entries"][0]["drawer"], "finance-2027");
+        assert_eq!(v["entries"][0]["name"], "statement.csv");
+        let req = display_get(
+            "/api/cabinet/download/finance-2027/statement.csv",
+            Some(tok.as_str()),
+        );
+        let resp = file_upload_test_app().oneshot(req).await.unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        assert!(
+            resp.headers()
+                .get("content-disposition")
+                .unwrap()
+                .to_str()
+                .unwrap()
+                .contains("attachment")
+        );
+        let b = axum::body::to_bytes(resp.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert_eq!(b.as_ref(), content.as_slice());
+        // Bad drawer and missing entry fail closed.
+        for (uri, want) in [
+            ("/api/cabinet/download/etc/passwd", StatusCode::BAD_REQUEST),
+            (
+                "/api/cabinet/download/finance-2027/nope.csv",
+                StatusCode::NOT_FOUND,
+            ),
+            ("/api/cabinet/list?drawer=etc", StatusCode::BAD_REQUEST),
+        ] {
+            let req = display_get(uri, Some(tok.as_str()));
+            let resp = file_upload_test_app().oneshot(req).await.unwrap();
+            assert_eq!(resp.status(), want, "uri {uri}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -4590,7 +4804,12 @@ mod tests {
         assert_eq!(v["error"], "invalid filename");
         // Nothing escaped the uploads dir (or was written at all).
         assert!(!dir.join("evil.txt").exists());
-        assert!(!dir.join("uploads").join("evil.txt").exists());
+        assert!(
+            !dir.join("filing-cabinet")
+                .join("uploads")
+                .join("evil.txt")
+                .exists()
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
