@@ -42,6 +42,7 @@ mod ssh;
 mod support_watch;
 mod task_list; // M28 (task 415): task-list validator
 mod tools;
+mod trajectory; // task 482: ATIF-v1.8 trajectory.json export (off hot path)
 mod utils;
 mod voice;
 
@@ -78,6 +79,14 @@ async fn main() {
     let args: Vec<String> = std::env::args().collect();
     if args.get(1).map(|s| s.as_str()) == Some("acp") {
         run_acp_server().await;
+        return;
+    }
+
+    // `helix export-trajectory [path]` — write an ATIF-v1.8
+    // trajectory.json snapshot (task 482) and exit. Explicit operator
+    // action only; nothing exports on the chat/tool hot path.
+    if args.get(1).map(|s| s.as_str()) == Some("export-trajectory") {
+        run_export_trajectory(args.get(2).map(String::as_str)).await;
         return;
     }
 
@@ -129,6 +138,54 @@ async fn run_acp_server() {
     if let Err(e) = crate::acp::server::run_acp_stdio(agent).await {
         eprintln!("ACP server error: {:#}", e);
         std::process::exit(1);
+    }
+}
+
+/// `helix export-trajectory [path]` entry point (task 482).
+///
+/// Loads the persisted sources a fresh process can see — chat history
+/// JSONL, the sub-agent registry file, and the exec log, all resolved
+/// under the same runtime dir the daemon uses — then exports through
+/// the off-hot-path snapshot path (`spawn_blocking` collection + I/O).
+/// Default output is `<runtime_dir>/trajectory.json`. Model name comes
+/// from `HELIX_TRAJECTORY_MODEL` when set; Helix has no single default
+/// model to claim otherwise. Exits non-zero on failure.
+async fn run_export_trajectory(path_arg: Option<&str>) {
+    let config_paths = [
+        "config.toml",
+        "/etc/helix/config.toml",
+        "/usr/local/etc/helix/config.toml",
+    ];
+    let config_path_used = config_paths
+        .iter()
+        .find(|p| fs::read_to_string(p).is_ok())
+        .copied()
+        .unwrap_or("none");
+    let rt_dir = runtime_dir(config_path_used);
+    crate::agents::subagent_registry::set_runtime_dir(rt_dir.clone());
+    let _ = crate::agents::subagent_registry::load_registry();
+    crate::exec_log::set_runtime_dir(rt_dir.clone());
+    crate::chat_history::load_from_disk();
+
+    let path = path_arg
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| rt_dir.join(crate::trajectory::DEFAULT_FILE_NAME));
+    let meta = crate::trajectory::ExportMeta {
+        model_name: std::env::var("HELIX_TRAJECTORY_MODEL")
+            .ok()
+            .filter(|m| !m.trim().is_empty()),
+        ..crate::trajectory::ExportMeta::default()
+    };
+    match crate::trajectory::spawn_snapshot_export(path, meta, true).await {
+        Ok(Ok(written)) => println!("Wrote ATIF trajectory to {}", written.display()),
+        Ok(Err(e)) => {
+            eprintln!("trajectory export failed: {e}");
+            std::process::exit(1);
+        }
+        Err(e) => {
+            eprintln!("trajectory export task failed: {e}");
+            std::process::exit(1);
+        }
     }
 }
 
