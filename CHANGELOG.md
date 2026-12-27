@@ -5,6 +5,9 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
+### Added (task 482)
+- ATIF trajectory export: `helix export-trajectory [path]` writes an ATIF-v1.8 `trajectory.json` (agent name/version/model/tool definitions, sequential system/user/agent steps, tool calls paired with observations, session/trajectory ids, final_metrics token/cost/step totals with llm_call_count in extra, embedded subagent_trajectories, extra metadata). Built from chat history, exec log (metadata only — arg keys and outcome summaries, never values or result bodies), and the sub-agent registry; runtime-trace builder carries the rich in-memory form. Export is explicit-only and runs in spawn_blocking with an atomic write — nothing hooks the chat/tool hot paths. Deterministic canonical serializer plus structural validator; docs in docs/trajectory-export.md.
+
 ### Added (task 481)
 - Major Cobble jr, Army Corps of Engineers: shipped persona, crew registry, @Major input seed. Per-agent backend assignment via persona `backend:` pin; Major and buildout orders dispatch over the hub to Cobble jr ONLY (overrides any requested backend, never the health ladder, no silent fallback, hub failure loud with task id). Reply watchdog: no reply by the 30-minute ack deadline (HELIX_COBBLEJR_ACK_SECS) resends once with the same task id, then troubleshoots (hub health, watcher, task age) and reports; task stays outstanding, never auto-failed or rerouted.
 

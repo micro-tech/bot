@@ -12302,5 +12302,21 @@
                 {"id": "481.4", "status": "pending", "title": "Live drill (Johns step): install, spawn Major Cobble jr buildout, reply returns; watchdog drill with short ack env"}
           ]
     }
+    ,{
+          "id": 482,
+          "title": "ATIF trajectory export trajectory.json",
+          "description": "Export Helix interaction history as ATIF-v1.8 trajectory.json: agent name/version/model/tools, sequential system/user/agent steps, tool_calls plus observations, session/trajectory ids, final_metrics tokens/cost/llm_call_count, embedded subagent_trajectories, extra metadata. Lightweight, async/off hot path, no slowdown, no Python, no framework.",
+          "status": "in_progress",
+          "dependencies": [],
+          "priority": "medium",
+          "details": "Branch ranger-atif-trajectory-export. src/trajectory.rs serde types plus deterministic canonical serializer and validator; builders from chat_history, exec_log (metadata only: arg keys, outcome summaries), subagent_registry (embedded trajectories), runtime_trace (rich form). Export only on explicit helix export-trajectory CLI or spawn_snapshot_export/export_async via spawn_blocking, atomic write. Nothing hooks chat/tool hot paths.",
+          "testStrategy": "cargo test trajectory targeted, lib and bin suites, clippy all-targets -D warnings, fmt check on touched files, task list validator.",
+          "subtasks": [
+                {"id": "482.1", "status": "done", "title": "Error checking: validator catches broken refs/sequences, dangling calls marked, atomic write, pruned subagent refs resolve"},
+                {"id": "482.2", "status": "done", "title": "Cargo test coverage: builders, metrics sums, deterministic serializer round-trip, async export"},
+                {"id": "482.3", "status": "done", "title": "Documentation: docs/trajectory-export.md and CHANGELOG entry"},
+                {"id": "482.4", "status": "pending", "title": "Live drill (Johns step): install, run helix export-trajectory on R630, inspect trajectory.json"}
+          ]
+    }
   ]
 }
