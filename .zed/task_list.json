@@ -12318,5 +12318,22 @@
                 {"id": "482.4", "status": "pending", "title": "Live drill (Johns step): install, run helix export-trajectory on R630, inspect trajectory.json"}
           ]
     }
+  
+    ,{
+          "id": 485,
+          "title": "Filing Cabinet web upload download Rosey finance-2027",
+          "description": "Plus button in chat input uploads into Filing Cabinet storage; cabinet list and download button; secure drawer allowlist and token auth; money docs default Rosey finance-2027 drawer for next year handling.",
+          "status": "in_progress",
+          "dependencies": [],
+          "priority": "high",
+          "details": "Branch ranger-filing-cabinet-web. POST /api/upload stores via FilingCabinet manifest hash, drawers uploads finance-2027 documents township, csv xlsx pdf ofx qfx default finance-2027. GET /api/cabinet/list and download drawer name token gated, hash verified, attachment. UI plus button left of input, cabinet panel download list. Rosey persona finance-2027 intake local only dry-run.",
+          "testStrategy": "cargo test file_upload cabinet, full lib bin, clippy all-targets, fmt touched, validator.",
+          "subtasks": [
+                {"id": "485.1", "status": "done", "title": "Error checking: drawer allowlist, traversal, missing, tamper hash, auth"},
+                {"id": "485.2", "status": "done", "title": "Cargo test coverage: upload list download roundtrip"},
+                {"id": "485.3", "status": "done", "title": "Documentation: CHANGELOG and Rosey persona orders"},
+                {"id": "485.4", "status": "pending", "title": "Live drill (Johns step): install, plus upload statement, cabinet download"}
+          ]
+    }
   ]
 }
