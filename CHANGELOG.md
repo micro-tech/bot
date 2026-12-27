@@ -5,6 +5,9 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
+### Fixed (task 486)
+- Install config zeroing for good: deploy install.sh now versioned in repo, refuses when no nonempty config survivor exists in primary, /etc, or newest backup, backs survivor up outside both locations, restores after pull, post-verifies both copies nonempty identical runtime-user owned 0600. Installer restores newest nonempty .bak when both live copies empty instead of embedded default, syncs primary to /etc after chat-mcp/browser hooks edited primary only, fixes config ownership to runtime user 0600, divergence now fails verification.
+
 ### Added (task 485)
 - Filing Cabinet web storage: + button in the chat input uploads into the Filing Cabinet (manifest + sha256, 0600), money documents (csv/xlsx/pdf/ofx/qfx) default to Sergeant Rosey finance-2027 drawer for next year money handling, other files to uploads; drawer allowlist uploads/finance-2027/documents/township. Token-gated cabinet list panel with per-file Download buttons; download verifies cabinet hash and serves attachment. Rosey persona orders: finance-2027 is her local-only intake, inventory and dry-run before register work, hash mismatch stops work.
 

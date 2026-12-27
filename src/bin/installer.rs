@@ -453,6 +453,12 @@ fn install() {
         ),
     }
 
+    // Task 486: chat-mcp/browser hooks edit ONLY primary config, which
+    // diverged copies Dec 27. Sync primary -> /etc, then give both to
+    // runtime user 0600 (root-owned 0600 locked cobble out: cp denied).
+    sync_primary_config(&primary_runtime_dir);
+    fix_config_ownership(&primary_runtime_dir, &runtime_user);
+
     // ── systemd service ─────────────────────────────────────────────────────
     // Prefer the service file from the source tree if present (more up-to-date).
     let service_src = source_dir.join("helix.service");
@@ -731,6 +737,64 @@ fn safe_write_to_both(name: &str, data: &[u8], primary_runtime_dir: &str) {
     );
 }
 
+/// Newest nonempty `<name>.bak-*` in either runtime dir (task 486).
+/// Dec 27 second install: both live copies empty/default, only a
+/// .bak-* survivor held real config; embedded default must not win.
+fn newest_nonempty_backup(name: &str, dirs: [&Path; 2]) -> Option<PathBuf> {
+    let prefix = format!("{}.bak-", name);
+    let mut found: Vec<PathBuf> = Vec::new();
+    for dir in dirs {
+        if let Ok(entries) = fs::read_dir(dir) {
+            found.extend(entries.flatten().map(|e| e.path()).filter(|p| {
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .map(|n| n.starts_with(&prefix))
+                    .unwrap_or(false)
+                    && nonempty_file(p)
+            }));
+        }
+    }
+    found.sort();
+    found.pop()
+}
+
+/// Sync primary config to /etc after hooks edited primary only (486).
+fn sync_primary_config(primary_runtime_dir: &str) {
+    sync_config_dirs(Path::new(primary_runtime_dir), Path::new("/etc/helix"));
+}
+fn sync_config_dirs(primary: &Path, etc: &Path) {
+    let src = primary.join("config.toml");
+    if !nonempty_file(&src) {
+        eprintln!("WARNING: primary config empty/missing — not syncing to /etc");
+        return;
+    }
+    if let Ok(bytes) = fs::read(&src) {
+        let dest = etc.join("config.toml");
+        if fs::read(&dest).map(|b| b != bytes).unwrap_or(true) && backup_existing(&dest) {
+            match atomic_write(&dest, &bytes) {
+                Ok(()) => {
+                    println!("Synced config.toml -> {}", dest.display());
+                    #[cfg(unix)]
+                    set_secret_mode(&dest);
+                }
+                Err(e) => eprintln!("WARNING: config sync failed: {}", e),
+            }
+        }
+    }
+}
+
+/// Both config copies owned by runtime user, mode 0600 (task 486).
+fn fix_config_ownership(primary_runtime_dir: &str, runtime_user: &str) {
+    for p in [
+        format!("{}/config.toml", primary_runtime_dir),
+        "/etc/helix/config.toml".to_string(),
+    ] {
+        set_ownership(&p, runtime_user, runtime_user);
+        #[cfg(unix)]
+        set_secret_mode(Path::new(&p));
+    }
+}
+
 /// Deploy a tracked config file. A nonempty live copy in `source_dir`
 /// wins; a missing OR EMPTY source falls back to the embedded default
 /// (task 484 — an empty source config must not deploy as empty), and
@@ -750,6 +814,18 @@ fn deploy_tracked_file(name: &str, source_dir: &Path, embedded: &str, primary_ru
             name
         );
         safe_write_to_both(name, &[], primary_runtime_dir);
+    } else if let Some(backup) = newest_nonempty_backup(
+        name,
+        [Path::new(primary_runtime_dir), Path::new("/etc/helix")],
+    ) {
+        eprintln!(
+            "WARNING: {} live copies empty/missing — restoring newest backup {}",
+            name,
+            backup.display()
+        );
+        if let Ok(bytes) = fs::read(&backup) {
+            safe_write_to_both(name, &bytes, primary_runtime_dir);
+        }
     } else {
         if src.exists() {
             eprintln!(
@@ -907,10 +983,13 @@ fn verify_installation(primary_runtime_dir: &str) {
         let secondary = format!("/etc/helix/{}", f);
         match (fs::read(&primary), fs::read(&secondary)) {
             (Ok(a), Ok(b)) if a == b => println!("✓ {} matches {}", primary, secondary),
-            (Ok(_), Ok(_)) => eprintln!(
-                "✗ DIVERGENCE: {} and {} differ — the primary copy wins at runtime; reconcile or reinstall",
-                primary, secondary
-            ),
+            (Ok(_), Ok(_)) => {
+                eprintln!(
+                    "✗ DIVERGENCE: {} and {} differ — the primary copy wins at runtime; reconcile or reinstall",
+                    primary, secondary
+                );
+                all_good = false;
+            }
             _ => eprintln!(
                 "✗ Could not compare {} and {} (one is missing — see above)",
                 primary, secondary
@@ -1057,6 +1136,35 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn newest_backup_ignores_empty_and_picks_latest() {
+        let (a, b) = dirs("bakpick");
+        fs::write(b.join("config.toml.bak-100"), b"old").unwrap();
+        fs::write(b.join("config.toml.bak-200"), b"").unwrap();
+        fs::write(a.join("config.toml.bak-150"), b"newest-good").unwrap();
+        let picked = newest_nonempty_backup("config.toml", [&a, &b]).unwrap();
+        assert_eq!(fs::read(picked).unwrap(), b"newest-good");
+    }
+
+    #[test]
+    fn sync_config_dirs_copies_primary_to_etc() {
+        let (a, b) = dirs("sync");
+        fs::write(a.join("config.toml"), b"primary-plus-chat-block").unwrap();
+        fs::write(b.join("config.toml"), b"stale-etc").unwrap();
+        sync_config_dirs(&a, &b);
+        assert_eq!(
+            fs::read(b.join("config.toml")).unwrap(),
+            b"primary-plus-chat-block"
+        );
+        // empty primary never syncs over etc
+        fs::write(a.join("config.toml"), b"").unwrap();
+        sync_config_dirs(&a, &b);
+        assert_eq!(
+            fs::read(b.join("config.toml")).unwrap(),
+            b"primary-plus-chat-block"
+        );
     }
 
     #[test]

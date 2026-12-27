@@ -12350,5 +12350,20 @@
                 {"id": "485.4", "status": "pending", "title": "Live drill (Johns step): install, plus upload statement, cabinet download"}
           ]
     }
+    ,{
+          "id": 486,
+          "title": "Install config zeroing fix for good",
+          "description": "Dec 27 second install: home install.sh backed up empty config sha e3b0, embedded default deployed, chat-mcp append diverged copies, root-owned 0600 cp permission denied. Version install.sh in repo refusing empty survivor, installer restores newest nonempty bak, syncs primary to etc after hooks, runtime user ownership 0600, divergence fails verify.",
+          "status": "in_progress", "dependencies": [], "priority": "high",
+          "details": "Branch ranger-install-config-guard2. install.sh survivor primary etc newest bak or refuse, backup outside both, restore after pull, post verify identical owner mode. installer newest_nonempty_backup, sync_config_dirs, fix_config_ownership.",
+          "testStrategy": "bash -n install.sh, cargo test bin installer, full test, clippy, fmt, validator.",
+          "subtasks": [
+                {"id": "486.1", "status": "done", "title": "Error checking: empty survivor refused, bak restore, empty primary never syncs, divergence fails"},
+                {"id": "486.2", "status": "done", "title": "Cargo test coverage: backup pick and sync tests plus bash syntax"},
+                {"id": "486.3", "status": "done", "title": "Documentation: CHANGELOG task 486 and install.sh header rules"},
+                {"id": "486.4", "status": "pending", "title": "Live drill (Johns step): use repo install.sh on R630, both configs nonempty identical cobble 0600, web 0.0.0.0:8443"}
+          ]
+    }
+
   ]
 }
