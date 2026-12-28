@@ -3550,6 +3550,7 @@ fn normalize_slash_command(text: &str) -> Option<String> {
             | "emotion"
             | "persona"
             | "support"
+            | "updates"
             | "nest"
             | "ha"
             | "help"
@@ -6197,6 +6198,7 @@ mod tests {
         assert!(is_known_slash_command("  /Emotion  "));
         assert!(is_known_slash_command("/help"));
         assert!(is_known_slash_command("/support drafts"));
+        assert!(is_known_slash_command("/updates list"));
         // Ordinary chat, paths, and unknown slash text stay chat.
         assert!(!is_known_slash_command("hello /emotion"));
         // Addressing prefix pasted with the command (2026-12-19 drill).
