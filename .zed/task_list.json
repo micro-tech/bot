@@ -12421,5 +12421,20 @@
                 {"id": "489.4", "status": "pending", "title": "Live drill (Johns step): merge, rustup update on R630, install, confirm rustc 1.101.0"}
           ]
     }
+    ,{
+          "id": 493,
+          "title": "Fix unclosed delimiter in handle_slash_command updates arm",
+          "description": "John 2026-12-28 R630 build failed unclosed delimiter handle_slash_command line 3562 after PR 187 server updates merged into PreRelese 0836192.",
+          "status": "in_progress", "dependencies": [], "priority": "high",
+          "details": "Updates slash arm missing closing braces before nest ha arm, merge of PR 187 into tree with PR 186 nest arm. Braces restored and updates added to normalize_slash_command verb list so chat typed updates reaches deterministic handler.",
+          "testStrategy": "cargo fmt check, cargo check all-targets, targeted slash command tests, clippy all-targets, task validator.",
+          "subtasks": [
+                {"id": "493.1", "status": "done", "title": "Error checking: reproduce unclosed delimiter on origin PreRelese 0836192, identify missing updates arm braces"},
+                {"id": "493.2", "status": "pending", "title": "Cargo test coverage: check all-targets and slash command tests pass"},
+                {"id": "493.3", "status": "done", "title": "Documentation: CHANGELOG task 493"},
+                {"id": "493.4", "status": "pending", "title": "Live drill (Johns step): merge, pull and install on R630, confirm build completes and web UI loads"}
+          ]
+    }
+
   ]
 }
