@@ -3784,6 +3784,8 @@ fn handle_slash_command(cmd: &str) -> String {
                     None => "Usage: /updates discard <id>".to_string(),
                 },
                 _ => "Usage: /updates [list|run <id>|discard <id>]".to_string(),
+            }
+        }
         "nest" | "ha" => {
             // /nest [status|discover|pending|approve <id>|discard <id>]
             // Task 487: approval is John-only here; the home_assistant
