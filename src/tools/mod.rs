@@ -15,6 +15,7 @@ pub mod network_discovery;
 pub mod project_scanner;
 pub mod receipt_parse;
 pub mod register_csv;
+pub mod server_updates;
 pub mod shell_security;
 pub mod shell_tool;
 pub mod subagent_tool;
@@ -94,6 +95,9 @@ fn execute_inner(name: &str, args: &Value) -> String {
         // The tool itself enforces the gate, the denylist, timeouts,
         // output caps, and workdir confinement.
         "run_shell" => shell_tool::run_shell(args),
+        // Server update scripts (task 487): stage-only for the model;
+        // execution is Johns /updates run slash command.
+        "server_update" => server_updates::server_update(args),
         // Commander delegation (task 214): spin up a sub-agent on a chosen backend.
         "spawn_subagent" => subagent_tool::spawn_subagent(args),
         "mess_hall_post" => crate::mess_hall::tool_post(args),
@@ -683,6 +687,32 @@ fn static_tool_definitions() -> &'static Vec<Value> {
                             }
                         },
                         "required": ["command"]
+                    }
+                }
+            }),
+            // Server update scripts (task 487) — stage-only; John runs via /updates.
+            serde_json::json!({
+                "type": "function",
+                "function": {
+                    "name": "server_update",
+                    "description": "Stage a fixed update script run on one of Johns Proxmox guests, or list hosts and pending requests. Hosts: ollama 192.168.1.149, voice 192.168.1.142, adguard 192.168.1.53, helix 192.168.1.168, okf 192.168.1.106, home-assistant 192.168.1.154. Scripts: linux runs update-linux.sh on any listed host; ollama runs update-ollama.sh only on the ollama host. Staging runs nothing: John approves and executes with the /updates run slash command. No other host, script, or command is possible.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "action": {
+                                "type": "string",
+                                "description": "list or stage"
+                            },
+                            "host": {
+                                "type": "string",
+                                "description": "Host name or allowlisted IP, required for stage"
+                            },
+                            "script": {
+                                "type": "string",
+                                "description": "linux or ollama (default linux; ollama only on 192.168.1.149)"
+                            }
+                        },
+                        "required": ["action"]
                     }
                 }
             }),

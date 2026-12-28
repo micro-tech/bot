@@ -79,7 +79,7 @@ pub fn is_untrusted_tool(name: &str) -> bool {
 /// threat model than an internet-exposed service). Block only the high-risk
 /// actions (shell exec, file writes); everything else — including send_email,
 /// set_belief, bayes_update and all read-only tools — gets warn-and-log.
-const BLOCK_TOOLS: &[&str] = &["run_shell", "write_note"];
+const BLOCK_TOOLS: &[&str] = &["run_shell", "write_note", "server_update"];
 
 /// Process-global shingle set of seen untrusted content, plus the raw entries
 /// (for bounded eviction). Built incrementally: tagging inserts shingles once,
