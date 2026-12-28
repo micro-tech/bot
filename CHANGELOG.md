@@ -5,6 +5,9 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
+### Fixed (task 496)
+- Persona merge break: PR 195 AGENTS.md index and PR 197 SKILL.md index collided in composed_commander_text_in (parts not in scope, Option returned from String fn) and broke the R630 build; sub-agent composition had also lost the AGENTS index. Both compositions now combine AGENTS index, persona body, job plus skills index, and reminder.
+
 ### Fixed (task 493)
 - Unclosed delimiter in handle_slash_command broke the R630 build after PR 187 merged: the updates arm was missing its closing braces before the nest/ha arm (braces restored in PR 192). Follow-up: updates added to the slash-command normalizer so /updates typed in chat reaches the deterministic handler instead of the model.
 
