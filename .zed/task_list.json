@@ -12420,6 +12420,20 @@
                 {"id": "489.3", "status": "done", "title": "Documentation: CHANGELOG task 489 Rust toolchain 1.101.0 entry"},
                 {"id": "489.4", "status": "pending", "title": "Live drill (Johns step): merge, rustup update on R630, install, confirm rustc 1.101.0"}
           ]
+    },
+    {
+          "id": 492,
+          "title": "Delete marketplace.rs leftover scaffolding",
+          "description": "John 2026-12-28: crew delete marketplace.rs leftover. Surveyor verdict: June HyEvo-era scaffolding, 70 lines in-memory metadata publish discover install, zero callers, zero tests, never instantiated, not unfinished work. SKILL.md index-card loader supersedes the idea. Task 490 claimed by context compressor and skill index branches, 491 by agents-md branch, so this is 492.",
+          "status": "in_progress", "dependencies": [], "priority": "low",
+          "details": "Branch ranger-delete-marketplace from origin/PreRelese 0836192. Deleted src/skills/marketplace.rs and pub mod marketplace line; updated stale reconciliation notes in src/skills/mod.rs and docs/self-skills-contract.md. Historical task 361 mentions in task list left as history. No behavior change. Drive-by: PreRelese 0836192 did not parse, PR 187 merge dropped two closing braces of the updates slash arm in web_server mod.rs; restored so branch builds.",
+          "testStrategy": "grep marketplace outside historical task entries, cargo fmt check, cargo clippy all-targets -D warnings, full cargo test incl validator and bins, CARGO_TARGET_DIR unset.",
+          "subtasks": [
+                {"id": "492.1", "status": "done", "title": "Error checking: grep confirms zero callers outside deleted file and stale notes updated"},
+                {"id": "492.2", "status": "done", "title": "Cargo test coverage: full cargo test and clippy all-targets clean after deletion"},
+                {"id": "492.3", "status": "done", "title": "Documentation: CHANGELOG task 492 and self-skills contract note updated"},
+                {"id": "492.4", "status": "pending", "title": "Live drill (Johns step): merge install R630, Helix starts normal, skills unchanged"}
+          ]
     }
   ]
 }
