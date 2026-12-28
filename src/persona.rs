@@ -1444,17 +1444,17 @@ pub fn composed_commander_text_in(dir: &Path) -> String {
     let reminder = crate::security::INSTRUCTION_REMINDER;
     // Task 495: skills index cards (name/description/path only) ride in
     // context; bodies load one at a time via skill_lookup.
-    let index = crate::skill_index::index_block()
+    let skills = crate::skill_index::index_block()
         .map(|b| format!("\n\n{b}"))
         .unwrap_or_default();
-    match load_persona(None) {
-        Some(p) => Some(format!(
-            "{}\n\n---\n\n{}{}\n\n{}",
-            p.body, job, index, reminder
-        )),
-        None => Some(format!("{}{}\n\n{}", job, index, reminder)),
+    let mut parts: Vec<String> = Vec::new();
+    if let Some(index) = agents_index_in(dir) {
+        parts.push(index);
     }
-    parts.push(job.to_string());
+    if let Some(p) = load_persona_in(dir, None) {
+        parts.push(p.body);
+    }
+    parts.push(format!("{job}{skills}"));
     parts.push(reminder.to_string());
     parts.join("\n\n---\n\n")
 }
@@ -1493,15 +1493,19 @@ pub fn compose_subagent_prompt_in(
     // task behind the job/reminder text or the tool list.
     match load_persona_in(dir, Some(role_hint)) {
         Some(p) => SubagentPrompt {
-            system: Some(format!(
-                "{}\n\n---\n\n{}{}\n\n{}",
-                p.body,
-                job,
-                crate::skill_index::index_block()
+            system: Some({
+                let skills = crate::skill_index::index_block()
                     .map(|b| format!("\n\n{b}"))
-                    .unwrap_or_default(),
-                reminder
-            )),
+                    .unwrap_or_default();
+                let mut parts: Vec<String> = Vec::new();
+                if let Some(index) = agents_index_in(dir) {
+                    parts.push(index);
+                }
+                parts.push(p.body);
+                parts.push(format!("{job}{skills}"));
+                parts.push(reminder.to_string());
+                parts.join("\n\n---\n\n")
+            }),
             user: format!(
                 "You are a sub-agent ({}). Your commander's orders:\n\n{}\n\nYour task, repeated so it cannot be missed:\n\n{}",
                 task_id, task, task

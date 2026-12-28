@@ -12464,5 +12464,20 @@
                 {"id": "495.4", "status": "pending", "title": "Live drill (Johns step): merge install R630, drop a real skill in runtime skills dir, ask Helix to use it, confirm skill_lookup loads it"}
           ]
     }
+
+,{
+          "id": 496,
+          "title": "Fix persona.rs merge break parts scope",
+          "description": "PR 195 AGENTS.md and PR 197 SKILL.md merges collided in composed_commander_text_in: parts vec lost, Option match returned from String fn, R630 build broke. Sub-agent composition also lost AGENTS index.",
+          "status": "in_progress", "dependencies": [], "priority": "high",
+          "details": "Combine both: commander parts = AGENTS index, commander persona, job plus skills index, reminder. Sub-agent system parts = AGENTS index, dispatched role body, job plus skills index, reminder.",
+          "testStrategy": "cargo check all-targets, cargo test persona, fmt check, clippy all-targets -D warnings, validator.",
+          "subtasks": [
+                {"id": "496.1", "status": "done", "title": "Error checking: merged composition keeps AGENTS index and skills index, no parts scope or type error"},
+                {"id": "496.2", "status": "done", "title": "Cargo test coverage: persona agents_md tests pass"},
+                {"id": "496.3", "status": "done", "title": "Documentation: CHANGELOG task 496"},
+                {"id": "496.4", "status": "pending", "title": "Live drill (Johns step): merge pull install R630, build completes, web UI loads"}
+          ]
+    }
   ]
 }
