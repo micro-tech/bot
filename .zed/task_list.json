@@ -12407,5 +12407,19 @@
                 {"id": "489.4", "status": "pending", "title": "Live drill (Johns step): merge install R630, check logs/tool_calls.jsonl grows, network_capture hourly line resumes, journal OKF 404 no longer every minute"}
           ]
     }
+    ,{
+          "id": 489,
+          "title": "Bump Rust toolchain pin to 1.101.0",
+          "description": "John 2026-12-28: Rust 1.101.0 is out, crew bump Helix and grok-cli. This task is Helix only: rust-toolchain.toml channel and CI toolchain 1.100.1 to 1.101.0. Cargo rust-version MSRV stays 1.99.0; historical 1.100.x mentions stay.",
+          "status": "in_progress", "dependencies": [], "priority": "medium",
+          "details": "Branch ranger-rust-1-101 from origin/PreRelese af86599 (PR 185 fmt fix and PR 186 already merged; PR 187 server updates still open and not stacked on, its task 487 already used on PreRelese so this is 489). Pins found by grep: rust-toolchain.toml channel, .github/workflows/ci.yml Install Rust name plus toolchain. No other live 1.100.x pin in Cargo.toml, readme, install.sh, scripts, docs, or installer. Sandbox toolchain 1.101.0 installed with clippy and rustfmt; concurrent sibling install raced rustup and left cargo and rust-std partial, both repaired by component remove plus add and verified. Verification results recorded in the PR body.",
+          "testStrategy": "rustc and cargo 1.101.0 version check, cargo fmt --all -- --check, cargo clippy --all-targets -D warnings, full cargo test lib bin validator with task-262 stubs, CARGO_TARGET_DIR unset.",
+          "subtasks": [
+                {"id": "489.1", "status": "done", "title": "Error checking: grep all 1.100.x pins, MSRV and historical mentions untouched, no stacking on PR 187"},
+                {"id": "489.2", "status": "done", "title": "Cargo test coverage: fmt check, clippy all-targets -D warnings, full cargo test on 1.101.0"},
+                {"id": "489.3", "status": "done", "title": "Documentation: CHANGELOG task 489 Rust toolchain 1.101.0 entry"},
+                {"id": "489.4", "status": "pending", "title": "Live drill (Johns step): merge, rustup update on R630, install, confirm rustc 1.101.0"}
+          ]
+    }
   ]
 }
