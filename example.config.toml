@@ -9,6 +9,10 @@ name = "server"
 url = "http://192.168.1.149:11434"
 #slow not responding
 model = "qwen3.5:0.8b"
+# Task 490 context compressor: per-model context limit (tokens) and the
+# fraction at which older history is summarized (default 32768 / 0.80).
+#context_limit = 32768
+#compress_at = 0.80
 #model = "llama3.2:1b"
 
 [[backends]]
@@ -33,6 +37,9 @@ model = "gemma4:e4b"
 #   gemini-2.0-flash-thinking (reasoning model)
 #   gemini-2.5-pro-preview-03-25  (most capable)
 model = "gemini-3.6-flash"
+# Task 490: same context compressor keys as [[backends]] entries.
+#context_limit = 1048576
+#compress_at = 0.80
 
 [web]
 bind = "0.0.0.0"
@@ -281,3 +288,11 @@ trace_file = "okf_traces.jsonl" # JSONL append target for POST /okf/traces
 # timeout_secs = 10
 # Reads are direct; set temperature/mode stages a pending change John
 # approves in chat with /nest approve <id>.
+
+# SKILL.md index-card loader (task 495): on-disk skills in
+# <runtime>/skills/<name>/SKILL.md (or flat <name>.md), frontmatter
+# name + description. Only index cards (name/description/path) enter
+# context; the model loads one body on demand via skill_lookup.
+# Overrides are environment, not config keys:
+#   HELIX_SKILLS_DIR=/path/to/skills
+#   HELIX_SKILLS_ALLOW=receipts,network-check   # optional allowlist

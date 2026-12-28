@@ -13,6 +13,7 @@ pub mod chat_history;
 pub mod chat_mcp_install; // task 295: chat-mcp installer hook (binary + config + [[mcp.servers]] block)
 pub mod cobblejr; // task 426: Cobble-jr as a fourth backend via hub dispatch (v1+v2)
 pub mod config;
+pub mod context_compressor; // task 490: per-model context limit + compress_at
 pub mod cpu;
 pub mod cron;
 pub mod emotion; // task 446: emotion-bubble pre-process hook
@@ -37,6 +38,7 @@ pub mod reliability; // task 466: reliability compare + context audit
 pub mod router;
 pub mod security;
 pub mod self_improve; // tasks 277+: self-improving loop (Phase 0 config first)
+pub mod skill_index; // task 495: SKILL.md index-card loader
 pub mod skills;
 pub mod ssh;
 pub mod support_watch; // task 256: SYSADMIN-01 adaptive support-mail poll loop

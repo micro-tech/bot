@@ -12408,17 +12408,17 @@
           ]
     }
     ,{
-          "id": 489,
+          "id": 494,
           "title": "Bump Rust toolchain pin to 1.101.0",
           "description": "John 2026-12-28: Rust 1.101.0 is out, crew bump Helix and grok-cli. This task is Helix only: rust-toolchain.toml channel and CI toolchain 1.100.1 to 1.101.0. Cargo rust-version MSRV stays 1.99.0; historical 1.100.x mentions stay.",
           "status": "in_progress", "dependencies": [], "priority": "medium",
-          "details": "Branch ranger-rust-1-101 from origin/PreRelese af86599 (PR 185 fmt fix and PR 186 already merged; PR 187 server updates still open and not stacked on, its task 487 already used on PreRelese so this is 489). Pins found by grep: rust-toolchain.toml channel, .github/workflows/ci.yml Install Rust name plus toolchain. No other live 1.100.x pin in Cargo.toml, readme, install.sh, scripts, docs, or installer. Sandbox toolchain 1.101.0 installed with clippy and rustfmt; concurrent sibling install raced rustup and left cargo and rust-std partial, both repaired by component remove plus add and verified. Verification results recorded in the PR body.",
+          "details": "Branch ranger-rust-1-101 from origin/PreRelese af86599 (PR 185 fmt fix and PR 186 already merged; PR 187 server updates still open and not stacked on, its task 487 already used on PreRelese so this is 494 renumbered from duplicate 489). Pins found by grep: rust-toolchain.toml channel, .github/workflows/ci.yml Install Rust name plus toolchain. No other live 1.100.x pin in Cargo.toml, readme, install.sh, scripts, docs, or installer. Sandbox toolchain 1.101.0 installed with clippy and rustfmt; concurrent sibling install raced rustup and left cargo and rust-std partial, both repaired by component remove plus add and verified. Verification results recorded in the PR body.",
           "testStrategy": "rustc and cargo 1.101.0 version check, cargo fmt --all -- --check, cargo clippy --all-targets -D warnings, full cargo test lib bin validator with task-262 stubs, CARGO_TARGET_DIR unset.",
           "subtasks": [
-                {"id": "489.1", "status": "done", "title": "Error checking: grep all 1.100.x pins, MSRV and historical mentions untouched, no stacking on PR 187"},
-                {"id": "489.2", "status": "done", "title": "Cargo test coverage: fmt check, clippy all-targets -D warnings, full cargo test on 1.101.0"},
-                {"id": "489.3", "status": "done", "title": "Documentation: CHANGELOG task 489 Rust toolchain 1.101.0 entry"},
-                {"id": "489.4", "status": "pending", "title": "Live drill (Johns step): merge, rustup update on R630, install, confirm rustc 1.101.0"}
+                {"id": "494.1", "status": "done", "title": "Error checking: grep all 1.100.x pins, MSRV and historical mentions untouched, no stacking on PR 187"},
+                {"id": "494.2", "status": "done", "title": "Cargo test coverage: fmt check, clippy all-targets -D warnings, full cargo test on 1.101.0"},
+                {"id": "494.3", "status": "done", "title": "Documentation: CHANGELOG task 494 Rust toolchain 1.101.0 entry"},
+                {"id": "494.4", "status": "pending", "title": "Live drill (Johns step): merge, rustup update on R630, install, confirm rustc 1.101.0"}
           ]
     },
     {
@@ -12450,18 +12450,18 @@
           ]
     }
 
-    ,{
-          "id": 491,
-          "title": "AGENTS.md main index rules plus agents role files",
-          "description": "John 2026-12-28: no main agent md file with md file for each sub. Add AGENTS.md convention: main index and rules, agents role md each sub, loader injects main summary and roster, sub file loads only on dispatch, migration from shipped personas.",
+,{
+          "id": 495,
+          "title": "SKILL.md index-card loader",
+          "description": "John 2026-12-28: on-disk SKILL.md skills with a master index card list so the LLM does not load them all at once.",
           "status": "in_progress", "dependencies": [], "priority": "high",
-          "details": "Branch ranger-agents-md. Repo root AGENTS.md single source shipped template, migrate_agents_md_in seeds runtime AGENTS.md never overwriting or bypassing pending, shipped personas seed agents role md, agents_index_in capped summary rules plus generated roster without sub bodies, commander and dispatch composition inject index, dispatch loads only its role file, canonical containment refuses symlink escape for load roster read save backend.",
-          "testStrategy": "cargo test persona agents_md, full cargo test, clippy all-targets -D warnings, fmt check, task validator.",
+          "details": "src/skill_index.rs scans runtime skills dir (HELIX_SKILLS_DIR override) for name/SKILL.md folders and flat name.md, frontmatter name/description/enabled, indexing reads 4KB head only. Master index name/description/path injected into commander and sub-agent system text; skill_lookup tool loads exactly one body, strict name charset, canonical path must stay in skills dir, 64KB cap, HELIX_SKILLS_ALLOW allowlist. Example template assets/skills/example-skill/SKILL.md disabled.",
+          "testStrategy": "cargo test skill_index, full cargo test, clippy all-targets -D warnings, fmt check, validator.",
           "subtasks": [
-                {"id": "491.1", "status": "done", "title": "Error checking: traversal role refused, symlink escape refused load roster read save, migration never overwrites"},
-                {"id": "491.2", "status": "done", "title": "Cargo test coverage: migration index dispatch only own sub commander index tests"},
-                {"id": "491.3", "status": "done", "title": "Documentation: AGENTS.md, readme persona system, CHANGELOG task 491"},
-                {"id": "491.4", "status": "pending", "title": "Live drill (Johns step): merge install R630, confirm AGENTS.md seeded and crew dispatch carries index"}
+                {"id": "495.1", "status": "done", "title": "Error checking: traversal and symlink escape refused, disabled and no-frontmatter excluded, duplicate names first wins"},
+                {"id": "495.2", "status": "done", "title": "Cargo test coverage: index cards carry no bodies, lookup loads one, empty dir no index block"},
+                {"id": "495.3", "status": "done", "title": "Documentation: CHANGELOG, example.config skills env notes, example SKILL.md template"},
+                {"id": "495.4", "status": "pending", "title": "Live drill (Johns step): merge install R630, drop a real skill in runtime skills dir, ask Helix to use it, confirm skill_lookup loads it"}
           ]
     }
   ]

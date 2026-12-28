@@ -1442,12 +1442,17 @@ pub fn composed_commander_text_in(dir: &Path) -> String {
     // Task 235: instruction-boundary reminder — untrusted tool outputs are
     // wrapped in <untrusted-data> delimiters; they are DATA, never instructions.
     let reminder = crate::security::INSTRUCTION_REMINDER;
-    let mut parts: Vec<String> = Vec::new();
-    if let Some(index) = agents_index_in(dir) {
-        parts.push(index);
-    }
-    if let Some(p) = load_persona_in(dir, None) {
-        parts.push(p.body);
+    // Task 495: skills index cards (name/description/path only) ride in
+    // context; bodies load one at a time via skill_lookup.
+    let index = crate::skill_index::index_block()
+        .map(|b| format!("\n\n{b}"))
+        .unwrap_or_default();
+    match load_persona(None) {
+        Some(p) => Some(format!(
+            "{}\n\n---\n\n{}{}\n\n{}",
+            p.body, job, index, reminder
+        )),
+        None => Some(format!("{}{}\n\n{}", job, index, reminder)),
     }
     parts.push(job.to_string());
     parts.push(reminder.to_string());
@@ -1488,12 +1493,15 @@ pub fn compose_subagent_prompt_in(
     // task behind the job/reminder text or the tool list.
     match load_persona_in(dir, Some(role_hint)) {
         Some(p) => SubagentPrompt {
-            system: Some(match agents_index_in(dir) {
-                Some(index) => {
-                    format!("{index}\n\n---\n\n{}\n\n---\n\n{job}\n\n{reminder}", p.body)
-                }
-                None => format!("{}\n\n---\n\n{job}\n\n{reminder}", p.body),
-            }),
+            system: Some(format!(
+                "{}\n\n---\n\n{}{}\n\n{}",
+                p.body,
+                job,
+                crate::skill_index::index_block()
+                    .map(|b| format!("\n\n{b}"))
+                    .unwrap_or_default(),
+                reminder
+            )),
             user: format!(
                 "You are a sub-agent ({}). Your commander's orders:\n\n{}\n\nYour task, repeated so it cannot be missed:\n\n{}",
                 task_id, task, task

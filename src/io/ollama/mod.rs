@@ -115,6 +115,9 @@ pub struct BackendConfig {
     pub api_key: Option<String>,
     /// Optional display label (tasks 441/447); None = kind-derived.
     pub label: Option<String>,
+    /// Task 490: per-model context settings (`context_limit` tokens,
+    /// `compress_at` fraction, default 0.80) for the compressor.
+    pub context: crate::context_compressor::ContextSettings,
 }
 
 /// Parse local backend entries from config TOML (tasks 437/447).
@@ -175,6 +178,17 @@ pub fn parse_backend_configs(config_str: &str) -> (Vec<BackendConfig>, Vec<Strin
                 .and_then(|k| k.as_str())
                 .filter(|k| !k.is_empty())
                 .map(String::from);
+            // Task 490: per-model context limit + compress_at (0.80
+            // default). Invalid values warn and fall back to defaults.
+            let context_limit = entry.get("context_limit").and_then(|v| v.as_integer());
+            let compress_at = entry.get("compress_at").and_then(|v| v.as_float());
+            for problem in
+                crate::context_compressor::ContextSettings::validate(context_limit, compress_at)
+            {
+                warnings.push(format!("[[{section}]] entry '{name}': {problem}"));
+            }
+            let context =
+                crate::context_compressor::ContextSettings::from_config(context_limit, compress_at);
             backends.push(BackendConfig {
                 name: name.to_string(),
                 url: url.to_string(),
@@ -182,6 +196,7 @@ pub fn parse_backend_configs(config_str: &str) -> (Vec<BackendConfig>, Vec<Strin
                 kind,
                 api_key,
                 label,
+                context,
             });
         }
     }
@@ -1277,8 +1292,11 @@ pub mod tools {
     const MAX_TOOL_RESULT_CHARS: usize = 8_000;
 
     /// Sliding-window cap on the message history sent to Ollama: the original
-    /// user prompt (index 0) plus the most recent turns.
-    const MAX_HISTORY_MESSAGES: usize = 21;
+    /// user prompt (index 0) plus the most recent turns. Task 490: raised
+    /// 21 -> 121 — the context compressor (per-model context_limit x
+    /// compress_at) is now the real bound; this cap only stops a runaway
+    /// tool loop from growing messages without limit between compressions.
+    const MAX_HISTORY_MESSAGES: usize = 121;
 
     /// Drop the oldest middle messages, always keeping the original user
     /// prompt (index 0) and the most recent `MAX_HISTORY_MESSAGES - 1`.
@@ -1481,6 +1499,13 @@ pub mod tools {
         let stream = on_token.is_some();
 
         loop {
+            // Task 490: context compressor — at compress_at (default
+            // 80%) of this model's context_limit, summarize the oldest
+            // middle messages deterministically (system + recent kept).
+            crate::context_compressor::compress_messages(
+                &mut messages,
+                crate::context_compressor::settings_for_model(model),
+            );
             // Sliding-window cap: the history would otherwise grow without
             // bound across tool rounds, re-sending everything every turn.
             cap_history(&mut messages);
@@ -1786,14 +1811,18 @@ pub mod tools {
 
         #[test]
         fn test_cap_history_keeps_prompt_and_recent() {
-            let mut msgs: Vec<Value> = (0..50)
+            let total = MAX_HISTORY_MESSAGES + 29;
+            let mut msgs: Vec<Value> = (0..total)
                 .map(|i| json!({"role": "user", "content": format!("msg {}", i)}))
                 .collect();
             msgs[0] = json!({"role": "user", "content": "ORIGINAL PROMPT"});
             cap_history(&mut msgs);
             assert_eq!(msgs.len(), MAX_HISTORY_MESSAGES);
             assert_eq!(msgs[0]["content"], "ORIGINAL PROMPT");
-            assert_eq!(msgs[msgs.len() - 1]["content"], "msg 49");
+            assert_eq!(
+                msgs[msgs.len() - 1]["content"],
+                format!("msg {}", total - 1)
+            );
         }
 
         #[test]
@@ -1807,12 +1836,14 @@ pub mod tools {
         fn test_cap_history_drops_orphaned_tool_messages() {
             // GIVEN a history where the drain would leave a "tool" result at
             // index 1 with its assistant tool_call drained away:
-            let mut msgs: Vec<Value> = (0..50)
+            let total = MAX_HISTORY_MESSAGES + 29;
+            let mut msgs: Vec<Value> = (0..total)
                 .map(|i| json!({"role": "user", "content": format!("msg {}", i)}))
                 .collect();
             msgs[0] = json!({"role": "user", "content": "ORIGINAL PROMPT"});
-            // Index 30 becomes index 1 after the drain (keep = 20).
-            msgs[30] = json!({"role": "tool", "content": "orphaned result"});
+            // First kept tail index becomes index 1 after the drain.
+            let orphan_idx = total - (MAX_HISTORY_MESSAGES - 1);
+            msgs[orphan_idx] = json!({"role": "tool", "content": "orphaned result"});
             // WHEN the history is capped,
             cap_history(&mut msgs);
             // THEN the orphan is gone, the prompt survives, and the window
