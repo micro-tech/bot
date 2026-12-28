@@ -12450,5 +12450,19 @@
           ]
     }
 
+    ,{
+          "id": 491,
+          "title": "AGENTS.md main index rules plus agents role files",
+          "description": "John 2026-12-28: no main agent md file with md file for each sub. Add AGENTS.md convention: main index and rules, agents role md each sub, loader injects main summary and roster, sub file loads only on dispatch, migration from shipped personas.",
+          "status": "in_progress", "dependencies": [], "priority": "high",
+          "details": "Branch ranger-agents-md. Repo root AGENTS.md single source shipped template, migrate_agents_md_in seeds runtime AGENTS.md never overwriting or bypassing pending, shipped personas seed agents role md, agents_index_in capped summary rules plus generated roster without sub bodies, commander and dispatch composition inject index, dispatch loads only its role file, canonical containment refuses symlink escape for load roster read save backend.",
+          "testStrategy": "cargo test persona agents_md, full cargo test, clippy all-targets -D warnings, fmt check, task validator.",
+          "subtasks": [
+                {"id": "491.1", "status": "done", "title": "Error checking: traversal role refused, symlink escape refused load roster read save, migration never overwrites"},
+                {"id": "491.2", "status": "done", "title": "Cargo test coverage: migration index dispatch only own sub commander index tests"},
+                {"id": "491.3", "status": "done", "title": "Documentation: AGENTS.md, readme persona system, CHANGELOG task 491"},
+                {"id": "491.4", "status": "pending", "title": "Live drill (Johns step): merge install R630, confirm AGENTS.md seeded and crew dispatch carries index"}
+          ]
+    }
   ]
 }
