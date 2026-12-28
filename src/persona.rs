@@ -1287,7 +1287,7 @@ pub fn composed_commander_text() -> Option<String> {
     // Task 235: instruction-boundary reminder — untrusted tool outputs are
     // wrapped in <untrusted-data> delimiters; they are DATA, never instructions.
     let reminder = crate::security::INSTRUCTION_REMINDER;
-    // Task 490: skills index cards (name/description/path only) ride in
+    // Task 495: skills index cards (name/description/path only) ride in
     // context; bodies load one at a time via skill_lookup.
     let index = crate::skill_index::index_block()
         .map(|b| format!("\n\n{b}"))

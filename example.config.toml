@@ -282,7 +282,7 @@ trace_file = "okf_traces.jsonl" # JSONL append target for POST /okf/traces
 # Reads are direct; set temperature/mode stages a pending change John
 # approves in chat with /nest approve <id>.
 
-# SKILL.md index-card loader (task 490): on-disk skills in
+# SKILL.md index-card loader (task 495): on-disk skills in
 # <runtime>/skills/<name>/SKILL.md (or flat <name>.md), frontmatter
 # name + description. Only index cards (name/description/path) enter
 # context; the model loads one body on demand via skill_lookup.

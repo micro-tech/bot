@@ -8,7 +8,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 ### Fixed (task 493)
 - Unclosed delimiter in handle_slash_command broke the R630 build after PR 187 merged: the updates arm was missing its closing braces before the nest/ha arm (braces restored in PR 192). Follow-up: updates added to the slash-command normalizer so /updates typed in chat reaches the deterministic handler instead of the model.
 
-### Added (task 490)
+### Added (task 495)
 - SKILL.md index-card loader: on-disk skills in the runtime skills dir (HELIX_SKILLS_DIR override), one folder per skill with SKILL.md or flat .md files, frontmatter name/description/enabled. Indexing reads only the 4KB frontmatter head; a master index of name, description, and path only is injected into commander and sub-agent system text, and the new skill_lookup tool loads exactly one skill body on demand — bodies never all enter context. Strict name charset, canonical path must stay inside the skills dir (symlink escapes refused), 64KB body cap, optional HELIX_SKILLS_ALLOW allowlist, disabled example template in assets/skills.
 
 ### Fixed (task 489)

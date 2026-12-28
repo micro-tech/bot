@@ -1,4 +1,4 @@
-//! SKILL.md index-card loader (task 490).
+//! SKILL.md index-card loader (task 495).
 //!
 //! On-disk skills live in `<runtime>/skills/` (override with
 //! `HELIX_SKILLS_DIR`), one per folder (`skills/<name>/SKILL.md`) or as a

@@ -134,7 +134,7 @@ fn execute_inner(name: &str, args: &Value) -> String {
         // Home Assistant Nest/climate (task 487): reads direct, writes
         // stage pending; John approves via /nest approve (not a tool).
         "home_assistant" => home_assistant::tool(args),
-        // SKILL.md index cards (task 490): load one on-disk skill by name.
+        // SKILL.md index cards (task 495): load one on-disk skill by name.
         "skill_lookup" => crate::skill_index::tool_lookup(args),
 
         // SSH-dependent tools are behind the optional "ssh" feature.
