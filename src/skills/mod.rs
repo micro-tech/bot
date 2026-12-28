@@ -23,9 +23,6 @@
 //!    is exercised live, add an eval to the approved eval set.
 //!
 //! What is NOT the skill system (task 361 reconciliation):
-//! - `SkillMarketplace` (`marketplace.rs`) is metadata-only (publish /
-//!   discover / install of `SkillMetadata`); it loads no code and is never
-//!   instantiated. It is not the skill system.
 //! - `sandbox.rs` is the process-level sandbox (task 368): argv-only
 //!   spawn, fresh temp cwd, scrubbed env, Unix rlimits, timeout with
 //!   process-group kill, output caps, stdin JSON in / stdout JSON out.
@@ -34,7 +31,6 @@
 //!   documented target architecture for true no-escape.
 
 pub mod bayesian;
-pub mod marketplace;
 pub mod sandbox;
 
 use async_trait::async_trait;

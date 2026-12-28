@@ -31,9 +31,9 @@ Reconciled dead code (361):
 - `BayesianSkill` (`src/skills/bayesian.rs`) is now wired as the
   `bayes` registry skill (closure maps the `command` string param
   onto `BayesianSkill::handle`). It was zero-usage before this.
-- `SkillMarketplace` (`marketplace.rs`) is metadata-only (publish /
-  discover / install of `SkillMetadata`); it loads no code, is never
-  instantiated, and is NOT the skill system.
+- `SkillMarketplace` (`marketplace.rs`) was metadata-only scaffolding
+  (publish / discover / install of `SkillMetadata`, never
+  instantiated, zero callers); deleted in task 492.
 - `sandbox.rs` is the process-level sandbox (task 368): argv-only spawn,
   fresh temp cwd, scrubbed env, Unix rlimits, timeout with process-group
   kill, output caps, stdin JSON in / stdout JSON out. It does NOT block
