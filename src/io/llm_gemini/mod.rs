@@ -442,6 +442,52 @@ async fn call_gemini_tools(
         contents.push(json!({"role": "model", "parts": [{"text": turn.assistant}]}));
     }
     contents.push(json!({"role": "user", "parts": [{"text": prompt}]}));
+    // Task 490: context compressor over the initial text history (tool
+    // rounds append function parts later and are not rewritten). Convert
+    // to the shared message shape, compress at the Gemini model's
+    // compress_at threshold, convert back preserving user/model
+    // alternation (summary becomes a user turn + model acknowledgement).
+    {
+        let model = std::env::var("GEMINI_MODEL")
+            .ok()
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| GEMINI_MODEL_DEFAULT.to_string());
+        let mut messages: Vec<Value> = contents
+            .iter()
+            .map(|c| {
+                let role = if c["role"] == "model" {
+                    "assistant"
+                } else {
+                    "user"
+                };
+                let text = c["parts"][0]["text"].as_str().unwrap_or("");
+                json!({"role": role, "content": text})
+            })
+            .collect();
+        if crate::context_compressor::compress_messages(
+            &mut messages,
+            crate::context_compressor::settings_for_model(&model),
+        )
+        .is_some()
+        {
+            let mut rebuilt: Vec<Value> = Vec::new();
+            for m in &messages {
+                match m["role"].as_str().unwrap_or("user") {
+                    "system" => {
+                        rebuilt.push(json!({"role": "user", "parts": [{"text": m["content"]}]}));
+                        rebuilt.push(
+                            json!({"role": "model", "parts": [{"text": "Understood — earlier context noted."}]}),
+                        );
+                    }
+                    "assistant" => {
+                        rebuilt.push(json!({"role": "model", "parts": [{"text": m["content"]}]}))
+                    }
+                    _ => rebuilt.push(json!({"role": "user", "parts": [{"text": m["content"]}]})),
+                }
+            }
+            contents = rebuilt;
+        }
+    }
     let mut rounds = 0usize;
     let started = std::time::Instant::now();
     let mut total_usage = crate::router::spend::TokenUsage::default();

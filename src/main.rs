@@ -15,6 +15,7 @@ mod chat_command; // task 295: chat-hub command loop (read-only diagnostics)
 mod chat_history;
 mod cobblejr; // task 426: Cobble-jr as a fourth backend via hub dispatch (v1+v2)
 mod config;
+mod context_compressor; // task 490: per-model context limit + compress_at
 mod cpu;
 mod cron;
 mod emotion; // task 446
@@ -291,6 +292,26 @@ async fn run_helix() {
     let (ollama_backends, backend_warnings) = crate::io::ollama::parse_backend_configs(&config_str);
     for w in &backend_warnings {
         eprintln!("WARNING: {w}");
+    }
+    // Task 490: register per-model context settings for the compressor.
+    for b in &ollama_backends {
+        crate::context_compressor::register_model_settings(&b.model, b.context);
+    }
+    // Task 490: [gemini] context_limit / compress_at, same keys.
+    if let Ok(v) = toml::from_str::<toml::Value>(&config_str)
+        && let Some(g) = v.get("gemini")
+    {
+        let limit = g.get("context_limit").and_then(|x| x.as_integer());
+        let at = g.get("compress_at").and_then(|x| x.as_float());
+        for problem in crate::context_compressor::ContextSettings::validate(limit, at) {
+            eprintln!("WARNING: [gemini] {problem}");
+        }
+        if let Some(model) = g.get("model").and_then(|m| m.as_str()) {
+            crate::context_compressor::register_model_settings(
+                model,
+                crate::context_compressor::ContextSettings::from_config(limit, at),
+            );
+        }
     }
 
     println!(
