@@ -246,6 +246,7 @@ tokio::task_local! {
 
 /// Set at startup from main.rs. First call wins.
 pub fn set_runtime_dir(dir: PathBuf) {
+    crate::tool_log::set_runtime_dir(dir.clone());
     let _ = RUNTIME_DIR.set(dir);
 }
 

@@ -12392,6 +12392,20 @@
                 {"id": "488.3", "status": "done", "title": "Documentation: CHANGELOG task 488 and persona orders"},
                 {"id": "488.4", "status": "pending", "title": "Live drill (Johns step): Roomba on HA, @Quarters discover, stage vacuum dock, /ha approve"}
           ]
+    },
+    {
+          "id": 489,
+          "title": "Wire MCP health backoff OKF poller backoff tool call log",
+          "description": "John 2026-12-28 journal: wire MCP interfaces timeouts and capture tick failed, network_capture stale, OKF manifest 404 every minute, no tool-call log in logs dir.",
+          "status": "in_progress", "dependencies": [], "priority": "high",
+          "details": "MCP manager per-server health exponential backoff 15s to 300s, timeout evicts hung connection, per-call timeout plumbing so network capture budgets cancel MCP call, interfaces probe 15s. OKF base URL normalization strips pasted okf or manifest suffix, poller exponential backoff to 1h, error log first and every 10th, duplicate hot-reload log removed. Durable redacted logs/tool_calls.jsonl for dispatch and direct MCP calls, arg keys outcome duration bytes only, rotation 0600.",
+          "testStrategy": "cargo test backoff manifest_url poller tool_log, full test, clippy all-targets, fmt check, validator, bins.",
+          "subtasks": [
+                {"id": "489.1", "status": "done", "title": "Error checking: sick MCP server fails fast in backoff, timeout evicts, OKF 404 poller backs off and logs throttled"},
+                {"id": "489.2", "status": "done", "title": "Cargo test coverage: backoff delay, failed server backoff, manifest URL normalization, poller backoff, tool log outcome and redaction"},
+                {"id": "489.3", "status": "done", "title": "Documentation: CHANGELOG task 489"},
+                {"id": "489.4", "status": "pending", "title": "Live drill (Johns step): merge install R630, check logs/tool_calls.jsonl grows, network_capture hourly line resumes, journal OKF 404 no longer every minute"}
+          ]
     }
   ]
 }
