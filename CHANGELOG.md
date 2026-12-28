@@ -5,9 +5,8 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
-### Removed (task 492)
-- SkillMarketplace leftover deleted: src/skills/marketplace.rs (70 lines, June HyEvo-era scaffolding, in-memory publish/discover/install of metadata only, zero callers, zero tests, never instantiated) and its pub mod line removed; stale reconciliation notes in src/skills/mod.rs and docs/self-skills-contract.md updated. No behavior change — nothing referenced it. On-disk SKILL.md index-card discovery supersedes the idea properly.
-- Drive-by compile fix: PreRelese at 0836192 did not parse — the PR 187 merge dropped the two closing braces of the /updates slash-command arm in src/io/web_server/mod.rs (unclosed delimiter in handle_slash_command). Restored them so this branch can build and test at all.
+### Fixed (task 493)
+- Unclosed delimiter in handle_slash_command broke the R630 build after PR 187 merged: the updates arm was missing its closing braces before the nest/ha arm (braces restored in PR 192). Follow-up: updates added to the slash-command normalizer so /updates typed in chat reaches the deterministic handler instead of the model.
 
 ### Fixed (task 489)
 - Wire MCP timeouts/health: per-server exponential backoff (15s doubling to 300s) so a sick wire server fails fast instead of a 30s handshake on every call; a timed-out tools/call or tools/list now evicts the hung connection instead of poisoning every later call; per-call timeout plumbing lets network capture budgets (interfaces probe now 15s, capture 60s) cancel the MCP call itself instead of abandoning a blocking thread. The one transport reconnect retry bypasses backoff; success clears health.
