@@ -50,16 +50,7 @@ impl OkfFetcher {
             return Err("OKF is disabled in config".to_string());
         }
 
-        let base = self.config.server_url();
-        let url = if let Some(id) = bundle_id {
-            format!(
-                "{}/okf/bundles/{}/manifest.json",
-                base.trim_end_matches('/'),
-                id
-            )
-        } else {
-            format!("{}/okf/manifest.json", base.trim_end_matches('/'))
-        };
+        let url = manifest_url(&self.config.server_url(), bundle_id);
 
         // H3 (task 372): retry the send with the shared backoff, so a
         // Starlink drop does not fail a manifest fetch outright. 304 is a
@@ -153,10 +144,9 @@ impl OkfFetcher {
             return Err("OKF is disabled".to_string());
         }
 
-        let base = self.config.server_url();
         let url = format!(
             "{}/okf/knowledge/{}",
-            base.trim_end_matches('/'),
+            normalized_base(&self.config.server_url()),
             knowledge_id
         );
 
@@ -217,8 +207,7 @@ impl OkfFetcher {
             return Ok(false);
         }
 
-        let base = self.config.server_url();
-        let url = format!("{}/okf/health", base.trim_end_matches('/'));
+        let url = format!("{}/okf/health", normalized_base(&self.config.server_url()));
 
         // H3 (task 372): retry the probe with the shared backoff, so a
         // brief drop does not report the server down. A failure that
@@ -251,6 +240,29 @@ impl OkfFetcher {
             Ok(resp) => Ok(resp.status().is_success()),
             Err(_) => Ok(false),
         }
+    }
+}
+
+/// Normalize a configured OKF base URL (task 489 retarget): operators
+/// paste the manifest URL or an `/okf` suffix, which used to produce
+/// `/okf/okf/manifest.json` and a permanent 404 poller. Strip those
+/// suffixes so the canonical paths below are appended exactly once.
+pub(crate) fn normalized_base(server_url: &str) -> String {
+    let mut base = server_url.trim().trim_end_matches('/').to_string();
+    for suffix in ["/okf/manifest.json", "/manifest.json", "/okf"] {
+        if let Some(stripped) = base.strip_suffix(suffix) {
+            base = stripped.trim_end_matches('/').to_string();
+            break;
+        }
+    }
+    base
+}
+
+pub(crate) fn manifest_url(server_url: &str, bundle_id: Option<&str>) -> String {
+    let base = normalized_base(server_url);
+    match bundle_id {
+        Some(id) => format!("{base}/okf/bundles/{id}/manifest.json"),
+        None => format!("{base}/okf/manifest.json"),
     }
 }
 
@@ -295,6 +307,26 @@ mod tests {
             auth_token: token.map(|s| s.to_string()),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn manifest_url_normalizes_pasted_suffixes() {
+        assert_eq!(
+            manifest_url("http://192.168.1.106:8080", None),
+            "http://192.168.1.106:8080/okf/manifest.json"
+        );
+        assert_eq!(
+            manifest_url("http://192.168.1.106:8080/okf", None),
+            "http://192.168.1.106:8080/okf/manifest.json"
+        );
+        assert_eq!(
+            manifest_url("http://192.168.1.106:8080/okf/manifest.json", None),
+            "http://192.168.1.106:8080/okf/manifest.json"
+        );
+        assert_eq!(
+            manifest_url("http://192.168.1.106:8080/", Some("b1")),
+            "http://192.168.1.106:8080/okf/bundles/b1/manifest.json"
+        );
     }
 
     #[tokio::test]

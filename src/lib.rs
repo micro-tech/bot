@@ -41,6 +41,7 @@ pub mod skills;
 pub mod ssh;
 pub mod support_watch; // task 256: SYSADMIN-01 adaptive support-mail poll loop
 pub mod task_list; // M28 (task 415): task-list validator
+pub mod tool_log; // task 489: durable redacted logs/tool_calls.jsonl
 pub mod tools;
 pub mod trajectory; // task 482: ATIF-v1.8 trajectory.json export (off hot path)
 pub mod utils;

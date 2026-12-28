@@ -282,6 +282,33 @@ pub fn tool_definitions() -> Vec<Value> {
 /// (the caller should then fall through to other tool sources). Otherwise
 /// returns `Some(output)`, where the output may itself describe a failure.
 pub fn try_execute(name: &str, args: &Value) -> Option<String> {
+    try_execute_inner(name, args, None)
+}
+
+/// Like `try_execute`, with a caller budget that actually cancels the MCP
+/// call in the manager (task 489) instead of abandoning a blocking thread
+/// while the hung child keeps the connection.
+pub fn try_execute_with_timeout(name: &str, args: &Value, timeout: Duration) -> Option<String> {
+    try_execute_inner(name, args, Some(timeout))
+}
+
+fn try_execute_inner(name: &str, args: &Value, timeout: Option<Duration>) -> Option<String> {
+    let started = std::time::Instant::now();
+    let result = try_execute_unlogged(name, args, timeout);
+    if let Some(out) = &result {
+        crate::tool_log::log_finished(
+            "mcp",
+            name,
+            args,
+            crate::tool_log::outcome_for_result(out),
+            started.elapsed().as_millis() as u64,
+            out.len(),
+        );
+    }
+    result
+}
+
+fn try_execute_unlogged(name: &str, args: &Value, timeout: Option<Duration>) -> Option<String> {
     #[cfg(test)]
     TEST_TRY_EXECUTE_CALLS
         .lock()
@@ -295,9 +322,16 @@ pub fn try_execute(name: &str, args: &Value) -> Option<String> {
     let mgr = manager()?;
     let args = args.clone();
     let name = name.to_string();
+    let call_timeout = timeout.unwrap_or(Duration::from_secs(120));
+    let bridge_timeout = timeout
+        .map(|d| d + Duration::from_secs(5))
+        .unwrap_or(CALL_BRIDGE_TIMEOUT);
     match bridge(
-        async move { mgr.call_tool(&server, &tool, &args).await },
-        CALL_BRIDGE_TIMEOUT,
+        async move {
+            mgr.call_tool_with_timeout(&server, &tool, &args, call_timeout)
+                .await
+        },
+        bridge_timeout,
     ) {
         Ok(Ok(out)) => Some(out),
         Ok(Err(e)) => {

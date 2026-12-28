@@ -46,20 +46,10 @@ pub fn execute(name: &str, args: &Value) -> String {
     let call_id = crate::exec_log::log_tool_started(name, args);
     let started = std::time::Instant::now();
     let result = execute_inner(name, args);
-    let outcome = if result.starts_with("Blocked by injection guard") {
-        "blocked"
-    } else if result.starts_with("Unknown tool") {
-        "unknown_tool"
-    } else {
-        "ok"
-    };
-    crate::exec_log::log_tool_finished(
-        &call_id,
-        name,
-        outcome,
-        started.elapsed().as_millis() as u64,
-        result.len(),
-    );
+    let outcome = crate::tool_log::outcome_for_result(&result);
+    let duration_ms = started.elapsed().as_millis() as u64;
+    crate::exec_log::log_tool_finished(&call_id, name, outcome, duration_ms, result.len());
+    crate::tool_log::log_finished("dispatch", name, args, outcome, duration_ms, result.len());
     result
 }
 

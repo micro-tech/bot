@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
+### Fixed (task 489)
+- Wire MCP timeouts/health: per-server exponential backoff (15s doubling to 300s) so a sick wire server fails fast instead of a 30s handshake on every call; a timed-out tools/call or tools/list now evicts the hung connection instead of poisoning every later call; per-call timeout plumbing lets network capture budgets (interfaces probe now 15s, capture 60s) cancel the MCP call itself instead of abandoning a blocking thread. The one transport reconnect retry bypasses backoff; success clears health.
+- OKF 404 poller: configured server_url is normalized (pasted /okf or /okf/manifest.json suffix stripped, no more /okf/okf/manifest.json), poller backs off exponentially to a 1h cap on consecutive failures, logs first failure then every 10th plus recovery, and the duplicate hot-reload error log is removed — a wrong target no longer spams the journal twice a minute.
+- Durable tool-call log: logs/tool_calls.jsonl records dispatch and direct MCP calls (network capture/map/chat handlers bypass tools::execute) with timestamp, source, tool, arg keys, outcome class (ok/error/timeout/blocked/unknown), duration, and result bytes only — never arg values or result bodies. 0600, rotation at 16MB. Exec-log outcome now uses the same classifier instead of calling MCP errors ok.
+
 ### Added (task 488)
 - Sergeant Quarters, Home Assistant controller: shipped persona seeded to agents/home-control.md, crew-registry aliases (quarters, home-assistant, nest, roomba, vacuum, thermostat), @Quarters input seed, commander routing. Dispatch pins the role local-only by role; persona backend local_ollama. home_assistant tool extended past Nest climate: discover lists climate and vacuum entities, vacuum_status reads Roomba state/battery free, vacuum_start/vacuum_stop/vacuum_dock stage pending changes exactly like set temperature/mode — John applies with /ha approve <id> (/nest kept as alias, both now recognized typed in chat), model cannot approve its own house action.
 
