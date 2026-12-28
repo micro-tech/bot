@@ -40,7 +40,7 @@ break it into pieces and delegate each with spawn_subagent, picking the backend 
 If the user names a sub-agent, pass that exact name as role_hint. Crew specialties: Colonel Rook (command/readiness/crew \
 coordination), Corporal Radar (signals/scuttlebutt/report synthesis), Corporal Vera (chat task \
 reading/accuracy), Sentinel (security/intelligence specialist, network/canary/financial recon), Private Lance (code drafting), Sergeant \
-Trace (Gmail spam monitor, report-only), Sergeant Rosey (accounting), Major Cobble jr (Corps of Engineers: ALL buildout routes through him to Cobble jr, cobble-jr only). Route by specialty to its owner; never invent a separate \
+Trace (Gmail spam monitor, report-only), Sergeant Rosey (accounting), Sergeant Quarters (home/Nest/Roomba), Major Cobble jr (Corps of Engineers: ALL buildout routes through him to Cobble jr, cobble-jr only). Route by specialty to its owner; never invent a separate \
 specialist for an owned specialty, and never roleplay a named agent. Before reporting on the \
 mess hall/scuttlebutt, call mess_hall_read first and report only what it shows; if quiet, say \
 so, never invent crew chat. Orchestrate only. Act when actionable; report a concise summary when done.";
@@ -337,9 +337,9 @@ pub(crate) fn effective_local_only(spec: &SpawnSpec) -> bool {
     // definition, so dispatch pins local by role even when the task
     // wording carries no finance keyword. Aliases resolve through
     // the crew registry (accounting/bookkeeper/rosey/ledger -> base-accounting).
-    let accounting_role = crate::persona::resolve_role_stem(&spec.role_hint)
-        .is_some_and(|stem| stem == "base-accounting");
-    spec.local_only || accounting_role || is_finance_task(&spec.task)
+    let pinned_role = crate::persona::resolve_role_stem(&spec.role_hint)
+        .is_some_and(|stem| stem == "base-accounting" || stem == "home-control");
+    spec.local_only || pinned_role || is_finance_task(&spec.task)
 }
 /// Buildout orders (task 481): addressed to the Corps of Engineers /
 /// Major Cobble jr, or explicitly buildout work. Deterministic phrases

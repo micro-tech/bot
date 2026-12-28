@@ -3,6 +3,7 @@ pub mod artifacts; // task 340: [artifacts] retention config
 pub mod browser;
 pub mod canary; // [canary] tripwire watcher config
 pub mod emotion; // task 446: [emotion] bubble hook config
+pub mod home_assistant; // task 487: [home_assistant] Nest/climate
 pub mod manifest;
 pub mod mcp;
 pub mod okf;
