@@ -3766,6 +3766,24 @@ fn handle_slash_command(cmd: &str) -> String {
                 _ => "Usage: /support [drafts|approve <id>|send <id>|discard <id>]".to_string(),
             }
         }
+        "updates" => {
+            // /updates [list|run <id>|discard <id>] — task 487. The model
+            // tool only stages; this slash command is Johns approval gate
+            // and the only execution path for update scripts.
+            let sub = parts.get(1).copied().unwrap_or("list").to_lowercase();
+            match sub.as_str() {
+                "list" | "status" => crate::tools::server_updates::list_pending(),
+                "run" => match parts.get(2) {
+                    Some(id) => crate::tools::server_updates::run_pending(id),
+                    None => "Usage: /updates run <id>  (see /updates list)".to_string(),
+                },
+                "discard" => match parts.get(2) {
+                    Some(id) => crate::tools::server_updates::discard(id),
+                    None => "Usage: /updates discard <id>".to_string(),
+                },
+                _ => "Usage: /updates [list|run <id>|discard <id>]".to_string(),
+            }
+        }
         "help" => "Slash commands:\n\
              /status              — system health\n\
              /tools               — list all tools\n\
@@ -3786,6 +3804,9 @@ fn handle_slash_command(cmd: &str) -> String {
              /support approve <id> — approve a draft (does NOT send)\n\
              /support send <id>   — send an approved draft\n\
              /support discard <id> — discard a draft\n\
+             /updates list        — update hosts + pending staged runs\n\
+             /updates run <id>    — approve and run a staged update script\n\
+             /updates discard <id> — discard a staged update\n\
              /help                — this message"
             .to_string(),
         other => format!("Unknown command '/{}'  — type /help for a list", other),

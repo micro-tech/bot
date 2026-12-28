@@ -12364,6 +12364,20 @@
                 {"id": "486.4", "status": "pending", "title": "Live drill (Johns step): use repo install.sh on R630, both configs nonempty identical cobble 0600, web 0.0.0.0:8443"}
           ]
     }
+    ,{
+          "id": 487,
+          "title": "Server update scripts via Helix",
+          "description": "John made update-linux.sh on his Proxmox guests and update-ollama.sh on the ollama host; Helix calls them over SSH. Hosts ollama .149, voice .142, adguard .53, helix .168, okf .106, home-assistant .154. Compiled host and script allowlists, model tool stages only, John executes with /updates run id, claim-by-rename prevents replay, BatchMode strict host keys, timeout and bounded report.",
+          "status": "in_progress", "dependencies": [], "priority": "medium",
+          "details": "Branch ranger-server-update-scripts. src/tools/server_updates.rs validate gate used at stage and run, pending json under HELIX_SERVER_UPDATE_DIR or ~/.helix/server-updates, slash /updates list run discard, injection guard BLOCK_TOOLS includes server_update. SSH user HELIX_UPDATE_SSH_USER default cobble, scripts at ~/update-linux.sh and ~/update-ollama.sh.",
+          "testStrategy": "cargo test server_updates targeted, full cargo test, clippy all-targets -D warnings, fmt check, task list validator.",
+          "subtasks": [
+                {"id": "487.1", "status": "done", "title": "Error checking: host/script allowlists, ollama script .149 only, bad ids, tool cannot execute, discarded id cannot run"},
+                {"id": "487.2", "status": "done", "title": "Cargo test coverage: validate, stage list discard, no-execute actions"},
+                {"id": "487.3", "status": "done", "title": "Documentation: CHANGELOG task 487 and /help updates lines"},
+                {"id": "487.4", "status": "pending", "title": "Live drill (Johns step): merge install, stage one host update, /updates run id, check report"}
+          ]
+    }
 
   ]
 }

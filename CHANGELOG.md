@@ -5,6 +5,9 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
+### Added (task 487)
+- Server update scripts: server_update tool stages fixed update runs on Johns six Proxmox guests (ollama .149, voice .142, adguard .53, helix .168, okf .106, home-assistant .154); update-linux.sh on any listed host, update-ollama.sh only on .149. Host and script allowlists are compiled in, revalidated at run time, no arbitrary shell. The tool never executes: John approves with /updates run <id> (list/discard too), pending ids are claimed by rename so they cannot run twice, SSH is BatchMode with strict host-key checking, timeout and bounded output tail reported per run. SSH user via HELIX_UPDATE_SSH_USER (default cobble), scripts expected at ~/update-linux.sh and ~/update-ollama.sh on each guest.
+
 ### Fixed (task 486)
 - Install config zeroing for good: deploy install.sh now versioned in repo, refuses when no nonempty config survivor exists in primary, /etc, or newest backup, backs survivor up outside both locations, restores after pull, post-verifies both copies nonempty identical runtime-user owned 0600. Installer restores newest nonempty .bak when both live copies empty instead of embedded default, syncs primary to /etc after chat-mcp/browser hooks edited primary only, fixes config ownership to runtime user 0600, divergence now fails verification.
 
