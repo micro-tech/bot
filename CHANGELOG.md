@@ -5,6 +5,9 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
+### Changed (task 489, Rust toolchain 1.101.0)
+- **Rust pin**: rust-toolchain.toml channel 1.100.1 to 1.101.0 and CI toolchain 1.100.1 to 1.101.0, so local, R630, and CI builds all use the same release. Cargo rust-version (MSRV) stays 1.99.0. Historical 1.100.x mentions in older changelog and task entries are records of past runs and stay as written.
+
 ### Added (task 488)
 - Sergeant Quarters, Home Assistant controller: shipped persona seeded to agents/home-control.md, crew-registry aliases (quarters, home-assistant, nest, roomba, vacuum, thermostat), @Quarters input seed, commander routing. Dispatch pins the role local-only by role; persona backend local_ollama. home_assistant tool extended past Nest climate: discover lists climate and vacuum entities, vacuum_status reads Roomba state/battery free, vacuum_start/vacuum_stop/vacuum_dock stage pending changes exactly like set temperature/mode — John applies with /ha approve <id> (/nest kept as alias, both now recognized typed in chat), model cannot approve its own house action.
 
