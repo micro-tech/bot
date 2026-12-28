@@ -15,9 +15,12 @@ Runs on the Dell R630; chat with it from the web UI.
   `builder`, `reviewer`, `ui`, …), each on whichever machine fits, with a
   live working/idle panel in the UI. Sub-agents can't self-spawn (max-depth
   guardrail by construction).
-- **Persona system** — `agent.md` + `agents/<role>.md` give each role a
-  persona, job description, and tool allowlist (least privilege). Personas
-  are self-authoring (opt-in): drafts land as `.pending` for human approval.
+- **Persona system** — `AGENTS.md` is the main index/rules card (capped
+  summary + generated roster injected into every prompt); `agent.md` +
+  `agents/<role>.md` give each role a persona, job description, and tool
+  allowlist (least privilege), with a sub's full file loading only on
+  dispatch. Personas are self-authoring (opt-in): drafts land as
+  `.pending` for human approval.
 - **Prompt-injection defense** — untrusted web/email content is tagged and
   validated before tool execution: shell/file-write calls block on
   suspicious args, everything else warns-and-logs.

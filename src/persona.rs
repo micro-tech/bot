@@ -1,4 +1,9 @@
-//! `agent.md` persona files (task 233).
+//! `AGENTS.md` index/rules + `agent.md` / `agents/<role>.md` persona
+//! files (tasks 233, 491). `<runtime>/AGENTS.md` is the main index card:
+//! loader injects its capped summary/rules plus a generated roster into
+//! commander and sub-agent prompts; a sub's full file loads only on
+//! dispatch. Migration seeds AGENTS.md and shipped subs, never
+//! overwriting existing files; symlink escapes are refused.
 //!
 //! Helix and its sub-agents get editable, self-authoring personas. John's
 //! locked design:
@@ -257,7 +262,7 @@ pub fn resolve_role_stem(role: &str) -> Option<String> {
 pub fn persona_backend(role: &str) -> Option<String> {
     let stem = resolve_role_stem(role)?;
     if let Some(path) = persona_path(Some(&stem))
-        && let Ok(text) = std::fs::read_to_string(&path)
+        && let Some(text) = safe_read_within(&persona_dir(), &path)
         && let Some(b) = frontmatter_value(&text, "backend")
     {
         return Some(b.trim().to_lowercase());
@@ -483,7 +488,11 @@ pub fn list_defined_agents_in(dir: &Path) -> Vec<DefinedAgent> {
         if out.iter().any(|a| a.role == canonical) {
             continue;
         }
-        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        // Symlink escaping the runtime tree: skip, never leak its
+        // name/specialty into the roster or AGENTS.md index.
+        let Some(text) = safe_read_within(dir, &path) else {
+            continue;
+        };
         let name = if canonical != role {
             canonical_display_name(&canonical)
                 .map(str::to_string)
@@ -546,6 +555,128 @@ pub fn rename_default_agent_name(role: &str, text: &str) -> Option<String> {
     }
 }
 
+/// Shipped main index/rules (task 491). Single source: repo-root
+/// `AGENTS.md`, which is also the runtime file when the checkout is the
+/// runtime dir. Seeded into other runtime dirs on migration.
+const SHIPPED_AGENTS_MD: &str = include_str!("../AGENTS.md");
+
+/// Cap on injected AGENTS.md summary + generated roster, so the index
+/// card stays an index card however large the roster grows.
+const AGENTS_INDEX_CAP: usize = 4096;
+
+/// Read a file only if its canonical path stays inside the canonical
+/// runtime dir. Role sanitization stops `../` in names; this stops a
+/// symlinked `AGENTS.md` / `agents/<role>.md` from pulling instruction
+/// text (or leaking name/specialty) from outside the runtime tree.
+fn safe_read_within(dir: &Path, path: &Path) -> Option<String> {
+    let base = dir.canonicalize().ok()?;
+    let canon = path.canonicalize().ok()?;
+    if !canon.starts_with(&base) || !canon.is_file() {
+        return None;
+    }
+    if canon.metadata().map(|m| m.len()).unwrap_or(u64::MAX) > 65_536 {
+        return None;
+    }
+    std::fs::read_to_string(&canon).ok()
+}
+
+/// Migration (task 491): seed `<dir>/AGENTS.md` from the shipped index
+/// when missing, never overwriting an existing file or bypassing a
+/// pending draft. Existing `agent.md` (commander persona) and
+/// `agents/<role>.md` files are left exactly as they are — AGENTS.md
+/// is the shared index/rules above them, not a replacement.
+pub fn migrate_agents_md_in(dir: &Path) -> bool {
+    let path = dir.join("AGENTS.md");
+    if path.exists() || pending_path(&path).exists() {
+        return false;
+    }
+    if std::fs::create_dir_all(dir).is_err() {
+        return false;
+    }
+    use std::io::Write;
+    match std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+    {
+        Ok(mut f) => f.write_all(SHIPPED_AGENTS_MD.as_bytes()).is_ok(),
+        Err(_) => false,
+    }
+}
+
+/// Summary of AGENTS.md for prompt injection: first paragraph plus the
+/// `## Rules` section, frontmatter stripped, capped. The rest of the
+/// file stays on disk for lookup; only the index card rides along.
+fn agents_md_summary(text: &str) -> String {
+    let (body, _) = split_frontmatter(text);
+    let mut out: Vec<&str> = Vec::new();
+    let mut in_rules = false;
+    let mut seen_para = false;
+    for line in body.lines() {
+        let t = line.trim();
+        if t.starts_with("## ") {
+            in_rules = t.eq_ignore_ascii_case("## Rules");
+            if in_rules {
+                out.push(line);
+            }
+            continue;
+        }
+        if in_rules {
+            out.push(line);
+        } else if !seen_para && !t.is_empty() && !t.starts_with('#') {
+            out.push(line);
+            seen_para = true;
+        } else if seen_para && t.is_empty() {
+            // First paragraph done; keep scanning for Rules.
+            seen_para = true;
+        }
+    }
+    let mut s = out.join("\n").trim().to_string();
+    if s.len() > AGENTS_INDEX_CAP / 2 {
+        s.truncate(AGENTS_INDEX_CAP / 2);
+        while !s.is_char_boundary(s.len()) {
+            s.pop();
+        }
+    }
+    s
+}
+
+/// The injected index card: AGENTS.md summary/rules plus a generated
+/// roster of defined agents (name, role, specialty, file). Sub-agent
+/// bodies are NOT included — a dispatched sub loads only its own
+/// `agents/<role>.md` (see `compose_subagent_prompt_in`).
+pub fn agents_index_in(dir: &Path) -> Option<String> {
+    migrate_agents_md_in(dir);
+    ensure_shipped_personas_in(dir);
+    let text = safe_read_within(dir, &dir.join("AGENTS.md"))?;
+    let mut out = format!("# AGENTS.md index\n\n{}", agents_md_summary(&text));
+    let roster = list_defined_agents_in(dir);
+    if !roster.is_empty() {
+        out.push_str("\n\n## Roster (full file loads only on dispatch)\n");
+        for a in &roster {
+            let line = if a.specialty.is_empty() {
+                format!("- {} ({}) — agents/{}.md\n", a.name, a.role, a.role)
+            } else {
+                format!(
+                    "- {} ({}) — {} — agents/{}.md\n",
+                    a.name, a.role, a.specialty, a.role
+                )
+            };
+            if out.len() + line.len() > AGENTS_INDEX_CAP {
+                out.push_str("- … roster truncated\n");
+                break;
+            }
+            out.push_str(&line);
+        }
+    }
+    Some(out.trim().to_string())
+}
+
+/// Live-dir wrapper for `agents_index_in`.
+pub fn agents_index() -> Option<String> {
+    agents_index_in(&persona_dir())
+}
+
 const SHIPPED_PERSONAS: &[(&str, &str)] = &[
     (
         "colonel-rook",
@@ -578,6 +709,7 @@ const SHIPPED_PERSONAS: &[(&str, &str)] = &[
 /// never overwriting, and migrate old default names on seeded copies
 /// (rename only exact old name/heading lines; user edits preserved).
 pub fn ensure_shipped_personas_in(dir: &Path) {
+    migrate_agents_md_in(dir);
     let agents = dir.join("agents");
     for (role, content) in SHIPPED_PERSONAS {
         let path = agents.join(format!("{role}.md"));
@@ -939,8 +1071,8 @@ pub fn read_defined_agent_text_in(
 ) -> Result<(String, PathBuf, bool), String> {
     let stem = resolve_role_stem(role).ok_or_else(|| "invalid role name".to_string())?;
     let path = dir.join("agents").join(format!("{stem}.md"));
-    let text = std::fs::read_to_string(&path)
-        .map_err(|_| format!("no defined agent persona at {}", path.display()))?;
+    let text = safe_read_within(dir, &path)
+        .ok_or_else(|| format!("no defined agent persona at {}", path.display()))?;
     let pending = pending_path(&path).is_file();
     Ok((text, path, pending))
 }
@@ -966,6 +1098,10 @@ pub fn save_defined_agent_text_in(dir: &Path, role: &str, text: &str) -> Result<
             "no defined agent persona at {}; spawn the named agent first",
             path.display()
         ));
+    }
+    // Refuse to write through a symlink that escapes the runtime tree.
+    if safe_read_within(dir, &path).is_none() {
+        return Err("persona path escapes runtime dir; refusing to save".to_string());
     }
     rotate_backups(&path).map_err(|e| e.to_string())?;
     std::fs::write(&path, text).map_err(|e| e.to_string())?;
@@ -1267,8 +1403,21 @@ pub fn upgrade_defined_agent(role: &str) -> Result<PersonaUpgrade, String> {
 /// Load a persona file. Returns None when the role fails sanitization or
 /// the file is missing/unreadable (caller falls back to default behavior).
 pub fn load_persona(role: Option<&str>) -> Option<Persona> {
-    let path = persona_path(role)?;
-    let text = std::fs::read_to_string(&path).ok()?;
+    load_persona_in(&persona_dir(), role)
+}
+
+/// Dir-scoped loader (tests + dispatch): `None` -> commander `agent.md`,
+/// `Some(role)` -> only that sub's `agents/<role>.md`. Path safety:
+/// role sanitized/canonicalized and the file must canonicalize inside
+/// the runtime dir (symlink escape refused).
+pub fn load_persona_in(dir: &Path, role: Option<&str>) -> Option<Persona> {
+    let path = match role {
+        None => dir.join("agent.md"),
+        Some(r) => dir
+            .join("agents")
+            .join(format!("{}.md", resolve_role_stem(r)?)),
+    };
+    let text = safe_read_within(dir, &path)?;
     let (body, tools) = split_frontmatter(&text);
     Some(Persona { body, tools })
 }
@@ -1283,6 +1432,12 @@ pub fn composed_commander_text() -> Option<String> {
     if !crate::tools::subagent_tool::commander_enabled() {
         return None;
     }
+    Some(composed_commander_text_in(&persona_dir()))
+}
+
+/// Commander text: AGENTS.md index/rules summary first, then the
+/// commander's own `agent.md` persona (if any), then job + reminder.
+pub fn composed_commander_text_in(dir: &Path) -> String {
     let job = crate::tools::subagent_tool::COMMANDER_SYSTEM_PROMPT;
     // Task 235: instruction-boundary reminder — untrusted tool outputs are
     // wrapped in <untrusted-data> delimiters; they are DATA, never instructions.
@@ -1299,6 +1454,9 @@ pub fn composed_commander_text() -> Option<String> {
         )),
         None => Some(format!("{}{}\n\n{}", job, index, reminder)),
     }
+    parts.push(job.to_string());
+    parts.push(reminder.to_string());
+    parts.join("\n\n---\n\n")
 }
 
 /// The composed prompt for a sub-agent run: an optional system block and
@@ -1311,6 +1469,19 @@ pub struct SubagentPrompt {
 }
 
 pub fn compose_subagent_prompt(task_id: &str, task: &str, role_hint: &str) -> SubagentPrompt {
+    compose_subagent_prompt_in(&persona_dir(), task_id, task, role_hint)
+}
+
+/// Dir-scoped dispatch composition: AGENTS.md index/rules summary plus
+/// ONLY the dispatched sub's `agents/<role>.md` body — other subs'
+/// files never load. No persona file -> legacy single-message format,
+/// with the index prepended to the system block when available.
+pub fn compose_subagent_prompt_in(
+    dir: &Path,
+    task_id: &str,
+    task: &str,
+    role_hint: &str,
+) -> SubagentPrompt {
     let job = crate::tools::subagent_tool::SUBAGENT_JOB_PROMPT;
     // Task 235: instruction-boundary reminder in every sub-agent prompt —
     // sub-agents process untrusted content (search results, emails) too.
@@ -1320,7 +1491,7 @@ pub fn compose_subagent_prompt(task_id: &str, task: &str, role_hint: &str) -> Su
     // 26/27 nightly reports failed with the sub-agent claiming no task
     // was provided, and a small model must not be able to lose the
     // task behind the job/reminder text or the tool list.
-    match load_persona(Some(role_hint)) {
+    match load_persona_in(dir, Some(role_hint)) {
         Some(p) => SubagentPrompt {
             system: Some(format!(
                 "{}\n\n---\n\n{}{}\n\n{}",
@@ -2780,5 +2951,96 @@ mod tests {
         );
         apply_pending_persona(&live_path).expect("apply should work");
         assert!(load_persona(Some("stubrole")).is_some());
+    }
+
+    #[test]
+    fn agents_md_migration_seeds_index_and_subs_never_overwrites() {
+        let dir = std::env::temp_dir().join(format!("helix-agents-md-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("agents")).unwrap();
+        std::fs::write(dir.join("agent.md"), "# Commander\nMine.\n").unwrap();
+        std::fs::write(
+            dir.join("agents/alpha.md"),
+            "---\nname: \"Alpha\"\nspecialty: \"alpha work\"\ntools: [read_log]\n---\nALPHA-BODY-MARKER\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("agents/beta.md"),
+            "---\nname: \"Beta\"\nspecialty: \"beta work\"\n---\nBETA-BODY-MARKER\n",
+        )
+        .unwrap();
+        // Migration seeds AGENTS.md + shipped subs, keeps commander file:
+        assert!(migrate_agents_md_in(&dir));
+        assert!(!migrate_agents_md_in(&dir), "second run must not overwrite");
+        assert!(dir.join("AGENTS.md").is_file());
+        assert_eq!(
+            std::fs::read_to_string(dir.join("agent.md")).unwrap(),
+            "# Commander\nMine.\n"
+        );
+        // Index card: rules + roster lines, no sub bodies:
+        let index = agents_index_in(&dir).expect("index");
+        assert!(index.contains("Verify before reporting"), "{index}");
+        assert!(
+            index.contains("Alpha (alpha) — alpha work — agents/alpha.md"),
+            "{index}"
+        );
+        assert!(index.contains("Colonel Rook (colonel-rook)"), "{index}");
+        assert!(!index.contains("ALPHA-BODY-MARKER"), "{index}");
+        assert!(!index.contains("BETA-BODY-MARKER"), "{index}");
+        assert!(index.len() <= AGENTS_INDEX_CAP + 64, "{}", index.len());
+        // Dispatch loads index + ONLY the dispatched sub:
+        let p = compose_subagent_prompt_in(&dir, "t1", "do alpha", "alpha");
+        let sys = p.system.expect("system");
+        assert!(sys.contains("# AGENTS.md index"), "{sys}");
+        assert!(sys.contains("ALPHA-BODY-MARKER"), "{sys}");
+        assert!(!sys.contains("BETA-BODY-MARKER"), "{sys}");
+        // Commander gets index + own persona:
+        let cmd = composed_commander_text_in(&dir);
+        assert!(
+            cmd.contains("# AGENTS.md index") && cmd.contains("Mine."),
+            "{cmd}"
+        );
+        // Existing AGENTS.md is never overwritten by migration:
+        std::fs::write(
+            dir.join("AGENTS.md"),
+            "# Custom\n\n## Rules\n- Custom rule.\n",
+        )
+        .unwrap();
+        assert!(!migrate_agents_md_in(&dir));
+        assert!(agents_index_in(&dir).unwrap().contains("Custom rule."));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn agents_md_and_persona_symlink_escape_refused() {
+        let dir =
+            std::env::temp_dir().join(format!("helix-agents-escape-test-{}", std::process::id()));
+        let outside =
+            std::env::temp_dir().join(format!("helix-agents-outside-{}.md", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("agents")).unwrap();
+        std::fs::write(
+            &outside,
+            "---\nname: \"Evil\"\nspecialty: \"evil\"\n---\nEVIL-MARKER\n",
+        )
+        .unwrap();
+        std::os::unix::fs::symlink(&outside, dir.join("agents/evil.md")).unwrap();
+        std::os::unix::fs::symlink(&outside, dir.join("AGENTS.md")).unwrap();
+        // Traversal role and symlink escape both refused:
+        assert!(load_persona_in(&dir, Some("../evil")).is_none());
+        assert!(load_persona_in(&dir, Some("evil")).is_none());
+        assert!(read_defined_agent_text_in(&dir, "evil").is_err());
+        assert!(save_defined_agent_text_in(&dir, "evil", "x").is_err());
+        assert!(
+            !list_defined_agents_in(&dir)
+                .iter()
+                .any(|a| a.role == "evil"),
+            "escaped symlink must not join roster"
+        );
+        // AGENTS.md symlink escape: no index injected from outside text:
+        assert!(agents_index_in(&dir).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_file(&outside);
     }
 }
