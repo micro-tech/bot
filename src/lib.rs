@@ -38,6 +38,7 @@ pub mod reliability; // task 466: reliability compare + context audit
 pub mod router;
 pub mod security;
 pub mod self_improve; // tasks 277+: self-improving loop (Phase 0 config first)
+pub mod skill_index; // task 495: SKILL.md index-card loader
 pub mod skills;
 pub mod ssh;
 pub mod support_watch; // task 256: SYSADMIN-01 adaptive support-mail poll loop

@@ -39,6 +39,7 @@ mod reliability; // task 466: reliability compare + context audit
 mod router;
 mod security;
 mod self_improve;
+mod skill_index; // task 495: SKILL.md index-card loader
 mod skills;
 mod ssh;
 mod support_watch;

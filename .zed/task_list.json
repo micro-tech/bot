@@ -12449,18 +12449,19 @@
                 {"id": "493.4", "status": "pending", "title": "Live drill (Johns step): merge, pull and install on R630, confirm build completes and web UI loads"}
           ]
     }
-    ,{
-          "id": 490,
-          "title": "Context compressor: per-model context_limit and compress_at",
-          "description": "John 2026-12-28: add context compressor, context limit in config for each model, compress at like 80 percent of limit, bigger context than 20. Each backends entry and gemini section accept context_limit and compress_at default 32768 and 0.80. Deterministic local extractive summary of oldest middle messages, system and recent 20 preserved, tool evidence kept, no LLM summarizer call. Chat history retained turns 10 to 50, message cap 21 to 121 safety only. Also fixes unclosed delimiter in web_server slash match from PR 186 and 187 merge.",
+
+,{
+          "id": 495,
+          "title": "SKILL.md index-card loader",
+          "description": "John 2026-12-28: on-disk SKILL.md skills with a master index card list so the LLM does not load them all at once.",
           "status": "in_progress", "dependencies": [], "priority": "high",
-          "details": "Branch ranger-context-compressor. Registry per model at startup, ollama and openai loop compress before cap, gemini initial text history compress preserving alternation. Invalid config warns and falls back defaults.",
-          "testStrategy": "cargo fmt check, clippy all-targets -D warnings, full cargo test lib bin validator, CARGO_TARGET_DIR unset.",
+          "details": "src/skill_index.rs scans runtime skills dir (HELIX_SKILLS_DIR override) for name/SKILL.md folders and flat name.md, frontmatter name/description/enabled, indexing reads 4KB head only. Master index name/description/path injected into commander and sub-agent system text; skill_lookup tool loads exactly one body, strict name charset, canonical path must stay in skills dir, 64KB cap, HELIX_SKILLS_ALLOW allowlist. Example template assets/skills/example-skill/SKILL.md disabled.",
+          "testStrategy": "cargo test skill_index, full cargo test, clippy all-targets -D warnings, fmt check, validator.",
           "subtasks": [
-                {"id": "490.1", "status": "done", "title": "Error checking: invalid context config falls back, orphan tool dropped, system and recent preserved"},
-                {"id": "490.2", "status": "done", "title": "Cargo test coverage: compressor unit tests plus full suite"},
-                {"id": "490.3", "status": "done", "title": "Documentation: example config keys and CHANGELOG task 490"},
-                {"id": "490.4", "status": "pending", "title": "Live drill (Johns step): merge install R630, set context_limit per backend, long chat past 80 percent, check context compressed log line"}
+                {"id": "495.1", "status": "done", "title": "Error checking: traversal and symlink escape refused, disabled and no-frontmatter excluded, duplicate names first wins"},
+                {"id": "495.2", "status": "done", "title": "Cargo test coverage: index cards carry no bodies, lookup loads one, empty dir no index block"},
+                {"id": "495.3", "status": "done", "title": "Documentation: CHANGELOG, example.config skills env notes, example SKILL.md template"},
+                {"id": "495.4", "status": "pending", "title": "Live drill (Johns step): merge install R630, drop a real skill in runtime skills dir, ask Helix to use it, confirm skill_lookup loads it"}
           ]
     }
   ]

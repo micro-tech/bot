@@ -288,3 +288,11 @@ trace_file = "okf_traces.jsonl" # JSONL append target for POST /okf/traces
 # timeout_secs = 10
 # Reads are direct; set temperature/mode stages a pending change John
 # approves in chat with /nest approve <id>.
+
+# SKILL.md index-card loader (task 495): on-disk skills in
+# <runtime>/skills/<name>/SKILL.md (or flat <name>.md), frontmatter
+# name + description. Only index cards (name/description/path) enter
+# context; the model loads one body on demand via skill_lookup.
+# Overrides are environment, not config keys:
+#   HELIX_SKILLS_DIR=/path/to/skills
+#   HELIX_SKILLS_ALLOW=receipts,network-check   # optional allowlist
