@@ -353,14 +353,14 @@ fn static_tool_definitions() -> &'static Vec<Value> {
                 "type": "function",
                 "function": {
                     "name": "home_assistant",
-                    "description": "Local Home Assistant Nest thermostat. Actions: discover (list climate entities), status (mode, current and target temperature), set_temperature (temperature; STAGES a pending change, John must approve with /nest approve <id> — nothing changes until then), set_hvac_mode (hvac_mode such as heat, cool, heat_cool, off; also staged for John approval), pending (list staged changes). Optional entity_id climate.* when more than one thermostat exists.",
+                    "description": "Local Home Assistant house control (Sergeant Quarters): Nest thermostat plus Roomba vacuum. Actions: discover (list climate and vacuum entities), status (Nest mode, current and target temperature), vacuum_status (Roomba state and battery), set_temperature, set_hvac_mode, vacuum_start, vacuum_stop, vacuum_dock (each STAGES a pending change, John must approve with /ha approve <id> — nothing changes until then), pending (list staged changes). Optional entity_id climate.* or vacuum.* when more than one exists.",
                     "parameters": {
                         "type": "object",
                         "properties": {
-                            "action": { "type": "string", "description": "discover, status, set_temperature, set_hvac_mode, pending" },
+                            "action": { "type": "string", "description": "discover, status, set_temperature, set_hvac_mode, vacuum_status, vacuum_start, vacuum_stop, vacuum_dock, pending" },
                             "temperature": { "type": "number", "description": "Target temperature for set_temperature" },
                             "hvac_mode": { "type": "string", "description": "heat, cool, heat_cool, off, etc. for set_hvac_mode" },
-                            "entity_id": { "type": "string", "description": "Optional climate.* entity id" }
+                            "entity_id": { "type": "string", "description": "Optional climate.* or vacuum.* entity id" }
                         },
                         "required": ["action"]
                     }

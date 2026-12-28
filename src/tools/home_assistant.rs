@@ -14,10 +14,14 @@ use std::time::{Duration, Instant};
 
 const PENDING_TTL_SECS: u64 = 600;
 
+/// Vacuum services Sergeant Quarters may stage (task 488).
+const VACUUM_SERVICES: &[&str] = &["start", "stop", "return_to_base"];
+
 #[derive(Debug, Clone)]
 enum Change {
     Temperature(f64),
     HvacMode(String),
+    Vacuum(String),
 }
 
 #[derive(Debug, Clone)]
@@ -104,15 +108,15 @@ fn http_json(
         .map_err(|_| "Home Assistant request thread panicked".to_string())?
 }
 
-fn valid_entity(entity: &str) -> bool {
-    entity.starts_with("climate.")
-        && entity.len() > "climate.".len()
+fn valid_entity(entity: &str, domain: &str) -> bool {
+    entity.starts_with(domain)
+        && entity.len() > domain.len()
         && entity
             .chars()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '.')
 }
 
-fn climate_entities(cfg: &HomeAssistantConfig) -> Result<Vec<Value>, String> {
+fn domain_entities(cfg: &HomeAssistantConfig, domain: &str) -> Result<Vec<Value>, String> {
     let states = http_json(cfg, "GET", "/api/states", None)?;
     let arr = states
         .as_array()
@@ -122,14 +126,34 @@ fn climate_entities(cfg: &HomeAssistantConfig) -> Result<Vec<Value>, String> {
         .filter(|s| {
             s["entity_id"]
                 .as_str()
-                .map(|e| e.starts_with("climate."))
+                .map(|e| e.starts_with(domain))
                 .unwrap_or(false)
         })
         .cloned()
         .collect())
 }
 
+fn describe_vacuum(state: &Value) -> String {
+    let a = &state["attributes"];
+    let name = a["friendly_name"].as_str().unwrap_or("(unnamed)");
+    let entity = state["entity_id"].as_str().unwrap_or("?");
+    let st = state["state"].as_str().unwrap_or("?");
+    let battery = a["battery_level"]
+        .as_f64()
+        .map(|v| format!("{v:.0}%"))
+        .unwrap_or_else(|| "?".into());
+    let fan = a["fan_speed"].as_str().unwrap_or("?");
+    format!("{name} ({entity}): state {st}, battery {battery}, fan {fan}")
+}
+
 fn describe(state: &Value) -> String {
+    if state["entity_id"]
+        .as_str()
+        .map(|e| e.starts_with("vacuum."))
+        .unwrap_or(false)
+    {
+        return describe_vacuum(state);
+    }
     let a = &state["attributes"];
     let name = a["friendly_name"].as_str().unwrap_or("(unnamed)");
     let entity = state["entity_id"].as_str().unwrap_or("?");
@@ -169,31 +193,36 @@ fn describe(state: &Value) -> String {
 fn resolve_entity(
     cfg: &HomeAssistantConfig,
     requested: Option<&str>,
+    domain: &str,
 ) -> Result<(String, Value), String> {
+    let configured = if domain == "climate." {
+        cfg.entity_id.trim()
+    } else {
+        ""
+    };
     let wanted = requested
         .map(str::trim)
         .filter(|s| !s.is_empty())
-        .unwrap_or(cfg.entity_id.trim());
+        .unwrap_or(configured);
     if !wanted.is_empty() {
-        if !valid_entity(wanted) {
-            return Err(format!("entity_id '{wanted}' is not a climate.* entity"));
+        if !valid_entity(wanted, domain) {
+            return Err(format!("entity_id '{wanted}' is not a {domain}* entity"));
         }
         let state = http_json(cfg, "GET", &format!("/api/states/{wanted}"), None)?;
         return Ok((wanted.to_string(), state));
     }
-    let entities = climate_entities(cfg)?;
+    let entities = domain_entities(cfg, domain)?;
     match entities.len() {
-        0 => Err(
-            "No climate.* entities in Home Assistant yet — check the Nest integration finished setup."
-                .into(),
-        ),
+        0 => Err(format!(
+            "No {domain}* entities in Home Assistant yet — check the integration finished setup."
+        )),
         1 => {
             let state = entities.into_iter().next().unwrap();
             let entity = state["entity_id"].as_str().unwrap_or_default().to_string();
             Ok((entity, state))
         }
         _ => Err(format!(
-            "Multiple climate entities; set [home_assistant] entity_id or pass entity_id:\n{}",
+            "Multiple {domain}* entities; pass entity_id:\n{}",
             entities.iter().map(describe).collect::<Vec<_>>().join("\n")
         )),
     }
@@ -201,7 +230,7 @@ fn resolve_entity(
 
 fn stage(entity_id: String, change: Change, summary: String) -> String {
     let id = format!(
-        "nest-{}",
+        "ha-{}",
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_millis())
@@ -219,7 +248,7 @@ fn stage(entity_id: String, change: Change, summary: String) -> String {
         },
     );
     format!(
-        "Pending approval {id}: {summary}. Nothing changed yet. John approves with /nest approve {id} (expires in 10 minutes), or /nest discard {id}."
+        "Pending approval {id}: {summary}. Nothing changed yet. John approves with /ha approve {id} (expires in 10 minutes), or /ha discard {id}."
     )
 }
 
@@ -233,25 +262,25 @@ pub fn tool_with_config(cfg: &HomeAssistantConfig, args: &Value) -> String {
     let result = (|| -> Result<String, String> {
         match action {
             "discover" => {
-                let entities = climate_entities(cfg)?;
-                if entities.is_empty() {
-                    Ok("No climate.* entities found in Home Assistant.".into())
+                let climate = domain_entities(cfg, "climate.")?;
+                let vacuum = domain_entities(cfg, "vacuum.")?;
+                let mut lines: Vec<String> = climate.iter().map(describe).collect();
+                lines.extend(vacuum.iter().map(describe));
+                if lines.is_empty() {
+                    Ok("No climate.* or vacuum.* entities found in Home Assistant.".into())
                 } else {
-                    Ok(format!(
-                        "Climate entities:\n{}",
-                        entities.iter().map(describe).collect::<Vec<_>>().join("\n")
-                    ))
+                    Ok(format!("Home Assistant entities:\n{}", lines.join("\n")))
                 }
             }
             "status" => {
-                let (_, state) = resolve_entity(cfg, entity_arg)?;
+                let (_, state) = resolve_entity(cfg, entity_arg, "climate.")?;
                 Ok(describe(&state))
             }
             "set_temperature" => {
                 let temp = args["temperature"]
                     .as_f64()
                     .ok_or("set_temperature needs numeric temperature")?;
-                let (entity, state) = resolve_entity(cfg, entity_arg)?;
+                let (entity, state) = resolve_entity(cfg, entity_arg, "climate.")?;
                 let a = &state["attributes"];
                 let min = a["min_temp"].as_f64().unwrap_or(40.0);
                 let max = a["max_temp"].as_f64().unwrap_or(95.0);
@@ -274,7 +303,7 @@ pub fn tool_with_config(cfg: &HomeAssistantConfig, args: &Value) -> String {
                     .ok_or("set_hvac_mode needs hvac_mode")?
                     .trim()
                     .to_lowercase();
-                let (entity, state) = resolve_entity(cfg, entity_arg)?;
+                let (entity, state) = resolve_entity(cfg, entity_arg, "climate.")?;
                 let modes: Vec<&str> = state["attributes"]["hvac_modes"]
                     .as_array()
                     .map(|m| m.iter().filter_map(|v| v.as_str()).collect())
@@ -291,13 +320,33 @@ pub fn tool_with_config(cfg: &HomeAssistantConfig, args: &Value) -> String {
                     format!("set {entity} mode to {mode}"),
                 ))
             }
+            "vacuum_status" => {
+                let (_, state) = resolve_entity(cfg, entity_arg, "vacuum.")?;
+                Ok(describe(&state))
+            }
+            "vacuum_start" | "vacuum_stop" | "vacuum_dock" => {
+                let service = match action {
+                    "vacuum_start" => "start",
+                    "vacuum_stop" => "stop",
+                    _ => "return_to_base",
+                };
+                if !VACUUM_SERVICES.contains(&service) {
+                    return Err(format!("vacuum service {service} not allowed"));
+                }
+                let (entity, _) = resolve_entity(cfg, entity_arg, "vacuum.")?;
+                Ok(stage(
+                    entity.clone(),
+                    Change::Vacuum(service.to_string()),
+                    format!("vacuum {service} on {entity}"),
+                ))
+            }
             "pending" => Ok(pending_list()),
             "approve" | "discard" => Err(
-                "Approval is John-only via /nest approve <id> in chat; the model cannot approve its own Nest change."
+                "Approval is John-only via /ha approve <id> in chat; the model cannot approve its own Home Assistant change."
                     .into(),
             ),
             other => Err(format!(
-                "Unknown home_assistant action '{other}'. Use discover, status, set_temperature, set_hvac_mode, pending."
+                "Unknown home_assistant action '{other}'. Use discover, status, set_temperature, set_hvac_mode, vacuum_status, vacuum_start, vacuum_stop, vacuum_dock, pending."
             )),
         }
     })();
@@ -308,14 +357,14 @@ pub fn pending_list() -> String {
     let mut store = pending_store().lock().unwrap();
     store.retain(|_, p| p.created.elapsed().as_secs() < PENDING_TTL_SECS);
     if store.is_empty() {
-        return "No pending Nest changes.".into();
+        return "No pending Home Assistant changes.".into();
     }
     let mut lines: Vec<String> = store
         .iter()
         .map(|(id, p)| format!("{id}: {}", p.summary))
         .collect();
     lines.sort();
-    format!("Pending Nest changes:\n{}", lines.join("\n"))
+    format!("Pending Home Assistant changes:\n{}", lines.join("\n"))
 }
 
 /// John-only approval entry (slash command). Applies the staged change.
@@ -330,25 +379,40 @@ pub fn approve_pending_with_config(cfg: &HomeAssistantConfig, id: &str) -> Strin
         store.remove(id)
     };
     let Some(pending) = pending else {
-        return format!("No pending Nest change '{id}' (expired or already handled).");
+        return format!("No pending Home Assistant change '{id}' (expired or already handled).");
     };
-    let (service, body) = match &pending.change {
+    let (domain, service, body) = match &pending.change {
         Change::Temperature(t) => (
+            "climate",
             "set_temperature",
             json!({"entity_id": pending.entity_id, "temperature": t}),
         ),
         Change::HvacMode(m) => (
+            "climate",
             "set_hvac_mode",
             json!({"entity_id": pending.entity_id, "hvac_mode": m}),
+        ),
+        Change::Vacuum(s) => (
+            "vacuum",
+            s.as_str(),
+            json!({"entity_id": pending.entity_id}),
         ),
     };
     match http_json(
         cfg,
         "POST",
-        &format!("/api/services/climate/{service}"),
+        &format!("/api/services/{domain}/{service}"),
         Some(body),
     ) {
-        Ok(_) => match resolve_entity(cfg, Some(&pending.entity_id)) {
+        Ok(_) => match resolve_entity(
+            cfg,
+            Some(&pending.entity_id),
+            if pending.entity_id.starts_with("vacuum.") {
+                "vacuum."
+            } else {
+                "climate."
+            },
+        ) {
             Ok((_, state)) => format!(
                 "Approved and applied: {}. Now: {}",
                 pending.summary,
@@ -362,8 +426,8 @@ pub fn approve_pending_with_config(cfg: &HomeAssistantConfig, id: &str) -> Strin
 
 pub fn discard_pending(id: &str) -> String {
     match pending_store().lock().unwrap().remove(id) {
-        Some(p) => format!("Discarded pending Nest change: {}", p.summary),
-        None => format!("No pending Nest change '{id}'."),
+        Some(p) => format!("Discarded pending Home Assistant change: {}", p.summary),
+        None => format!("No pending Home Assistant change '{id}'."),
     }
 }
 
@@ -398,12 +462,23 @@ mod tests {
                         "hvac_modes": ["off", "heat", "cool", "heat_cool"]
                     }
                 });
+                let vacuum = json!({
+                    "entity_id": "vacuum.roomba",
+                    "state": "docked",
+                    "attributes": {
+                        "friendly_name": "Roomba",
+                        "battery_level": 87,
+                        "fan_speed": "auto"
+                    }
+                });
                 let body = if req.contains("/api/services/") {
                     "[]".to_string()
                 } else if req.contains("/api/states/climate.nest") {
                     state.to_string()
+                } else if req.contains("/api/states/vacuum.roomba") {
+                    vacuum.to_string()
                 } else {
-                    json!([state]).to_string()
+                    json!([state, vacuum]).to_string()
                 };
                 let resp = format!(
                     "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
@@ -443,7 +518,7 @@ mod tests {
             &cfg,
             &json!({"action": "set_temperature", "temperature": 72.0}),
         );
-        assert!(out.contains("Pending approval nest-"), "{out}");
+        assert!(out.contains("Pending approval ha-"), "{out}");
         assert!(
             !seen
                 .lock()
@@ -480,6 +555,49 @@ mod tests {
             r.to_lowercase()
                 .contains("authorization: bearer test-token-not-real")
         }));
+    }
+
+    #[test]
+    fn vacuum_status_stage_dock_approve_flow() {
+        let (url, seen) = mock_ha();
+        let cfg = test_cfg(url);
+        let out = tool_with_config(&cfg, &json!({"action": "discover"}));
+        assert!(out.contains("vacuum.roomba"), "{out}");
+        let out = tool_with_config(&cfg, &json!({"action": "vacuum_status"}));
+        assert!(out.contains("docked") && out.contains("87%"), "{out}");
+        let out = tool_with_config(&cfg, &json!({"action": "vacuum_dock"}));
+        assert!(out.contains("Pending approval ha-"), "{out}");
+        assert!(
+            !seen
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|r| r.contains("/api/services/vacuum/")),
+            "staging must not call vacuum service"
+        );
+        let id = out
+            .split("Pending approval ")
+            .nth(1)
+            .unwrap()
+            .split(':')
+            .next()
+            .unwrap()
+            .to_string();
+        let out = approve_pending_with_config(&cfg, &id);
+        assert!(out.contains("Approved and applied"), "{out}");
+        assert!(
+            seen.lock()
+                .unwrap()
+                .iter()
+                .any(|r| r.contains("/api/services/vacuum/return_to_base")),
+            "approve must call vacuum return_to_base"
+        );
+        // Wrong-domain entity refused before staging.
+        let out = tool_with_config(
+            &cfg,
+            &json!({"action": "vacuum_start", "entity_id": "climate.nest"}),
+        );
+        assert!(out.contains("not a vacuum.* entity"), "{out}");
     }
 
     #[test]

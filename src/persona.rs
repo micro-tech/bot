@@ -185,6 +185,20 @@ pub const CREW_SPECIALTIES: &[CrewSpecialty] = &[
         ],
     },
     CrewSpecialty {
+        role: "home-control",
+        display_name: "Sergeant Quarters",
+        specialty: "Home Assistant control, Nest thermostat, Roomba vacuum, house devices",
+        aliases: &[
+            "sergeant-quarters",
+            "quarters",
+            "home-assistant",
+            "nest",
+            "roomba",
+            "vacuum",
+            "thermostat",
+        ],
+    },
+    CrewSpecialty {
         role: "gmail-monitor",
         display_name: "Sergeant Trace",
         specialty: "Gmail monitor, spam check, report-only inbox watch",
@@ -553,6 +567,10 @@ const SHIPPED_PERSONAS: &[(&str, &str)] = &[
     (
         "major-cobble-jr",
         include_str!("../assets/personas/major-cobble-jr.md"),
+    ),
+    (
+        "home-control",
+        include_str!("../assets/personas/home-control.md"),
     ),
 ];
 
@@ -2012,6 +2030,9 @@ mod tests {
             ("spam check", "gmail-monitor"),
             ("gmail", "gmail-monitor"),
             ("accounting", "base-accounting"),
+            ("roomba", "home-control"),
+            ("nest", "home-control"),
+            ("Sergeant Quarters", "home-control"),
         ] {
             assert_eq!(resolve_role_stem(hint).unwrap(), want, "hint {hint}");
         }
