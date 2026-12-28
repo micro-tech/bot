@@ -42,6 +42,7 @@ mod skills;
 mod ssh;
 mod support_watch;
 mod task_list; // M28 (task 415): task-list validator
+mod tool_log; // task 489: durable redacted logs/tool_calls.jsonl
 mod tools;
 mod trajectory; // task 482: ATIF-v1.8 trajectory.json export (off hot path)
 mod utils;

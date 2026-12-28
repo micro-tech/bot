@@ -148,8 +148,8 @@ pub fn start_okf_poller() -> Option<tokio::task::JoinHandle<()>> {
             Duration::from_secs(guard.config.poll_interval_secs().max(15))
         };
 
-        let debounce = Duration::from_secs(20);
-        let mut last_reload_attempt = std::time::Instant::now() - debounce; // allow first run soon
+        let mut consecutive_failures: u32 = 0;
+        let mut delay = poll_interval;
 
         log::info!(
             "[OKF] Background poller started (interval: {:?})",
@@ -157,30 +157,22 @@ pub fn start_okf_poller() -> Option<tokio::task::JoinHandle<()>> {
         );
 
         loop {
-            sleep(poll_interval).await;
-
-            // Correct for tokio::sync::Mutex: lock().await yields the guard directly (no Result).
-            // (std::sync::Mutex::lock() returns Result because of poisoning; tokio's does not.)
+            sleep(delay).await;
             let mut guard = librarian_arc.lock().await;
-
             if !guard.config.auto_reload() {
+                delay = poll_interval;
                 continue;
             }
-
-            if last_reload_attempt.elapsed() < debounce {
-                continue;
-            }
-
-            log::debug!(
-                "[OKF 165 Poller] Polling remote OKF server for bundle updates (interval: {:?})...",
-                poll_interval
-            );
-
             match guard.hot_reload_from_remote().await {
                 Ok(validation) => {
+                    if consecutive_failures > 0 {
+                        log::info!(
+                            "[OKF 165 Poller] recovered after {consecutive_failures} failure(s)"
+                        );
+                    }
+                    consecutive_failures = 0;
+                    delay = poll_interval;
                     guard.reload_count += 1;
-                    last_reload_attempt = std::time::Instant::now();
-
                     if validation.is_valid {
                         log::info!(
                             "[OKF 165 Poller] ✅ Hot-reload #{} complete. Tools: {}, Knowledge: {}",
@@ -200,9 +192,15 @@ pub fn start_okf_poller() -> Option<tokio::task::JoinHandle<()>> {
                 }
                 Err(e) => {
                     guard.last_reload_error = Some(e.clone());
-                    // Throttle error logging
-                    if last_reload_attempt.elapsed() > Duration::from_secs(120) {
-                        log::error!("[OKF 165 Poller] Remote fetch error: {}", e);
+                    consecutive_failures = consecutive_failures.saturating_add(1);
+                    delay = poller_backoff(poll_interval, consecutive_failures);
+                    // Log first failure, then only every 10th: a 404 target
+                    // must not spam the journal every poll (Dec 28: every
+                    // minute, twice per tick with the hot-reload log).
+                    if consecutive_failures == 1 || consecutive_failures.is_multiple_of(10) {
+                        log::error!(
+                            "[OKF 165 Poller] Remote fetch error (failure #{consecutive_failures}, next poll in {delay:?}): {e}"
+                        );
                     }
                 }
             }
@@ -210,6 +208,15 @@ pub fn start_okf_poller() -> Option<tokio::task::JoinHandle<()>> {
     });
 
     Some(handle)
+}
+
+/// Exponential poller backoff (task 489): base interval doubling per
+/// consecutive failure, capped at one hour.
+pub(crate) fn poller_backoff(base: Duration, consecutive_failures: u32) -> Duration {
+    let shift = consecutive_failures.saturating_sub(1).min(6);
+    base.checked_mul(1u32 << shift)
+        .unwrap_or(Duration::from_secs(3600))
+        .min(Duration::from_secs(3600))
 }
 
 impl OkfLibrarian {
@@ -337,10 +344,9 @@ impl OkfLibrarian {
                     warnings: vec!["No changes (ETag matched)".to_string()],
                 })
             }
-            Err(e) => {
-                log::error!("[OKF 165 Hot-Reload] Remote fetch error: {}", e);
-                Err(e)
-            }
+            // Caller logs (poller throttles); logging here too doubled
+            // every 404 in the journal.
+            Err(e) => Err(e),
         }
     }
 
@@ -394,5 +400,19 @@ impl OkfLibrarian {
         } else {
             Err(format!("Index file not found: {}", path))
         }
+    }
+}
+
+#[cfg(test)]
+mod poller_tests {
+    use super::*;
+
+    #[test]
+    fn poller_backoff_doubles_and_caps_at_hour() {
+        let base = Duration::from_secs(60);
+        assert_eq!(poller_backoff(base, 1), Duration::from_secs(60));
+        assert_eq!(poller_backoff(base, 2), Duration::from_secs(120));
+        assert_eq!(poller_backoff(base, 3), Duration::from_secs(240));
+        assert_eq!(poller_backoff(base, 20), Duration::from_secs(3600));
     }
 }

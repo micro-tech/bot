@@ -45,7 +45,7 @@ pub const CAPTURE_DURATION_SECS: i64 = 10;
 /// Budget for the capture MCP call (tshark itself caps at duration+30s).
 pub const CAPTURE_TIMEOUT_SECS: u64 = 60;
 /// Budget for the interfaces MCP call.
-pub const INTERFACES_TIMEOUT_SECS: u64 = 30;
+pub const INTERFACES_TIMEOUT_SECS: u64 = 15;
 
 /// Map overlay capture (task 341): a longer, bounded window than the
 /// hourly sample, so a v2 network map sees a meaningful slice of traffic.
@@ -250,9 +250,12 @@ async fn call_mcp_with_timeout(
     timeout_secs: u64,
 ) -> Result<String, String> {
     let tool_owned = tool.to_string();
-    let fut =
-        tokio::task::spawn_blocking(move || crate::mcp_client::try_execute(&tool_owned, &args));
-    match tokio::time::timeout(Duration::from_secs(timeout_secs), fut).await {
+    let budget = Duration::from_secs(timeout_secs);
+    let fut = tokio::task::spawn_blocking(move || {
+        crate::mcp_client::try_execute_with_timeout(&tool_owned, &args, budget)
+    });
+    // Outer grace only: the inner budget cancels the MCP call itself.
+    match tokio::time::timeout(budget + Duration::from_secs(5), fut).await {
         Ok(Ok(Some(out))) => Ok(out),
         Ok(Ok(None)) => Err(format!(
             "mcp tool {tool} unavailable (MCP disabled or not configured)"
