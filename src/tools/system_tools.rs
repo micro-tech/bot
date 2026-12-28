@@ -85,6 +85,7 @@ pub fn list_tools() -> String {
        • list_tools()                     This list\n\
        • list_okf_tools()                 List tools loaded from remote OKF bundles\n\
        • browser(action, ...)             Drive the headless Firefox (navigate/click/type/key/screenshot/get_text/evaluate/gmail_oauth/status)\n\
+       • home_assistant(action, ...)      Nest via local Home Assistant: discover/status read, set temp/mode stages for /nest approve\n\
      \n\
      Memory / beliefs:\n\
        • get_beliefs()                    Read all beliefs from beliefs.json\n\
