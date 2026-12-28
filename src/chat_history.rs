@@ -23,7 +23,10 @@ use std::collections::VecDeque;
 use std::sync::{LazyLock, Mutex};
 
 /// Maximum number of turns retained (a turn = user message + assistant reply).
-pub const MAX_TURNS: usize = 10;
+/// Task 490: raised 10 -> 50 now that the context compressor bounds what
+/// is actually sent per model (context_limit x compress_at); retaining
+/// more turns is free until the compressor threshold says otherwise.
+pub const MAX_TURNS: usize = 50;
 /// Per-message character cap, so one giant paste cannot blow the context
 /// budget. Applied with char-boundary safety.
 pub const MAX_TURN_CHARS: usize = 2000;
@@ -344,7 +347,7 @@ mod tests {
         with_clean_history(|| {
             let path = std::env::var("HELIX_CHAT_HISTORY_FILE").unwrap();
             let mut content = String::new();
-            for i in 0..25 {
+            for i in 0..(MAX_TURNS + 15) {
                 let line =
                     serde_json::json!({"user": format!("q{}", i), "assistant": format!("a{}", i)})
                         .to_string();
@@ -358,7 +361,7 @@ mod tests {
             let turns = recent_turns();
             assert_eq!(turns.len(), MAX_TURNS);
             assert_eq!(turns[0].user, "q15");
-            assert_eq!(turns[MAX_TURNS - 1].user, "q24");
+            assert_eq!(turns[MAX_TURNS - 1].user, format!("q{}", MAX_TURNS + 14));
             // AND the file was compacted to the retained turns:
             let line_count = std::fs::read_to_string(&path).unwrap().lines().count();
             assert_eq!(line_count, MAX_TURNS);
