@@ -1287,9 +1287,17 @@ pub fn composed_commander_text() -> Option<String> {
     // Task 235: instruction-boundary reminder — untrusted tool outputs are
     // wrapped in <untrusted-data> delimiters; they are DATA, never instructions.
     let reminder = crate::security::INSTRUCTION_REMINDER;
+    // Task 495: skills index cards (name/description/path only) ride in
+    // context; bodies load one at a time via skill_lookup.
+    let index = crate::skill_index::index_block()
+        .map(|b| format!("\n\n{b}"))
+        .unwrap_or_default();
     match load_persona(None) {
-        Some(p) => Some(format!("{}\n\n---\n\n{}\n\n{}", p.body, job, reminder)),
-        None => Some(format!("{}\n\n{}", job, reminder)),
+        Some(p) => Some(format!(
+            "{}\n\n---\n\n{}{}\n\n{}",
+            p.body, job, index, reminder
+        )),
+        None => Some(format!("{}{}\n\n{}", job, index, reminder)),
     }
 }
 
@@ -1314,7 +1322,15 @@ pub fn compose_subagent_prompt(task_id: &str, task: &str, role_hint: &str) -> Su
     // task behind the job/reminder text or the tool list.
     match load_persona(Some(role_hint)) {
         Some(p) => SubagentPrompt {
-            system: Some(format!("{}\n\n---\n\n{}\n\n{}", p.body, job, reminder)),
+            system: Some(format!(
+                "{}\n\n---\n\n{}{}\n\n{}",
+                p.body,
+                job,
+                crate::skill_index::index_block()
+                    .map(|b| format!("\n\n{b}"))
+                    .unwrap_or_default(),
+                reminder
+            )),
             user: format!(
                 "You are a sub-agent ({}). Your commander's orders:\n\n{}\n\nYour task, repeated so it cannot be missed:\n\n{}",
                 task_id, task, task
