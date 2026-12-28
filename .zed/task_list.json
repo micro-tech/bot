@@ -12364,6 +12364,20 @@
                 {"id": "486.4", "status": "pending", "title": "Live drill (Johns step): use repo install.sh on R630, both configs nonempty identical cobble 0600, web 0.0.0.0:8443"}
           ]
     }
+    ,{
+          "id": 487,
+          "title": "Home Assistant Nest climate control approval gated",
+          "description": "John 2026-12-27: Nest on Home Assistant, Helix to control it. HA http://192.168.1.154:8123, Nest device .244 noted. Local only, token env or 0600 file on R630 never chat, climate discovery and status read, set temp and mode approval gated.",
+          "status": "in_progress", "dependencies": [], "priority": "high",
+          "details": "Branch ranger-home-assistant-nest. [home_assistant] config disabled default, private IP localhost .local URL gate, token_env HOME_ASSISTANT_TOKEN or token_file. home_assistant tool discover status direct; set_temperature set_hvac_mode validate against entity range and modes then stage pending 10m; John approves /nest approve id slash only, model approve action refused. Example config documented.",
+          "testStrategy": "cargo test home_assistant mock HA discover status stage approve, bad temp mode, public host refused; full test, clippy all-targets, fmt touched, validator, bins.",
+          "subtasks": [
+                {"id": "487.1", "status": "done", "title": "Error checking: public URL refused, disabled fail closed, bad temp and mode refused, model cannot approve"},
+                {"id": "487.2", "status": "done", "title": "Cargo test coverage: mock HA discover status stage approve service call and bearer token"},
+                {"id": "487.3", "status": "done", "title": "Documentation: CHANGELOG task 487 and example.config home_assistant section"},
+                {"id": "487.4", "status": "pending", "title": "Live drill (Johns step): token on R630, enable config, /nest discover, stage temp, /nest approve"}
+          ]
+    }
 
   ]
 }

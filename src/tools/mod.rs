@@ -10,6 +10,7 @@
 pub mod email_tools;
 pub mod file_display;
 pub mod file_tools;
+pub mod home_assistant;
 pub mod network_discovery;
 pub mod project_scanner;
 pub mod receipt_parse;
@@ -136,6 +137,9 @@ fn execute_inner(name: &str, args: &Value) -> String {
         // Mini-browser (tasks 350-355): one headless Firefox session, driven
         // by action. BiDi-first with classic fallback inside the module.
         "browser" => crate::io::browser::tool::browser_tool(args),
+        // Home Assistant Nest/climate (task 487): reads direct, writes
+        // stage pending; John approves via /nest approve (not a tool).
+        "home_assistant" => home_assistant::tool(args),
 
         // SSH-dependent tools are behind the optional "ssh" feature.
         // When the feature is off we return a helpful message instead of failing at runtime.
@@ -342,6 +346,23 @@ fn static_tool_definitions() -> &'static Vec<Value> {
                             "title": { "type": "string", "description": "Optional map title (default: 'Full Network Map')" }
                         },
                         "required": []
+                    }
+                }
+            }),
+            serde_json::json!({
+                "type": "function",
+                "function": {
+                    "name": "home_assistant",
+                    "description": "Local Home Assistant Nest thermostat. Actions: discover (list climate entities), status (mode, current and target temperature), set_temperature (temperature; STAGES a pending change, John must approve with /nest approve <id> — nothing changes until then), set_hvac_mode (hvac_mode such as heat, cool, heat_cool, off; also staged for John approval), pending (list staged changes). Optional entity_id climate.* when more than one thermostat exists.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "action": { "type": "string", "description": "discover, status, set_temperature, set_hvac_mode, pending" },
+                            "temperature": { "type": "number", "description": "Target temperature for set_temperature" },
+                            "hvac_mode": { "type": "string", "description": "heat, cool, heat_cool, off, etc. for set_hvac_mode" },
+                            "entity_id": { "type": "string", "description": "Optional climate.* entity id" }
+                        },
+                        "required": ["action"]
                     }
                 }
             }),

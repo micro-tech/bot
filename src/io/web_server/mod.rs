@@ -3766,6 +3766,32 @@ fn handle_slash_command(cmd: &str) -> String {
                 _ => "Usage: /support [drafts|approve <id>|send <id>|discard <id>]".to_string(),
             }
         }
+        "nest" => {
+            // /nest [status|discover|pending|approve <id>|discard <id>]
+            // Task 487: approval is John-only here; the home_assistant
+            // tool stages changes but cannot approve its own.
+            let sub = parts.get(1).copied().unwrap_or("status").to_lowercase();
+            match sub.as_str() {
+                "status" => crate::tools::execute(
+                    "home_assistant",
+                    &serde_json::json!({"action": "status"}),
+                ),
+                "discover" => crate::tools::execute(
+                    "home_assistant",
+                    &serde_json::json!({"action": "discover"}),
+                ),
+                "pending" | "list" => crate::tools::home_assistant::pending_list(),
+                "approve" => match parts.get(2) {
+                    Some(id) => crate::tools::home_assistant::approve_pending(id),
+                    None => "Usage: /nest approve <id>".to_string(),
+                },
+                "discard" => match parts.get(2) {
+                    Some(id) => crate::tools::home_assistant::discard_pending(id),
+                    None => "Usage: /nest discard <id>".to_string(),
+                },
+                _ => "Usage: /nest [status|discover|pending|approve <id>|discard <id>]".to_string(),
+            }
+        }
         "help" => "Slash commands:\n\
              /status              — system health\n\
              /tools               — list all tools\n\
@@ -3786,6 +3812,10 @@ fn handle_slash_command(cmd: &str) -> String {
              /support approve <id> — approve a draft (does NOT send)\n\
              /support send <id>   — send an approved draft\n\
              /support discard <id> — discard a draft\n\
+             /nest status         — Nest mode and temperatures\n\
+             /nest pending        — staged Nest changes awaiting approval\n\
+             /nest approve <id>   — apply a staged Nest change\n\
+             /nest discard <id>   — discard a staged Nest change\n\
              /help                — this message"
             .to_string(),
         other => format!("Unknown command '/{}'  — type /help for a list", other),

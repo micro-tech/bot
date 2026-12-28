@@ -265,3 +265,19 @@ trace_file = "okf_traces.jsonl" # JSONL append target for POST /okf/traces
 # bind = "0.0.0.0:8788"
 # hub_room = "general"
 # cooldown_secs = 60
+
+# ── Home Assistant / Nest (task 487) ─────────────────────────────────────
+# Local only: url host must be a private IP, localhost, or .local.
+# Create a long-lived access token in Home Assistant (profile -> Security)
+# and put it ONLY in the R630 environment or a 0600 token file — never in
+# chat and never in this config. Nest device itself is .244; Helix talks
+# to Home Assistant at .154, which owns the Nest integration.
+# [home_assistant]
+# enabled = true
+# url = "http://192.168.1.154:8123"
+# token_env = "HOME_ASSISTANT_TOKEN"
+# token_file = ""   # e.g. "/home/cobble/.config/helix/home-assistant-token"
+# entity_id = ""    # empty = discover climate.* (single Nest auto-picked)
+# timeout_secs = 10
+# Reads are direct; set temperature/mode stages a pending change John
+# approves in chat with /nest approve <id>.

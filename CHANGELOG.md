@@ -5,6 +5,9 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
+### Added (task 487)
+- Home Assistant Nest control: `[home_assistant]` config (disabled by default, local-only URL gate — private IP, localhost, or .local; default HA http://192.168.1.154:8123, Nest device .244 noted), long-lived token from R630 env `HOME_ASSISTANT_TOKEN` or a 0600 token file, never config or chat. `home_assistant` tool discovers climate entities and reads mode/current/target directly; set temperature/mode validates against the entity range and supported modes, then stages a pending change (10-minute expiry) that only John applies with `/nest approve <id>` — the model cannot approve its own change. `/nest status|discover|pending|discard` slash commands added.
+
 ### Fixed (task 486)
 - Install config zeroing for good: deploy install.sh now versioned in repo, refuses when no nonempty config survivor exists in primary, /etc, or newest backup, backs survivor up outside both locations, restores after pull, post-verifies both copies nonempty identical runtime-user owned 0600. Installer restores newest nonempty .bak when both live copies empty instead of embedded default, syncs primary to /etc after chat-mcp/browser hooks edited primary only, fixes config ownership to runtime user 0600, divergence now fails verification.
 
