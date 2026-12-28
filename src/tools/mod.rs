@@ -134,6 +134,8 @@ fn execute_inner(name: &str, args: &Value) -> String {
         // Home Assistant Nest/climate (task 487): reads direct, writes
         // stage pending; John approves via /nest approve (not a tool).
         "home_assistant" => home_assistant::tool(args),
+        // SKILL.md index cards (task 490): load one on-disk skill by name.
+        "skill_lookup" => crate::skill_index::tool_lookup(args),
 
         // SSH-dependent tools are behind the optional "ssh" feature.
         // When the feature is off we return a helpful message instead of failing at runtime.
@@ -340,6 +342,20 @@ fn static_tool_definitions() -> &'static Vec<Value> {
                             "title": { "type": "string", "description": "Optional map title (default: 'Full Network Map')" }
                         },
                         "required": []
+                    }
+                }
+            }),
+            serde_json::json!({
+                "type": "function",
+                "function": {
+                    "name": "skill_lookup",
+                    "description": "Load ONE on-disk SKILL.md skill by name from the skills index in your system prompt. Index cards (name/description/path) are already in context; bodies are not. Call this when a task matches a card, then follow the returned skill.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "name": { "type": "string", "description": "Skill name exactly as shown on its index card" }
+                        },
+                        "required": ["name"]
                     }
                 }
             }),
