@@ -90,28 +90,43 @@ fn call_tool(tool: &str, args: serde_json::Value, timeout: Duration) -> Option<S
     }
 }
 
-/// Observe one user prompt and return the prompt with the tone block
-/// prepended. Disabled, failed, or timed out: prompt unchanged.
+static OBSERVE_IN_FLIGHT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Task 497 (speed batch 1): observe ASYNCHRONOUSLY. The prompt returns
+/// immediately carrying the last known mood; this prompt's observation
+/// runs in the background and lands in LAST_STATE for the next turn.
+/// Mood colors tone only, so one turn of lag beats an MCP/model round
+/// trip in time-to-first-token. Disabled/empty: prompt unchanged.
 pub fn observe_and_inject(prompt: &str) -> String {
     let cfg = config();
     if !cfg.enabled || prompt.trim().is_empty() {
         return prompt.to_string();
     }
-    let reply = call_tool(
-        "emotion_observe",
-        serde_json::json!({ "prompt": prompt }),
-        Duration::from_millis(cfg.timeout_ms.max(1)),
-    );
-    let Some(reply) = reply else {
-        return prompt.to_string();
-    };
-    if cfg.debug {
-        log::info!("emotion: bubble state {reply}");
+    if !OBSERVE_IN_FLIGHT.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        let prompt_owned = prompt.to_string();
+        let timeout = Duration::from_millis(cfg.timeout_ms.max(1));
+        let debug = cfg.debug;
+        std::thread::spawn(move || {
+            let reply = call_tool(
+                "emotion_observe",
+                serde_json::json!({ "prompt": prompt_owned }),
+                timeout,
+            );
+            if let Some(reply) = reply {
+                if debug {
+                    log::info!("emotion: bubble state {reply}");
+                }
+                if valid_state(&reply) {
+                    *LAST_STATE.lock().unwrap_or_else(|e| e.into_inner()) = Some(reply);
+                }
+            }
+            OBSERVE_IN_FLIGHT.store(false, std::sync::atomic::Ordering::SeqCst);
+        });
     }
-    if valid_state(&reply) {
-        *LAST_STATE.lock().unwrap_or_else(|e| e.into_inner()) = Some(reply.clone());
-    }
-    match injection_from_state(&reply, cfg.guardrail_level()) {
+    match last_state()
+        .as_deref()
+        .and_then(|s| injection_from_state(s, cfg.guardrail_level()))
+    {
         Some(block) => format!("{block}\n\n{prompt}"),
         None => prompt.to_string(),
     }

@@ -297,7 +297,7 @@ const MAX_GEMINI_TOOL_RESULT_CHARS: usize = 8_000;
 /// (seen 2026-10-10: `Unknown name "$schema"`, and `"type"` as a list:
 /// "Proto field is not repeating"). Every schema is sanitized on the way in.
 fn gemini_function_declarations() -> Value {
-    let defs = crate::tools::tool_definitions();
+    let defs = crate::tools::commander_tool_definitions();
     let decls: Vec<Value> = defs
         .as_array()
         .cloned()
@@ -492,16 +492,17 @@ async fn call_gemini_tools(
     let started = std::time::Instant::now();
     let mut total_usage = crate::router::spend::TokenUsage::default();
     let mut empty_nudged = false;
+    // Task 497: declarations + system text built once per turn, not
+    // rebuilt/recomposed inside every tool round.
+    let declarations = gemini_function_declarations();
+    let system_text = crate::persona::composed_commander_text();
 
     loop {
         let mut body = json!({
             "contents": contents,
-            "tools": [{"functionDeclarations": gemini_function_declarations()}],
+            "tools": [{"functionDeclarations": declarations.clone()}],
         });
-        // Task 215/233: commander system prompt via Gemini's system_instruction.
-        // Composed by the persona module (persona block + job block); None
-        // when commander mode is off or no persona applies.
-        if let Some(text) = crate::persona::composed_commander_text() {
+        if let Some(text) = &system_text {
             body["system_instruction"] = json!({
                 "parts": [{"text": text}]
             });

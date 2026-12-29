@@ -12479,5 +12479,19 @@
                 {"id": "496.4", "status": "pending", "title": "Live drill (Johns step): merge pull install R630, build completes, web UI loads"}
           ]
     }
+,{
+          "id": 497,
+          "title": "Speed batch 1 prompt cache tool trim async emotion",
+          "description": "Speed review top fixes: cache composed commander text AGENTS index and skills index 5s with file-stamp invalidation, hoist Gemini declarations and system text out of tool loop, commander core and worker core toolsets trim rare heavy schemas, emotion observe async with last known mood injected.",
+          "status": "in_progress", "dependencies": [], "priority": "high",
+          "details": "HELIX_COMMANDER_TOOLS=full and HELIX_WORKER_TOOLS=full restore full sets. Persona allowlists still reach rare tools. Emotion one turn lag, in-flight guard.",
+          "testStrategy": "cargo fmt check, clippy all-targets -D warnings, targeted tools persona emotion tests, full cargo test, validator.",
+          "subtasks": [
+                {"id": "497.1", "status": "done", "title": "Error checking: cache invalidation on AGENTS or agent edit, full toolset env escape, emotion failure never blocks chat"},
+                {"id": "497.2", "status": "done", "title": "Cargo test coverage: commander worker trim and no-file worker core tests"},
+                {"id": "497.3", "status": "done", "title": "Documentation: CHANGELOG task 497"},
+                {"id": "497.4", "status": "pending", "title": "Live drill (Johns step): merge install R630, chat feels faster, mood still colors tone next turn"}
+          ]
+    }
   ]
 }

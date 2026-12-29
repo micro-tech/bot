@@ -5,6 +5,9 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
+### Changed (task 497)
+- Speed batch 1 from the Helix speed review: composed commander text, AGENTS.md index, and skills index cached 5 seconds with file-stamp invalidation (Gemini no longer recomposes system text or rebuilds function declarations inside every tool round); commander chat carries a core toolset and no-allowlist sub-agents a worker core, trimming rare heavy schemas (finance CSV, map/project generators, bayes) that were resent every model round — persona allowlists still reach them, HELIX_COMMANDER_TOOLS=full / HELIX_WORKER_TOOLS=full restore everything, dynamic MCP/OKF tools pass through; emotion observation is asynchronous, prompt returns immediately with last known mood and the observation lands for the next turn instead of an MCP/model round trip before first token.
+
 ### Fixed (task 496)
 - Persona merge break: PR 195 AGENTS.md index and PR 197 SKILL.md index collided in composed_commander_text_in (parts not in scope, Option returned from String fn) and broke the R630 build; sub-agent composition had also lost the AGENTS index. Both compositions now combine AGENTS index, persona body, job plus skills index, and reminder.
 
