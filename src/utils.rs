@@ -45,18 +45,37 @@ static ERROR_LOG_PATH: OnceLock<PathBuf> = OnceLock::new();
 /// Content and durability are unchanged: each line still reaches the OS
 /// immediately (no buffering), and rotation/clear truncate in place, so
 /// a cached O_APPEND handle stays valid across them. If the file
-/// disappears (deleted out from under us) the next call reopens it.
-static APPEND_HANDLES: std::sync::LazyLock<Mutex<HashMap<PathBuf, std::fs::File>>> =
+/// disappears (deleted out from under us) it is recreated at the next
+/// existence recheck (task 498: every `EXISTS_RECHECK_WRITES` writes,
+/// not a stat per line — the bus logs per streamed token).
+struct AppendHandle {
+    file: std::fs::File,
+    writes_since_check: u32,
+}
+
+/// Task 498 (audit H6): existence-recheck cadence for cached log
+/// handles. Bounds external-delete staleness to this many lines while
+/// removing the per-token stat from the bus publish path.
+const EXISTS_RECHECK_WRITES: u32 = 1024;
+
+static APPEND_HANDLES: std::sync::LazyLock<Mutex<HashMap<PathBuf, AppendHandle>>> =
     std::sync::LazyLock::new(|| Mutex::new(HashMap::new()));
 
 /// Append one line to `path`, reusing the cached open handle for that
-/// path (task 316). Falls back to a one-shot open-append-write when the
-/// cached handle is missing or a write fails, so a line is never
-/// silently dropped by a stale handle.
+/// path (task 316). A write failure drops the handle so the next call
+/// reopens; external deletion is noticed at the periodic recheck.
 pub(crate) fn append_log_line(path: &PathBuf, line: &str) {
     let mut handles = APPEND_HANDLES.lock().unwrap_or_else(|e| e.into_inner());
-    let needs_open = match handles.get(path) {
-        Some(_) => !path.exists(),
+    let needs_open = match handles.get_mut(path) {
+        Some(h) => {
+            h.writes_since_check += 1;
+            if h.writes_since_check >= EXISTS_RECHECK_WRITES {
+                h.writes_since_check = 0;
+                !path.exists()
+            } else {
+                false
+            }
+        }
         None => true,
     };
     if needs_open {
@@ -65,7 +84,13 @@ pub(crate) fn append_log_line(path: &PathBuf, line: &str) {
         }
         match OpenOptions::new().append(true).create(true).open(path) {
             Ok(f) => {
-                handles.insert(path.clone(), f);
+                handles.insert(
+                    path.clone(),
+                    AppendHandle {
+                        file: f,
+                        writes_since_check: 0,
+                    },
+                );
             }
             Err(e) => {
                 error!("Failed to open log file {:?}: {}", path, e);
@@ -73,8 +98,8 @@ pub(crate) fn append_log_line(path: &PathBuf, line: &str) {
             }
         }
     }
-    if let Some(f) = handles.get_mut(path)
-        && let Err(e) = f.write_all(line.as_bytes())
+    if let Some(h) = handles.get_mut(path)
+        && let Err(e) = h.file.write_all(line.as_bytes())
     {
         error!("Failed to write to log file {:?}: {}", path, e);
         // Stale handle (e.g. the file was replaced): drop it so the
@@ -431,7 +456,14 @@ mod log_batching_tests {
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "before\n");
         // WHEN the file is deleted out from under the cached handle:
         std::fs::remove_file(&path).unwrap();
-        // THEN the next line recreates the file instead of vanishing:
+        // THEN it is recreated at the periodic existence recheck
+        // (task 498: no stat per line; staleness bounded by
+        // EXISTS_RECHECK_WRITES lines, which land in the unlinked
+        // inode and are lost — the accepted trade for the per-token
+        // bus path):
+        for _ in 0..EXISTS_RECHECK_WRITES - 1 {
+            append_log_line(&path, "filler\n");
+        }
         append_log_line(&path, "after\n");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "after\n");
         let _ = std::fs::remove_file(&path);

@@ -5,8 +5,8 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
-### Documented (task 500)
-- Context compressor config is now visible in the shipped example: every `[[backends]]` entry and `[gemini]` carries active `context_limit` and `compress_at` keys. Local backend examples use the code defaults (32768 tokens, compress at 0.80); the Gemini example uses 1048576 tokens at 0.80. Configuration docs now list both keys, defaults, valid ranges, and fallback behavior.
+### Changed (task 498)
+- Speed batch 2 from the Dec 28 performance audit. Bench harness first: benches/speed.rs, hand-rolled with harness false and no criterion dependency, covering compressor estimate/compress, exec and tool log appends, bus publish, and tool-definition serialization; run cargo bench --bench speed with an optional substring filter. Sub-agent chat_with_tools now mirrors the commander bounds it was missing: context compressor per round, history cap 121, tool results truncated to the same 8k head, and tools execute via block_in_place on the multi-thread runtime instead of pinning a Tokio worker (direct call fallback on current-thread test runtimes). Exec log and tool log cache the open handle plus byte count, so an append is write plus sync_data only; same records, durability, and rotation, with reopen after rotation or write error. Gemini uses one shared client, Home Assistant blocking clients are cached per timeout, and the embedding client is shared, so connections are reused instead of rebuilt per call. Bus log appends no longer stat the file per streamed token; existence is rechecked every 1024 writes, bounding external-delete staleness.
 
 ### Fixed (task 497)
 - Red CI on PreRelese tip 57ee49c (both OS): fmt and clippy clean, one lib test failed. compose_missing_file_appends_injection_reminder still asserted commander text starts with the job prompt, but task 491 intentionally puts the seeded AGENTS.md index first and task 496 verified with check only, not tests. Test now asserts index first, job block intact, injection reminder after the job.

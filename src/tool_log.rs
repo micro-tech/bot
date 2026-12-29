@@ -20,7 +20,17 @@ pub const MAX_LOG_BYTES: u64 = 16 * 1024 * 1024;
 
 static RUNTIME_DIR: OnceLock<PathBuf> = OnceLock::new();
 static TEST_RUNTIME_DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
-static APPEND_LOCK: Mutex<()> = Mutex::new(());
+/// Task 498 (audit H4): cached append handle + byte count, keyed by
+/// path. An append is write + `sync_data` only; `create_dir_all`,
+/// the rotation stat, and open/close happen on first open, rotation,
+/// or after a write error. Records and durability are unchanged.
+static CACHED: Mutex<Option<CachedAppend>> = Mutex::new(None);
+
+struct CachedAppend {
+    path: PathBuf,
+    file: std::fs::File,
+    bytes: u64,
+}
 
 pub fn set_runtime_dir(dir: PathBuf) {
     let _ = RUNTIME_DIR.set(dir);
@@ -90,19 +100,54 @@ pub fn log_finished(
         "duration_ms": duration_ms,
         "result_bytes": result_bytes,
     });
-    let _guard = APPEND_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     if let Err(e) = append_record(&log_path(&dir), &record) {
         log::warn!("tool_log: append failed: {e}");
     }
 }
 
 fn append_record(path: &Path, record: &serde_json::Value) -> std::io::Result<()> {
+    let line = format!("{record}\n");
+    let mut cached = CACHED.lock().unwrap_or_else(|e| e.into_inner());
+    // Rotate before writing when past the cap (same trigger as the
+    // old per-append stat), or reopen when the path changed.
+    let stale = cached
+        .as_ref()
+        .is_some_and(|c| c.path != path || c.bytes > MAX_LOG_BYTES);
+    if stale {
+        let rotate = cached.as_ref().is_some_and(|c| c.bytes > MAX_LOG_BYTES);
+        *cached = None;
+        if rotate {
+            let _ = std::fs::rename(path, path.with_extension("1.jsonl"));
+        }
+    }
+    if cached.is_none() {
+        *cached = Some(open_cached(path)?);
+    }
+    let entry = cached.as_mut().expect("cache just filled");
+    let result = entry
+        .file
+        .write_all(line.as_bytes())
+        .and_then(|()| entry.file.sync_data());
+    match result {
+        Ok(()) => {
+            entry.bytes += line.len() as u64;
+            Ok(())
+        }
+        Err(e) => {
+            *cached = None;
+            Err(e)
+        }
+    }
+}
+
+/// First open for a path: create dirs, rotate an already-oversized
+/// file, open append at 0600, seed the byte count from metadata.
+fn open_cached(path: &Path) -> std::io::Result<CachedAppend> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
     if std::fs::metadata(path).is_ok_and(|m| m.len() > MAX_LOG_BYTES) {
-        let rotated = path.with_extension("1.jsonl");
-        let _ = std::fs::rename(path, rotated);
+        let _ = std::fs::rename(path, path.with_extension("1.jsonl"));
     }
     let mut opts = std::fs::OpenOptions::new();
     opts.create(true).append(true);
@@ -111,9 +156,13 @@ fn append_record(path: &Path, record: &serde_json::Value) -> std::io::Result<()>
         use std::os::unix::fs::OpenOptionsExt;
         opts.mode(0o600);
     }
-    let mut file = opts.open(path)?;
-    writeln!(file, "{record}")?;
-    file.sync_data()
+    let file = opts.open(path)?;
+    let bytes = file.metadata().map(|m| m.len()).unwrap_or(0);
+    Ok(CachedAppend {
+        path: path.to_path_buf(),
+        file,
+        bytes,
+    })
 }
 
 #[cfg(test)]

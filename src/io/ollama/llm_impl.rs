@@ -20,6 +20,12 @@ use crate::node_result::NodeResult;
 /// for a re-read or two, still a hard bound against an infinite loop. A
 /// per-task budget overrides this via `with_max_tool_rounds` (clamped to
 /// `MAX_TOOL_ROUNDS_LIMIT`).
+/// Task 498 (audit H2): bound one tool result fed back into the
+/// sub-agent history, mirroring the commander path's 8k head cap.
+fn bound_tool_result(result: &str) -> &str {
+    crate::utils::truncate_str(result, super::tools::MAX_TOOL_RESULT_CHARS)
+}
+
 pub const DEFAULT_MAX_TOOL_ROUNDS: usize = 25;
 /// Hard ceiling for a per-task round budget.
 pub const MAX_TOOL_ROUNDS_LIMIT: usize = 100;
@@ -183,6 +189,17 @@ impl OllamaLlm for OllamaLlmImpl {
         let mut repeat_count = 0usize;
 
         loop {
+            // Task 498 (audit H2): mirror the commander bounds. This
+            // sub-agent loop previously had no compressor, no history
+            // cap, and no tool-result truncation, so one huge tool
+            // result resent every round (O(n^2) tokens, context
+            // overflow risk).
+            crate::context_compressor::compress_messages(
+                &mut history,
+                crate::context_compressor::settings_for_model(&self.model),
+            );
+            super::tools::cap_history(&mut history);
+
             // H4 (task 373), mirrored from the commander path in `mod.rs` by
             // task 425.4: retry THIS round's HTTP call inside the loop, not
             // the loop as a whole, so a failed round never replays earlier
@@ -320,12 +337,33 @@ impl OllamaLlm for OllamaLlmImpl {
                     let name = tool["function"]["name"].as_str().unwrap_or("");
                     // OpenAI wire: arguments is a JSON string; Ollama: object.
                     let args = tool_arguments_value(&tool["function"]["arguments"]);
-                    let tool_result = crate::tools::execute(name, &args);
+                    // Task 498 (audit H2): tools::execute is blocking
+                    // (shell, MCP, sub-agent spawn); running it inline
+                    // pinned a Tokio worker for the tool's lifetime.
+                    // block_in_place lets the runtime grow a replacement
+                    // worker, as on the commander path. It panics on a
+                    // current-thread runtime (unit tests), so fall back
+                    // to a direct call there.
+                    let name_owned = name.to_string();
+                    let args_owned = args.clone();
+                    let tool_result = match tokio::runtime::Handle::try_current() {
+                        Ok(handle)
+                            if handle.runtime_flavor()
+                                == tokio::runtime::RuntimeFlavor::MultiThread =>
+                        {
+                            tokio::task::block_in_place(|| {
+                                crate::tools::execute(&name_owned, &args_owned)
+                            })
+                        }
+                        _ => crate::tools::execute(&name_owned, &args_owned),
+                    };
 
                     history.push(json!({
                         "role": "tool",
                         "tool_call_id": tool["id"],
-                        "content": tool_result
+                        // Task 498: same 8k head cap as the commander
+                        // path; unbounded results resent every round.
+                        "content": bound_tool_result(&tool_result)
                     }));
                 }
             } else {
@@ -659,6 +697,18 @@ mod tests {
         assert_eq!(out, "final answer");
         m1.assert_async().await;
         m2.assert_async().await;
+    }
+
+    #[test]
+    fn tool_result_bounded_to_commander_cap() {
+        // Task 498 (audit H2): a 200 KB tool result must not resend
+        // whole every sub-agent round.
+        let huge = "x".repeat(200_000);
+        assert_eq!(
+            bound_tool_result(&huge).len(),
+            super::super::tools::MAX_TOOL_RESULT_CHARS
+        );
+        assert_eq!(bound_tool_result("short"), "short");
     }
 
     #[test]

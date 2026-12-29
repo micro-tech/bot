@@ -360,7 +360,29 @@ mod tests {
     /// reads stdin to EOF and answers with one JSON object; variants
     /// below exercise the timeout / CPU / memory / fork limits. `rustc`
     /// comes from `RUSTC` when cargo sets it, else from `PATH`.
-    fn compile_skill(name: &str, source: &str) -> PathBuf {
+    /// A compiled fixture skill whose temp dir is removed on drop.
+    /// Without this guard every test run leaked one
+    /// `helix-sandbox-test-<pid>-<name>` dir (~4.4 MB with the binary)
+    /// into the system temp dir forever — on a small tmpfs `/tmp`
+    /// (R630, sandbox) repeated runs filled it and later tests failed
+    /// with StorageFull / linker bus errors that look like flaky CI.
+    struct CompiledSkill {
+        exe: PathBuf,
+        dir: PathBuf,
+    }
+    impl std::ops::Deref for CompiledSkill {
+        type Target = Path;
+        fn deref(&self) -> &Path {
+            &self.exe
+        }
+    }
+    impl Drop for CompiledSkill {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    fn compile_skill(name: &str, source: &str) -> CompiledSkill {
         let dir =
             std::env::temp_dir().join(format!("helix-sandbox-test-{}-{name}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -378,7 +400,7 @@ mod tests {
             .expect("rustc must run (toolchain on PATH)");
         assert!(status.success(), "fixture skill must compile");
         assert!(exe.exists(), "compiled skill binary must exist");
-        exe
+        CompiledSkill { exe, dir }
     }
 
     fn skill_argv(exe: &Path) -> Vec<String> {

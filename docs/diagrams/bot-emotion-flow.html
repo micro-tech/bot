@@ -77,7 +77,7 @@
     <div class="diagram-container">
       <svg viewBox="0 0 960 560" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="bot-emotion-flow-title bot-emotion-flow-desc">
         <title id="bot-emotion-flow-title">Helix — emotion bubble</title>
-        <desc id="bot-emotion-flow-desc">Flowchart of the Helix emotion-bubble pre-process hook (task 446, PR #111): every user prompt, from web /ws chat or the CPU user_input path, passes through observe_and_inject in src/emotion.rs before the LLM runs; when [emotion] is enabled it calls emotion_observe on the configured emotion-bubble-mcp stdio server, whose local analyzer returns bubble state (valence, arousal, sector, tone hint); Helix prepends a tone block to the prompt per the guardrail (off injects nothing, middle tone only, on adds a behavior nudge), and the enriched prompt goes to the LLM backends. Disabled, timed out, or failed, the prompt proceeds unchanged — chat never blocks on mood. The /emotion slash command is a system command, never a model prompt: it shows live bubble state, or reports unavailable plus the config hint when no valid state came back — it never invents a mood (PR #139). Slash commands also survive a Helix addressing prefix (PR #143). Replies carrying the report twice — structuredContent plus a text block with the same JSON — are parsed as the first JSON value only (PR #152), so /emotion shows the state once instead of reporting unavailable while the server is fine.</desc>
+        <desc id="bot-emotion-flow-desc">Flowchart of the Helix emotion-bubble pre-process hook (task 446, PR #111): every user prompt, from web /ws chat or the CPU user_input path, passes through observe_and_inject in src/emotion.rs before the LLM runs; when [emotion] is enabled it calls emotion_observe on the configured emotion-bubble-mcp stdio server, whose local analyzer returns bubble state (valence, arousal, sector, tone hint); Helix prepends a tone block to the prompt per the guardrail (off injects nothing, middle tone only, on adds a behavior nudge), and the enriched prompt goes to the LLM backends. Disabled, timed out, or failed, the prompt proceeds unchanged — chat never blocks on mood. The /emotion slash command is a system command, never a model prompt: it shows live bubble state, or reports unavailable plus the config hint when no valid state came back — it never invents a mood (PR #139). Slash commands also survive a Helix addressing prefix (PR #143). Replies carrying the report twice — structuredContent plus a text block with the same JSON — are parsed as the first JSON value only (PR #152), so /emotion shows the state once instead of reporting unavailable while the server is fine. Dec 29 follow-up (task 497, PR #200): observation is asynchronous — observe_and_inject returns immediately carrying the last known mood (one-turn lag), a background thread runs emotion_observe with an in-flight guard and lands the result in LAST_STATE for the next turn, so mood never adds an MCP/model round trip to time-to-first-token.</desc>
         <defs>
           <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
           <marker id="arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
@@ -122,7 +122,7 @@
         <rect x="308" y="68" width="32" height="12" rx="2" fill="transparent" stroke="rgba(191,69,32,0.50)" stroke-width="0.8"/>
         <text x="324" y="77" fill="#bf4520" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">CORE</text>
         <text x="420" y="96" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Emotion hook</text>
-        <text x="420" y="112" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">src/emotion.rs · pre-process</text>
+        <text x="420" y="112" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">src/emotion.rs · async pre-process</text>
 
         <!-- Node: emotion_observe -->
         <rect x="620" y="60" width="260" height="64" rx="6" fill="#f5f5f5"/>
@@ -154,7 +154,7 @@
         <rect x="48" y="208" width="44" height="12" rx="2" fill="transparent" stroke="rgba(45,49,66,0.40)" stroke-width="0.8"/>
         <text x="70" y="217" fill="#2d3142" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">BACKEND</text>
         <text x="140" y="236" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">LLM prompt</text>
-        <text x="140" y="252" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">tone block prepended</text>
+        <text x="140" y="252" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">last mood prepended · obs next turn</text>
 
         <!-- Callouts -->
         <text x="480" y="340" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Instrument Serif', serif" text-anchor="middle">Fail-soft — disabled, timed out, or a garbage reply: the prompt proceeds unchanged; chat never blocks on mood.</text>

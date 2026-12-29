@@ -12479,7 +12479,6 @@
                 {"id": "496.4", "status": "pending", "title": "Live drill (Johns step): merge pull install R630, build completes, web UI loads"}
           ]
     }
-
 ,{
           "id": 497,
           "title": "Fix red CI on PreRelese tip 57ee49c stale commander order test",
@@ -12494,19 +12493,18 @@
                 {"id": "497.4", "status": "pending", "title": "Live drill (Johns step): merge, confirm CI green on PreRelese, then pull install R630"}
           ]
     }
-
 ,{
-          "id": 500,
-          "title": "Add context compressor keys to example config and docs",
-          "description": "John 2026-12-29: add the context bit to the config. Task 490 shipped per-model context_limit and compress_at, but the example only showed them commented on one backend and Gemini, and configuration docs omitted both keys.",
-          "status": "in_progress", "dependencies": [], "priority": "medium",
-          "details": "example.config.toml now carries active context_limit and compress_at on both local backend entries (32768 and 0.80 defaults) and Gemini (1048576 and 0.80 example). docs/configuration.md lists both keys for backends and Gemini with defaults, valid ranges, fallback behavior, and minimal example values. No production code change.",
-          "testStrategy": "Parse example.config.toml as TOML, grep both keys in every backend and Gemini example, cargo fmt check, clippy all-targets -D warnings, task validator.",
+          "id": 498,
+          "title": "Speed batch 2 bench harness subagent bounds log and client caches",
+          "description": "Dec 28 performance audit batch 2: bench harness first, sub-agent loop bounds, log handle caching, shared HTTP clients, bus stat removal.",
+          "status": "in_progress", "dependencies": [], "priority": "high",
+          "details": "benches/speed.rs hand-rolled harness false, no criterion dep. Sub-agent chat_with_tools mirrors commander compressor, history cap 121, 8k tool-result truncation, block_in_place on multi-thread runtime. Exec and tool logs cache handle plus byte count, same records sync_data durability rotation. Gemini shared client, HA blocking clients cached per timeout, embedding client shared. Bus append_log_line existence recheck every 1024 writes not per token.",
+          "testStrategy": "cargo bench speed before after, cargo fmt check, clippy all-targets -D warnings, targeted tests, full cargo test, validator.",
           "subtasks": [
-                {"id": "500.1", "status": "done", "title": "Error checking: defaults and validation ranges verified against context_compressor code"},
-                {"id": "500.2", "status": "done", "title": "Cargo test coverage: example config parses and task validator passes"},
-                {"id": "500.3", "status": "done", "title": "Documentation: example config, configuration docs, and CHANGELOG task 500"},
-                {"id": "500.4", "status": "pending", "title": "Live drill (Johns step): merge, copy keys into R630 config per model, install, confirm startup has no context warnings"}
+                {"id": "498.1", "status": "done", "title": "Error checking: log rotation and reopen after error, client build failure not cached for embeddings, block_in_place current-thread fallback"},
+                {"id": "498.2", "status": "done", "title": "Cargo test coverage: tool result bound test, log append rotation tests, bus recreate at recheck test"},
+                {"id": "498.3", "status": "done", "title": "Documentation: CHANGELOG task 498 and bench run instructions"},
+                {"id": "498.4", "status": "pending", "title": "Live drill (Johns step): merge install R630, sub-agent job with big tool output, chat and logs normal"}
           ]
     }
   ]
