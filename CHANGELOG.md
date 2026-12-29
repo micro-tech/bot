@@ -5,6 +5,9 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
+### Documented (task 500)
+- Context compressor config is now visible in the shipped example: every `[[backends]]` entry and `[gemini]` carries active `context_limit` and `compress_at` keys. Local backend examples use the code defaults (32768 tokens, compress at 0.80); the Gemini example uses 1048576 tokens at 0.80. Configuration docs now list both keys, defaults, valid ranges, and fallback behavior.
+
 ### Fixed (task 497)
 - Red CI on PreRelese tip 57ee49c (both OS): fmt and clippy clean, one lib test failed. compose_missing_file_appends_injection_reminder still asserted commander text starts with the job prompt, but task 491 intentionally puts the seeded AGENTS.md index first and task 496 verified with check only, not tests. Test now asserts index first, job block intact, injection reminder after the job.
 
