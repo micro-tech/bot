@@ -12479,7 +12479,6 @@
                 {"id": "496.4", "status": "pending", "title": "Live drill (Johns step): merge pull install R630, build completes, web UI loads"}
           ]
     }
-
 ,{
           "id": 497,
           "title": "Fix red CI on PreRelese tip 57ee49c stale commander order test",
@@ -12492,6 +12491,20 @@
                 {"id": "497.2", "status": "done", "title": "Cargo test coverage: full all-targets suite green after test fix"},
                 {"id": "497.3", "status": "done", "title": "Documentation: CHANGELOG task 497"},
                 {"id": "497.4", "status": "pending", "title": "Live drill (Johns step): merge, confirm CI green on PreRelese, then pull install R630"}
+          ]
+    }
+,{
+          "id": 498,
+          "title": "Speed batch 2 bench harness subagent bounds log and client caches",
+          "description": "Dec 28 performance audit batch 2: bench harness first, sub-agent loop bounds, log handle caching, shared HTTP clients, bus stat removal.",
+          "status": "in_progress", "dependencies": [], "priority": "high",
+          "details": "benches/speed.rs hand-rolled harness false, no criterion dep. Sub-agent chat_with_tools mirrors commander compressor, history cap 121, 8k tool-result truncation, block_in_place on multi-thread runtime. Exec and tool logs cache handle plus byte count, same records sync_data durability rotation. Gemini shared client, HA blocking clients cached per timeout, embedding client shared. Bus append_log_line existence recheck every 1024 writes not per token.",
+          "testStrategy": "cargo bench speed before after, cargo fmt check, clippy all-targets -D warnings, targeted tests, full cargo test, validator.",
+          "subtasks": [
+                {"id": "498.1", "status": "done", "title": "Error checking: log rotation and reopen after error, client build failure not cached for embeddings, block_in_place current-thread fallback"},
+                {"id": "498.2", "status": "done", "title": "Cargo test coverage: tool result bound test, log append rotation tests, bus recreate at recheck test"},
+                {"id": "498.3", "status": "done", "title": "Documentation: CHANGELOG task 498 and bench run instructions"},
+                {"id": "498.4", "status": "pending", "title": "Live drill (Johns step): merge install R630, sub-agent job with big tool output, chat and logs normal"}
           ]
     }
   ]

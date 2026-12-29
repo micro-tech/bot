@@ -164,9 +164,22 @@ impl ExecRecord {
 
 /// Append-only writer bound to one log path. The global helpers use
 /// one of these under the runtime dir; tests use explicit paths.
+///
+/// Task 498 (audit H4): the open handle and byte count are cached
+/// behind a mutex, so an append is write + `sync_data` only — no
+/// per-record `create_dir_all`, metadata stat, or open/close. Records
+/// and durability are unchanged; rotation is driven by the cached
+/// byte count (seeded from metadata on first open). A write error
+/// drops the cache so the next append reopens from disk state.
 pub struct ExecLog {
     path: PathBuf,
     max_bytes: u64,
+    state: Mutex<Option<CachedAppend>>,
+}
+
+struct CachedAppend {
+    file: std::fs::File,
+    bytes: u64,
 }
 
 impl ExecLog {
@@ -174,6 +187,7 @@ impl ExecLog {
         Self {
             path,
             max_bytes: MAX_LOG_BYTES,
+            state: Mutex::new(None),
         }
     }
 
@@ -190,33 +204,68 @@ impl ExecLog {
     /// (`sync_data`) before returning — durability is the point.
     /// Rotates first when the file is already past the size cap.
     pub fn append(&self, record: &ExecRecord) -> std::io::Result<()> {
+        let mut line = serde_json::to_string(record)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+        line.push('\n');
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        // Rotate before writing when the cached count is past the cap
+        // (same trigger point as the old per-append stat: the record
+        // that crosses the cap lands in the old file, the next one
+        // starts the new generation).
+        if state.as_ref().is_some_and(|c| c.bytes >= self.max_bytes) {
+            *state = None;
+            self.rotate_file();
+        }
+        if state.is_none() {
+            *state = Some(self.open_cached()?);
+        }
+        let cached = state.as_mut().expect("cache just filled");
+        let result = cached
+            .file
+            .write_all(line.as_bytes())
+            .and_then(|()| cached.file.sync_data());
+        match result {
+            Ok(()) => {
+                cached.bytes += line.len() as u64;
+                Ok(())
+            }
+            Err(e) => {
+                // Drop the handle: next append reopens and reseeds the
+                // byte count from disk, so a torn state self-heals.
+                *state = None;
+                Err(e)
+            }
+        }
+    }
+
+    /// First open (or reopen after rotation/error): create parent
+    /// dirs, rotate an already-oversized file, open append, seed the
+    /// byte count from metadata. This is the only append path that
+    /// stats or creates directories.
+    fn open_cached(&self) -> std::io::Result<CachedAppend> {
         if let Some(parent) = self.path.parent()
             && !parent.as_os_str().is_empty()
         {
             std::fs::create_dir_all(parent)?;
         }
-        self.rotate_if_needed();
-        let mut line = serde_json::to_string(record)
-            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
-        line.push('\n');
-        let mut file = std::fs::OpenOptions::new()
+        let existing = std::fs::metadata(&self.path).map(|m| m.len()).unwrap_or(0);
+        if existing >= self.max_bytes {
+            self.rotate_file();
+        }
+        let file = std::fs::OpenOptions::new()
             .create(true)
             .append(true)
             .open(&self.path)?;
-        file.write_all(line.as_bytes())?;
-        file.sync_data()
+        let bytes = file.metadata().map(|m| m.len()).unwrap_or(0);
+        Ok(CachedAppend { file, bytes })
     }
 
-    /// Past the cap, rename to `<name>.1.jsonl` (replacing the old
-    /// generation). Best-effort: a failed rotation just means the
-    /// append lands in the oversized file, never a lost record.
-    fn rotate_if_needed(&self) {
-        let Ok(meta) = std::fs::metadata(&self.path) else {
-            return;
-        };
-        if meta.len() < self.max_bytes {
-            return;
-        }
+    /// Rename to `<name>.1.jsonl` (replacing the old generation).
+    /// Best-effort: a failed rotation just means appends continue in
+    /// the oversized file, never a lost record. Caller must have
+    /// dropped the cached handle first (Windows cannot rename an
+    /// open file).
+    fn rotate_file(&self) {
         let rotated = self.path.with_extension("1.jsonl");
         if let Err(e) = std::fs::rename(&self.path, &rotated) {
             log::warn!("exec_log: rotation failed: {e}");
@@ -230,9 +279,6 @@ impl ExecLog {
 
 static RUNTIME_DIR: OnceLock<PathBuf> = OnceLock::new();
 static TEST_RUNTIME_DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
-/// Serializes appends so concurrent tool calls cannot interleave
-/// partial lines within this process.
-static APPEND_LOCK: Mutex<()> = Mutex::new(());
 tokio::task_local! {
     /// Tracked run owning the current async task, for attributing
     /// tool calls made through `tools::execute` (which has no
@@ -281,8 +327,16 @@ fn append_global(record: &ExecRecord) {
     let Some(path) = current_log_path() else {
         return;
     };
-    let _guard = APPEND_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    if let Err(e) = ExecLog::new(path).append(record) {
+    // Task 498: reuse one ExecLog so its cached handle survives
+    // across records (the old code built a fresh writer per record,
+    // paying create_dir_all + stat + open + close every time). The
+    // path check keeps test runtime-dir overrides correct.
+    static GLOBAL_LOG: Mutex<Option<ExecLog>> = Mutex::new(None);
+    let mut guard = GLOBAL_LOG.lock().unwrap_or_else(|e| e.into_inner());
+    if guard.as_ref().is_none_or(|log| log.path() != path) {
+        *guard = Some(ExecLog::new(path));
+    }
+    if let Err(e) = guard.as_ref().expect("log just set").append(record) {
         log::warn!("exec_log: append failed: {e}");
     }
 }

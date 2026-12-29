@@ -54,6 +54,26 @@ fn client(cfg: &HomeAssistantConfig) -> Result<(String, String), String> {
     Ok((cfg.validated_base_url()?, cfg.token()?))
 }
 
+/// Task 498 (audit M3): blocking clients cached per timeout value, so
+/// repeated HA calls reuse connections instead of rebuilding a client
+/// (and its internal runtime) per request. Built inside the worker
+/// thread, never on a Tokio worker. Clones share the pool.
+fn shared_client(timeout: u64) -> Result<reqwest::blocking::Client, String> {
+    static CLIENTS: OnceLock<Mutex<HashMap<u64, reqwest::blocking::Client>>> = OnceLock::new();
+    let clients = CLIENTS.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut guard = clients.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(client) = guard.get(&timeout) {
+        return Ok(client.clone());
+    }
+    let client = reqwest::blocking::Client::builder()
+        .timeout(Duration::from_secs(timeout))
+        .connect_timeout(Duration::from_secs(timeout.min(5)))
+        .build()
+        .map_err(|e| format!("Home Assistant client build failed: {e}"))?;
+    guard.insert(timeout, client.clone());
+    Ok(client)
+}
+
 /// reqwest blocking in a dedicated thread: tool calls can arrive on a
 /// Tokio worker, where a blocking client would panic.
 fn http_json(
@@ -67,11 +87,7 @@ fn http_json(
     let method = method.to_string();
     let timeout = cfg.timeout_secs.clamp(1, 60);
     let handle = std::thread::spawn(move || -> Result<Value, String> {
-        let client = reqwest::blocking::Client::builder()
-            .timeout(Duration::from_secs(timeout))
-            .connect_timeout(Duration::from_secs(timeout.min(5)))
-            .build()
-            .map_err(|e| format!("Home Assistant client build failed: {e}"))?;
+        let client = shared_client(timeout)?;
         let mut req = if method == "POST" {
             client.post(&url)
         } else {
