@@ -9,16 +9,21 @@ name = "server"
 url = "http://192.168.1.149:11434"
 #slow not responding
 model = "qwen3.5:0.8b"
-# Task 490 context compressor: per-model context limit (tokens) and the
-# fraction at which older history is summarized (default 32768 / 0.80).
-#context_limit = 32768
-#compress_at = 0.80
+# Context compressor (task 490): set context_limit to this model window
+# in tokens. At compress_at of that limit, older history is summarized
+# locally and recent messages stay verbatim. Defaults: 32768 / 0.80.
+context_limit = 32768
+compress_at = 0.80
 #model = "llama3.2:1b"
 
 [[backends]]
 name = "desktop"
 url = "http://192.168.1.196:11434"
 model = "gemma4:e4b"
+# Per-model context compressor settings; raise context_limit when the
+# served model window is larger than the 32768-token default.
+context_limit = 32768
+compress_at = 0.80
 # Task 437: an entry may instead speak the OpenAI-compatible protocol
 # (llama.cpp llama-server). Entry name stays "desktop"; flip kind/url/model
 # to switch, flip back to roll back. api_key must match llama-server
@@ -37,9 +42,11 @@ model = "gemma4:e4b"
 #   gemini-2.0-flash-thinking (reasoning model)
 #   gemini-2.5-pro-preview-03-25  (most capable)
 model = "gemini-3.6-flash"
-# Task 490: same context compressor keys as [[backends]] entries.
-#context_limit = 1048576
-#compress_at = 0.80
+# Context compressor (task 490): same keys as [[backends]] entries.
+# This example uses a 1M-token Gemini window; set it to the selected
+# model limit. If omitted, Helix falls back to 32768 / 0.80.
+context_limit = 1048576
+compress_at = 0.80
 
 [web]
 bind = "0.0.0.0"

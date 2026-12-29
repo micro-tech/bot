@@ -37,6 +37,8 @@ keeps the first entry with a startup warning. Rename `[[ollama]]` to
 | `kind` | No | `"ollama"` | Wire protocol (task 437): `"ollama"` = native API; `"openai"` = OpenAI-compatible (`/v1/chat/completions`, e.g. llama.cpp `llama-server`). Invalid values drop the entry with a startup warning |
 | `api_key` | No | — | Bearer key sent with requests; must match llama-server `--api-key`. Never logged |
 | `label` | No | kind-derived | Display label for web picker and error messages (tasks 441/447), e.g. `llama.cpp desktop`. Default: `Ollama <name>` for kind ollama, `llama.cpp <name>` for kind openai. Routing id stays `name` |
+| `context_limit` | No | `32768` | Context compressor limit for this model, in estimated tokens (task 490). Set it to the model window actually served by this backend; values below `1024` warn and fall back to the default |
+| `compress_at` | No | `0.80` | Fraction of `context_limit` at which older history is summarized locally, preserving the system prompt and recent messages verbatim. Must be greater than `0.0` and at most `1.0`; invalid values warn and fall back to `0.80` |
 
 With `kind = "openai"` the keepalive/preload heartbeat is skipped
 (llama-server holds its model resident) and health/model probes use
@@ -48,6 +50,8 @@ web picker, routines and chat-command envelope are unaffected.
 | Key | Required? | Default | Description |
 |-----|-----------|---------|-------------|
 | `model` | No | `"gemini-3.6-flash"` | Gemini model. `GEMINI_MODEL` env var overrides. API key from `GEMINI_API_KEY` (`.env`) |
+| `context_limit` | No | `32768` | Context compressor limit for the Gemini model, in estimated tokens (task 490). The example config sets `1048576` for a 1M-token model; adjust it to the selected model. Values below `1024` warn and fall back to the default |
+| `compress_at` | No | `0.80` | Fraction of `context_limit` at which older history is summarized locally. Must be greater than `0.0` and at most `1.0`; invalid values warn and fall back to `0.80` |
 
 ## `[web]`
 
@@ -176,9 +180,13 @@ name = "Helix"
 name = "server"
 url = "http://192.168.1.149:11434"
 model = "llama3.2:1b"
+context_limit = 32768
+compress_at = 0.80
 
 [gemini]
 model = "gemini-3.6-flash"
+context_limit = 1048576
+compress_at = 0.80
 
 [web]
 bind = "127.0.0.1"
