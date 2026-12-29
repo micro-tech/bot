@@ -858,7 +858,13 @@ mod tests {
         // The runtime-dir override is process-global: hold the shared
         // test env lock like the web_server upload tests do.
         let _g = crate::tools::subagent_tool::test_env_lock();
-        let dir = std::env::temp_dir().join("helix-file-display-oversize");
+        // Unique per process: a fixed name lets a parallel test binary
+        // (lib vs bin) or a stale leftover delete/rewrite this fixture
+        // mid-test.
+        let dir = std::env::temp_dir().join(format!(
+            "helix-file-display-oversize-{}",
+            std::process::id()
+        ));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(dir.join("uploads")).unwrap();
         crate::support_watch::override_runtime_dir_for_tests(dir.clone());

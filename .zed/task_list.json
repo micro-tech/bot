@@ -12494,5 +12494,20 @@
                 {"id": "497.4", "status": "pending", "title": "Live drill (Johns step): merge, confirm CI green on PreRelese, then pull install R630"}
           ]
     }
+
+,{
+          "id": 499,
+          "title": "Diagnose PR 202 Ubuntu CI failure, fix sandbox test temp leak",
+          "description": "John 2026-12-29: crew diagnose PR 202 Ubuntu CI failure. PR 202 is docs-only diagrams on ebb8b50, Ubuntu failed 4m22s, Windows passed, annotation text not retrievable from mail or check-runs API.",
+          "status": "in_progress", "dependencies": [], "priority": "high",
+          "details": "Local reproduction on PR branch: fmt clean, clippy all-targets -D warnings clean, cargo test all-targets green twice including fresh-checkout simulation with CI stubs and no runtime files, neighbouring PR 199/200/201 Ubuntu runs green. Stress loop reproduced a real failure class: sandbox compile_skill leaked helix-sandbox-test dirs into temp forever, filling small tmpfs /tmp until StorageFull and linker bus errors failed 5 tests. Fixture now returns a drop guard that removes its dir, oversize display fixture dir is per-process unique. Push to PR 202 branch retriggers CI to confirm.",
+          "testStrategy": "cargo fmt check, clippy all-targets -D warnings, cargo test sandbox and file_display, verify no helix-sandbox-test dirs remain in temp after run, validator.",
+          "subtasks": [
+                {"id": "499.1", "status": "done", "title": "Error checking: PR 202 docs-only, local CI reproduction green, leak reproduced under stress loop"},
+                {"id": "499.2", "status": "done", "title": "Cargo test coverage: sandbox and file_display tests pass, temp dirs cleaned on drop"},
+                {"id": "499.3", "status": "done", "title": "Documentation: CHANGELOG task 499"},
+                {"id": "499.4", "status": "pending", "title": "Live drill (Johns step): confirm PR 202 CI green both OS, then merge"}
+          ]
+    }
   ]
 }

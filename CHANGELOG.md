@@ -5,6 +5,9 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
+### Fixed (task 499)
+- Sandbox test temp leak: compile_skill leaked one helix-sandbox-test dir per fixture into the system temp dir forever, filling small tmpfs /tmp on repeated runs until tests failed with StorageFull and linker bus errors. Fixture now returns a drop guard that removes its dir; oversize file-display fixture dir is per-process unique. Found diagnosing PR 202 Ubuntu CI failure, which did not reproduce locally on the docs-only branch.
+
 ### Fixed (task 497)
 - Red CI on PreRelese tip 57ee49c (both OS): fmt and clippy clean, one lib test failed. compose_missing_file_appends_injection_reminder still asserted commander text starts with the job prompt, but task 491 intentionally puts the seeded AGENTS.md index first and task 496 verified with check only, not tests. Test now asserts index first, job block intact, injection reminder after the job.
 
