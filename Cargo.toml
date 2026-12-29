@@ -154,3 +154,9 @@ tokio-tungstenite = "0.30.0"
 # Compiles the WAT guest fixtures in the wasm_sandbox tests to Wasm bytes.
 # Dev-only: production modules arrive as precompiled .wasm, never WAT text.
 wat = "1"
+
+# Task 498: hand-rolled speed bench harness (no criterion dep). Run:
+#   cargo bench --bench speed -- [filter]
+[[bench]]
+name = "speed"
+harness = false

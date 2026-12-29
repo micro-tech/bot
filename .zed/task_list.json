@@ -12479,7 +12479,6 @@
                 {"id": "496.4", "status": "pending", "title": "Live drill (Johns step): merge pull install R630, build completes, web UI loads"}
           ]
     }
-
 ,{
           "id": 497,
           "title": "Fix red CI on PreRelese tip 57ee49c stale commander order test",
@@ -12494,19 +12493,18 @@
                 {"id": "497.4", "status": "pending", "title": "Live drill (Johns step): merge, confirm CI green on PreRelese, then pull install R630"}
           ]
     }
-
 ,{
-          "id": 499,
-          "title": "Diagnose PR 202 Ubuntu CI failure, fix sandbox test temp leak",
-          "description": "John 2026-12-29: crew diagnose PR 202 Ubuntu CI failure. PR 202 is docs-only diagrams on ebb8b50, Ubuntu failed 4m22s, Windows passed, annotation text not retrievable from mail or check-runs API.",
+          "id": 498,
+          "title": "Speed batch 2 bench harness subagent bounds log and client caches",
+          "description": "Dec 28 performance audit batch 2: bench harness first, sub-agent loop bounds, log handle caching, shared HTTP clients, bus stat removal.",
           "status": "in_progress", "dependencies": [], "priority": "high",
-          "details": "Local reproduction on PR branch: fmt clean, clippy all-targets -D warnings clean, cargo test all-targets green twice including fresh-checkout simulation with CI stubs and no runtime files, neighbouring PR 199/200/201 Ubuntu runs green. Stress loop reproduced a real failure class: sandbox compile_skill leaked helix-sandbox-test dirs into temp forever, filling small tmpfs /tmp until StorageFull and linker bus errors failed 5 tests. Fixture now returns a drop guard that removes its dir, oversize display fixture dir is per-process unique. Push to PR 202 branch retriggers CI to confirm.",
-          "testStrategy": "cargo fmt check, clippy all-targets -D warnings, cargo test sandbox and file_display, verify no helix-sandbox-test dirs remain in temp after run, validator.",
+          "details": "benches/speed.rs hand-rolled harness false, no criterion dep. Sub-agent chat_with_tools mirrors commander compressor, history cap 121, 8k tool-result truncation, block_in_place on multi-thread runtime. Exec and tool logs cache handle plus byte count, same records sync_data durability rotation. Gemini shared client, HA blocking clients cached per timeout, embedding client shared. Bus append_log_line existence recheck every 1024 writes not per token.",
+          "testStrategy": "cargo bench speed before after, cargo fmt check, clippy all-targets -D warnings, targeted tests, full cargo test, validator.",
           "subtasks": [
-                {"id": "499.1", "status": "done", "title": "Error checking: PR 202 docs-only, local CI reproduction green, leak reproduced under stress loop"},
-                {"id": "499.2", "status": "done", "title": "Cargo test coverage: sandbox and file_display tests pass, temp dirs cleaned on drop"},
-                {"id": "499.3", "status": "done", "title": "Documentation: CHANGELOG task 499"},
-                {"id": "499.4", "status": "pending", "title": "Live drill (Johns step): confirm PR 202 CI green both OS, then merge"}
+                {"id": "498.1", "status": "done", "title": "Error checking: log rotation and reopen after error, client build failure not cached for embeddings, block_in_place current-thread fallback"},
+                {"id": "498.2", "status": "done", "title": "Cargo test coverage: tool result bound test, log append rotation tests, bus recreate at recheck test"},
+                {"id": "498.3", "status": "done", "title": "Documentation: CHANGELOG task 498 and bench run instructions"},
+                {"id": "498.4", "status": "pending", "title": "Live drill (Johns step): merge install R630, sub-agent job with big tool output, chat and logs normal"}
           ]
     }
   ]
