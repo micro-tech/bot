@@ -38,6 +38,15 @@ fn build_client() -> Client {
         .expect("Failed to build Gemini reqwest client")
 }
 
+/// Task 498 (audit M3): process-wide shared client. The old code built
+/// a fresh client per bus message / sub-agent call, paying a new TLS
+/// handshake to Google with no connection reuse. `Client` clones share
+/// the pool, so callers keep owning a handle.
+fn shared_client() -> Client {
+    static CLIENT: std::sync::OnceLock<Client> = std::sync::OnceLock::new();
+    CLIENT.get_or_init(build_client).clone()
+}
+
 fn publish_error(bus: &Arc<Bus>, msg: &str) {
     let _ = bus.publish(Message {
         to: "web_interface".to_string(),
@@ -109,7 +118,7 @@ pub async fn handle_gemini_bus_message(message: Message, bus: &Arc<Bus>, model: 
     // 373), so a failure in round 3 no longer replays rounds 1-2. Retrying
     // the whole loop here would duplicate tool side effects and re-bill.
     // A failure that escapes the inner retry is final for this turn.
-    let client = build_client();
+    let client = shared_client();
     // Task 330 (C1): the API key goes in the `x-goog-api-key` header,
     // never in the URL — a `?key=` query string lands the key in logs,
     // proxies, and error reports.
@@ -712,7 +721,7 @@ pub(crate) async fn call_gemini_direct(
         .unwrap_or_else(|| GEMINI_MODEL_DEFAULT.to_string());
     // Task 330 (C1): key in the `x-goog-api-key` header, never in the URL.
     let url = format!("{}/{}:generateContent", GEMINI_URL_BASE, model);
-    let client = build_client();
+    let client = shared_client();
     // Count the spend BEFORE the call so a hung request still records intent;
     // the hook is cheap and idempotent per call.
     // (Task 236: call_gemini now meters real tokens internally, so no
@@ -743,7 +752,7 @@ pub fn call_gemini_sync(prompt: &str) -> Result<String, Box<dyn std::error::Erro
         return Err("GEMINI_API_KEY not set".into());
     }
     let rt = tokio::runtime::Runtime::new()?;
-    let client = build_client();
+    let client = shared_client();
     // sync wrapper always reads GEMINI_MODEL env var, falls back to built-in default
     let resolved_model = std::env::var("GEMINI_MODEL")
         .ok()
@@ -997,7 +1006,7 @@ mod tests {
 
         let bus = Arc::new(Bus::new());
         let mut rx = bus.subscribe("web_interface");
-        let client = build_client();
+        let client = shared_client();
         let url = format!("{}{}", server.url(), path);
 
         let (out, _stats) = call_gemini_tools(
@@ -1106,7 +1115,7 @@ mod tests {
 
         let bus = Arc::new(Bus::new());
         let mut rx = bus.subscribe("web_interface");
-        let client = build_client();
+        let client = shared_client();
         let url = format!("{}{}", server.url(), path);
 
         let (out, _stats) = call_gemini_tools(

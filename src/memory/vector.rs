@@ -71,6 +71,26 @@ pub trait Embedder: Send + Sync {
 /// On any failure the embedder backs off for 5 minutes (transient outages
 /// shouldn't stall every call) and logs ONE warning per outage — then retries
 /// automatically once the backoff expires.
+/// Task 498 (audit M3): one shared blocking client for embeddings
+/// instead of building one (plus its internal runtime) per embed.
+/// The original lives in a static and is never dropped, so the
+/// drop-on-async-thread panic the NOTE in `new` warns about cannot
+/// fire; clones are used and dropped on the plain worker thread.
+/// A failed build is not cached — the next embed retries.
+fn shared_embed_client() -> Option<reqwest::blocking::Client> {
+    static CLIENT: std::sync::Mutex<Option<reqwest::blocking::Client>> =
+        std::sync::Mutex::new(None);
+    let mut guard = CLIENT.lock().unwrap_or_else(|e| e.into_inner());
+    if guard.is_none() {
+        *guard = reqwest::blocking::Client::builder()
+            .timeout(Duration::from_secs(10))
+            .connect_timeout(Duration::from_secs(3))
+            .build()
+            .ok();
+    }
+    guard.clone()
+}
+
 pub struct OllamaEmbedder {
     base_url: String,
     model: String,
@@ -130,11 +150,7 @@ impl OllamaEmbedder {
         let (tx, rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
             let result = (|| -> Option<Vec<f32>> {
-                let client = reqwest::blocking::Client::builder()
-                    .timeout(Duration::from_secs(10))
-                    .connect_timeout(Duration::from_secs(3))
-                    .build()
-                    .ok()?;
+                let client = shared_embed_client()?;
                 let resp = client.post(&url).json(&body).send().ok()?;
                 if !resp.status().is_success() {
                     return None;

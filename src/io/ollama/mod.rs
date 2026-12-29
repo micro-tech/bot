@@ -1289,14 +1289,14 @@ pub mod tools {
     /// Max characters of a single tool result fed back into the model.
     /// Tool output is unbounded (log tails, greps, scans); the model only
     /// needs the head of it. Char-boundary safe via [`truncate`].
-    const MAX_TOOL_RESULT_CHARS: usize = 8_000;
+    pub(crate) const MAX_TOOL_RESULT_CHARS: usize = 8_000;
 
     /// Sliding-window cap on the message history sent to Ollama: the original
     /// user prompt (index 0) plus the most recent turns. Task 490: raised
     /// 21 -> 121 — the context compressor (per-model context_limit x
     /// compress_at) is now the real bound; this cap only stops a runaway
     /// tool loop from growing messages without limit between compressions.
-    const MAX_HISTORY_MESSAGES: usize = 121;
+    pub(crate) const MAX_HISTORY_MESSAGES: usize = 121;
 
     /// Drop the oldest middle messages, always keeping the original user
     /// prompt (index 0) and the most recent `MAX_HISTORY_MESSAGES - 1`.
@@ -1305,7 +1305,7 @@ pub mod tools {
     /// and its `tool`-role result, orphaning one side of the pair. After
     /// draining, drop any leading `tool` messages left without their call —
     /// a result with no call is confusing to the model.
-    fn cap_history(messages: &mut Vec<Value>) {
+    pub(crate) fn cap_history(messages: &mut Vec<Value>) {
         if messages.len() > MAX_HISTORY_MESSAGES {
             let keep = MAX_HISTORY_MESSAGES - 1;
             messages.drain(1..messages.len() - keep);
