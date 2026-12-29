@@ -5,6 +5,9 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
+### Fixed (task 497)
+- Red CI on PreRelese tip 57ee49c (both OS): fmt and clippy clean, one lib test failed. compose_missing_file_appends_injection_reminder still asserted commander text starts with the job prompt, but task 491 intentionally puts the seeded AGENTS.md index first and task 496 verified with check only, not tests. Test now asserts index first, job block intact, injection reminder after the job.
+
 ### Fixed (task 496)
 - Persona merge break: PR 195 AGENTS.md index and PR 197 SKILL.md index collided in composed_commander_text_in (parts not in scope, Option returned from String fn) and broke the R630 build; sub-agent composition had also lost the AGENTS index. Both compositions now combine AGENTS index, persona body, job plus skills index, and reminder.
 
