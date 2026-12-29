@@ -913,7 +913,7 @@ async fn call_ollama(
     (String, Option<crate::router::spend::ReplyStats>),
     Box<dyn std::error::Error + Send + Sync>,
 > {
-    let tool_defs = crate::tools::tool_definitions();
+    let tool_defs = crate::tools::commander_tool_definitions();
     tools::call_ollama_tools(tools::CallOllamaToolsArgs {
         client,
         base_url,

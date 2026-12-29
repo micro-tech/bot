@@ -645,7 +645,71 @@ fn agents_md_summary(text: &str) -> String {
 /// roster of defined agents (name, role, specialty, file). Sub-agent
 /// bodies are NOT included — a dispatched sub loads only its own
 /// `agents/<role>.md` (see `compose_subagent_prompt_in`).
+/// Task 497 prompt cache: (len, mtime-nanos) stamp; cheap stat instead
+/// of re-reading/parsing prompt files every model round.
+fn file_stamp(path: &Path) -> (u64, u128) {
+    std::fs::metadata(path)
+        .map(|m| {
+            (
+                m.len(),
+                m.modified()
+                    .ok()
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+                    .map(|d| d.as_nanos())
+                    .unwrap_or(0),
+            )
+        })
+        .unwrap_or((0, 0))
+}
+
+type PromptCache = Mutex<Option<(PathBuf, (u64, u128), (u64, u128), Instant, Option<String>)>>;
+static AGENTS_INDEX_CACHE: OnceLock<PromptCache> = OnceLock::new();
+static COMMANDER_CACHE: OnceLock<PromptCache> = OnceLock::new();
+const PROMPT_CACHE_TTL: Duration = Duration::from_secs(5);
+
+fn prompt_cache_get(
+    cache: &'static OnceLock<PromptCache>,
+    dir: &Path,
+    a: (u64, u128),
+    b: (u64, u128),
+) -> Option<Option<String>> {
+    let guard = cache.get_or_init(|| Mutex::new(None)).lock().ok()?;
+    let (d, sa, sb, at, val) = guard.as_ref()?;
+    (d == dir && *sa == a && *sb == b && at.elapsed() < PROMPT_CACHE_TTL).then(|| val.clone())
+}
+
+fn prompt_cache_put(
+    cache: &'static OnceLock<PromptCache>,
+    dir: &Path,
+    a: (u64, u128),
+    b: (u64, u128),
+    val: Option<String>,
+) {
+    if let Ok(mut guard) = cache.get_or_init(|| Mutex::new(None)).lock() {
+        *guard = Some((dir.to_path_buf(), a, b, Instant::now(), val));
+    }
+}
+
 pub fn agents_index_in(dir: &Path) -> Option<String> {
+    let a = file_stamp(&dir.join("AGENTS.md"));
+    let b = file_stamp(&dir.join("agents"));
+    if a != (0, 0)
+        && let Some(hit) = prompt_cache_get(&AGENTS_INDEX_CACHE, dir, a, b)
+    {
+        return hit;
+    }
+    let out = agents_index_uncached(dir);
+    prompt_cache_put(
+        &AGENTS_INDEX_CACHE,
+        dir,
+        file_stamp(&dir.join("AGENTS.md")),
+        file_stamp(&dir.join("agents")),
+        out.clone(),
+    );
+    out
+}
+
+fn agents_index_uncached(dir: &Path) -> Option<String> {
     migrate_agents_md_in(dir);
     ensure_shipped_personas_in(dir);
     let text = safe_read_within(dir, &dir.join("AGENTS.md"))?;
@@ -1432,7 +1496,18 @@ pub fn composed_commander_text() -> Option<String> {
     if !crate::tools::subagent_tool::commander_enabled() {
         return None;
     }
-    Some(composed_commander_text_in(&persona_dir()))
+    // Task 497: Gemini recomposed this inside every tool round —
+    // filesystem scans each time. Cache 5s, invalidated early when
+    // AGENTS.md or agent.md changes on disk.
+    let dir = persona_dir();
+    let a = file_stamp(&dir.join("AGENTS.md"));
+    let b = file_stamp(&dir.join("agent.md"));
+    if let Some(Some(hit)) = prompt_cache_get(&COMMANDER_CACHE, &dir, a, b) {
+        return Some(hit);
+    }
+    let text = composed_commander_text_in(&dir);
+    prompt_cache_put(&COMMANDER_CACHE, &dir, a, b, Some(text.clone()));
+    Some(text)
 }
 
 /// Commander text: AGENTS.md index/rules summary first, then the
@@ -1540,7 +1615,8 @@ pub fn subagent_tool_definitions(role_hint: &str) -> serde_json::Value {
     let base = crate::tools::tool_definitions_excluding(&["spawn_subagent"]);
     let allowlist = match load_persona(Some(role_hint)).and_then(|p| p.tools) {
         Some(list) => list,
-        None => return base,
+        // Task 497: no allowlist -> trimmed worker core, not everything.
+        None => return crate::tools::worker_tool_definitions(),
     };
 
     let all_names: Vec<String> = crate::tools::tool_definitions()
@@ -2826,20 +2902,22 @@ mod tests {
     }
 
     #[test]
-    fn no_file_means_unfiltered_toolset() {
-        // Task 294: locked — reaches the definitions cache (see above).
+    fn no_file_means_worker_core_toolset() {
+        // Task 497: no allowlist -> trimmed worker core (was full set).
         let _tl = crate::tools::subagent_tool::test_env_lock();
         let _l = dir_lock();
         let _d = use_temp_dir("nofile");
-        // GIVEN no persona file for the role,
-        // WHEN we build its toolset,
         let defs = subagent_tool_definitions("ghost-role-xyz");
-        let full = crate::tools::tool_definitions_excluding(&["spawn_subagent"]);
-        // THEN it matches today's behavior exactly:
-        assert_eq!(
-            defs.as_array().map(|a| a.len()),
-            full.as_array().map(|a| a.len())
-        );
+        let names: Vec<&str> = defs
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|d| d.get("function")?.get("name")?.as_str())
+            .collect();
+        assert!(names.contains(&"repo_read"));
+        assert!(!names.contains(&"spawn_subagent"));
+        assert!(!names.contains(&"parse_receipts"), "heavy schema trimmed");
+        assert!(!names.contains(&"server_update"));
     }
 
     #[test]

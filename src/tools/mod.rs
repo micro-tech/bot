@@ -944,6 +944,110 @@ pub fn tool_definitions_excluding(exclude: &[&str]) -> Value {
     Value::Array(filtered)
 }
 
+/// Task 497 (speed batch 1): commander core toolset. Tool schemas are
+/// resent every model round, so the main chat no longer carries rare
+/// heavy schemas (finance CSV surgery, map/project generators, bayes).
+/// Those stay reachable by dispatching a sub-agent whose persona
+/// allowlists them, and HELIX_COMMANDER_TOOLS=full restores everything.
+/// Dynamic MCP/OKF tools (namespaced with __) always pass through.
+pub const COMMANDER_CORE_TOOLS: &[&str] = &[
+    "read_log",
+    "write_note",
+    "read_note",
+    "list_notes",
+    "skill_lookup",
+    "home_assistant",
+    "browser",
+    "send_email",
+    "read_email",
+    "check_inbox",
+    "system_status",
+    "list_tools",
+    "list_okf_tools",
+    "get_beliefs",
+    "set_belief",
+    "repo_glob",
+    "repo_read",
+    "repo_grep",
+    "scan_directory",
+    "run_shell",
+    "server_update",
+    "spawn_subagent",
+    "mess_hall_post",
+    "mess_hall_read",
+    "memory_write",
+    "memory_read",
+    "memory_promote",
+    "create_artifact",
+    "display_file",
+];
+
+/// Task 497: default worker toolset for sub-agent roles with no persona
+/// allowlist. Same trim as commander minus spawn/server_update.
+pub const WORKER_CORE_TOOLS: &[&str] = &[
+    "read_log",
+    "write_note",
+    "read_note",
+    "list_notes",
+    "skill_lookup",
+    "home_assistant",
+    "browser",
+    "send_email",
+    "read_email",
+    "check_inbox",
+    "system_status",
+    "list_tools",
+    "list_okf_tools",
+    "get_beliefs",
+    "set_belief",
+    "repo_glob",
+    "repo_read",
+    "repo_grep",
+    "scan_directory",
+    "run_shell",
+    "mess_hall_post",
+    "mess_hall_read",
+    "memory_write",
+    "memory_read",
+    "memory_promote",
+    "create_artifact",
+    "display_file",
+];
+
+fn tool_name_of(d: &Value) -> &str {
+    d.get("function")
+        .and_then(|f| f.get("name"))
+        .and_then(|n| n.as_str())
+        .unwrap_or("")
+}
+
+/// Filter definitions to an allowlist; namespaced dynamic tools pass.
+pub fn tool_definitions_allowlist(allow: &[&str]) -> Value {
+    let arr = tool_definitions().as_array().cloned().unwrap_or_default();
+    Value::Array(
+        arr.into_iter()
+            .filter(|d| {
+                let name = tool_name_of(d);
+                allow.contains(&name) || name.contains("__")
+            })
+            .collect(),
+    )
+}
+
+pub fn commander_tool_definitions() -> Value {
+    if std::env::var("HELIX_COMMANDER_TOOLS").is_ok_and(|v| v.eq_ignore_ascii_case("full")) {
+        return tool_definitions();
+    }
+    tool_definitions_allowlist(COMMANDER_CORE_TOOLS)
+}
+
+pub fn worker_tool_definitions() -> Value {
+    if std::env::var("HELIX_WORKER_TOOLS").is_ok_and(|v| v.eq_ignore_ascii_case("full")) {
+        return tool_definitions_excluding(&["spawn_subagent"]);
+    }
+    tool_definitions_allowlist(WORKER_CORE_TOOLS)
+}
+
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
 #[cfg(test)]
@@ -1019,6 +1123,26 @@ mod tests {
                 == Some("spawn_subagent")),
             "spawn_subagent must be excluded"
         );
+    }
+
+    #[test]
+    fn commander_and_worker_toolsets_are_trimmed() {
+        let _tl = crate::tools::subagent_tool::test_env_lock();
+        let names = |v: &Value| -> Vec<String> {
+            v.as_array()
+                .unwrap()
+                .iter()
+                .filter_map(|d| d.get("function")?.get("name")?.as_str().map(str::to_string))
+                .collect()
+        };
+        let cmd = names(&commander_tool_definitions());
+        assert!(cmd.iter().any(|n| n == "spawn_subagent"));
+        assert!(!cmd.iter().any(|n| n == "parse_receipts"));
+        assert!(!cmd.iter().any(|n| n == "bayes_update"));
+        let worker = names(&worker_tool_definitions());
+        assert!(!worker.iter().any(|n| n == "spawn_subagent"));
+        assert!(!worker.iter().any(|n| n == "server_update"));
+        assert!(worker.len() < names(&tool_definitions()).len());
     }
 
     #[test]

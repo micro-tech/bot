@@ -195,7 +195,26 @@ pub fn scan_index(dir: &Path) -> Vec<SkillCard> {
 /// The master index block for the system prompt: cards only, no bodies.
 /// None when there are no skills (prompt stays byte-identical to before).
 pub fn index_block() -> Option<String> {
-    index_block_in(&skills_dir())
+    // Task 497: 5s cache — prompt composition called this every round,
+    // rescanning the skills dir and re-reading every frontmatter head.
+    use std::sync::{Mutex, OnceLock};
+    use std::time::{Duration, Instant};
+    type IndexCache = Mutex<Option<(PathBuf, Instant, Option<String>)>>;
+    static CACHE: OnceLock<IndexCache> = OnceLock::new();
+    let dir = skills_dir();
+    let cache = CACHE.get_or_init(|| Mutex::new(None));
+    if let Ok(guard) = cache.lock()
+        && let Some((d, at, val)) = guard.as_ref()
+        && *d == dir
+        && at.elapsed() < Duration::from_secs(5)
+    {
+        return val.clone();
+    }
+    let out = index_block_in(&dir);
+    if let Ok(mut guard) = cache.lock() {
+        *guard = Some((dir, Instant::now(), out.clone()));
+    }
+    out
 }
 
 pub fn index_block_in(dir: &Path) -> Option<String> {
