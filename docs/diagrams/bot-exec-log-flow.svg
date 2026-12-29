@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <svg viewBox="0 0 960 560" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="bot-exec-log-flow-title bot-exec-log-flow-desc" id="bot-exec-log-flow-root">
         <title id="bot-exec-log-flow-title">Helix — durable execution log</title>
-        <desc id="bot-exec-log-flow-desc">Data flow of the Helix durable execution log (PR #121, eval harness PR #123): agent runs, steps, every tool call through tools::execute, and sub-agent lifecycle append metadata-only JSONL records (names, ids, arg keys, counts, durations, outcomes — never arg values, results, prompts, or message bodies) to exec_log.jsonl under the runtime dir, flushed per record, rotating to one kept generation past the size cap. At startup, before new work, main.rs runs a crash-resume scan: a start record with no matching finish is unfinished, and the scan reports unfinished runs, sub-agents, and dangling tool calls — it never auto-resumes or replays work, resumption is John's call. The self-improve trace reader folds the log into a summary and the eval harness replays it as scored cases, gating a candidate change against a baseline trace.</desc>
+        <desc id="bot-exec-log-flow-desc">Data flow of the Helix durable execution log (PR #121, eval harness PR #123): agent runs, steps, every tool call through tools::execute, and sub-agent lifecycle append metadata-only JSONL records (names, ids, arg keys, counts, durations, outcomes — never arg values, results, prompts, or message bodies) to exec_log.jsonl under the runtime dir, flushed per record, rotating to one kept generation past the size cap. At startup, before new work, main.rs runs a crash-resume scan: a start record with no matching finish is unfinished, and the scan reports unfinished runs, sub-agents, and dangling tool calls — it never auto-resumes or replays work, resumption is John's call. The self-improve trace reader folds the log into a summary and the eval harness replays it as scored cases, gating a candidate change against a baseline trace. Dec 28 follow-up (task 489, PR #190): a second durable log, logs/tool_calls.jsonl (src/tool_log.rs), records every finished tool call from both dispatch (tools::execute) and direct MCP callers that bypass it — timestamp, source, tool, arg keys, outcome class (ok/error/timeout/blocked/unknown), duration, result bytes only, never arg values or result bodies; append-only, 0600, one-generation rotation at 16 MB, best-effort so logging never breaks a call. Exec-log outcome classification now shares the same classifier.</desc>
         <defs>
       <style>@import url('https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&amp;family=Geist:wght@400;500;600&amp;family=Geist+Mono:wght@400;500;600&amp;family=Noto+Serif:ital@0;1&amp;family=Noto+Sans+KR:wght@400;500;600&amp;family=Noto+Serif+KR:wght@400&amp;family=Noto+Sans+TC:wght@400;500;600&amp;family=Noto+Serif+TC:wght@400&amp;display=swap');
       #bot-exec-log-flow-root { --color-paper:   #f5f5f5;
@@ -55,7 +55,7 @@
         <rect x="48" y="68" width="36" height="12" rx="2" fill="none" stroke="#5a6580" stroke-width="0.8" stroke-opacity="0.40"/>
         <text x="66" y="77" fill="#5a6580" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">INPUT</text>
         <text x="140" y="96" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Runs + tools</text>
-        <text x="140" y="112" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">steps · tools · sub-agents</text>
+        <text x="140" y="112" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">dispatch + direct MCP calls</text>
 
         <!-- Node: Exec log writer (focal) -->
         <rect x="300" y="60" width="240" height="64" rx="6" fill="#f5f5f5"/>
@@ -63,7 +63,7 @@
         <rect x="308" y="68" width="32" height="12" rx="2" fill="none" stroke="#bf4520" stroke-width="0.8" stroke-opacity="0.50"/>
         <text x="324" y="77" fill="#bf4520" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">CORE</text>
         <text x="420" y="96" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Exec log writer</text>
-        <text x="420" y="112" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">src/exec_log.rs · metadata only</text>
+        <text x="420" y="112" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">exec_log + tool_log · metadata only</text>
 
         <!-- Node: exec_log.jsonl -->
         <rect x="620" y="60" width="260" height="64" rx="6" fill="#f5f5f5"/>
@@ -71,7 +71,7 @@
         <rect x="628" y="68" width="36" height="12" rx="2" fill="none" stroke="#4f5d75" stroke-width="0.8" stroke-opacity="0.50"/>
         <text x="646" y="77" fill="#4f5d75" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">STORE</text>
         <text x="750" y="96" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">exec_log.jsonl</text>
-        <text x="750" y="112" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">append-only · flush · rotate 1 gen</text>
+        <text x="750" y="112" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">exec_log.jsonl + logs/tool_calls.jsonl</text>
 
         <!-- Node: Crash-resume scan -->
         <rect x="620" y="200" width="260" height="64" rx="6" fill="#f5f5f5"/>
