@@ -12479,5 +12479,20 @@
                 {"id": "496.4", "status": "pending", "title": "Live drill (Johns step): merge pull install R630, build completes, web UI loads"}
           ]
     }
+
+,{
+          "id": 497,
+          "title": "Fix red CI on PreRelese tip 57ee49c stale commander order test",
+          "description": "John 2026-12-28: crew diagnose red CI on PreRelese and open a fix PR. CI failed both OS on merged tip 57ee49c, annotation unnamed.",
+          "status": "in_progress", "dependencies": [], "priority": "high",
+          "details": "Reproduced CI locally on 57ee49c: fmt clean, clippy all-targets -D warnings clean, cargo test all-targets one lib failure compose_missing_file_appends_injection_reminder asserting commander text starts with job prompt. Task 491 AGENTS.md index intentionally leads and is seeded by migration; task 496 verified check only. Test updated to index first, job intact, reminder after job. No production code change.",
+          "testStrategy": "cargo fmt check, clippy all-targets -D warnings, cargo test all-targets, validator, CARGO_TARGET_DIR unset, CI stubs for config and manifest.",
+          "subtasks": [
+                {"id": "497.1", "status": "done", "title": "Error checking: reproduce CI on 57ee49c, name the failing test and stale assertion"},
+                {"id": "497.2", "status": "done", "title": "Cargo test coverage: full all-targets suite green after test fix"},
+                {"id": "497.3", "status": "done", "title": "Documentation: CHANGELOG task 497"},
+                {"id": "497.4", "status": "pending", "title": "Live drill (Johns step): merge, confirm CI green on PreRelese, then pull install R630"}
+          ]
+    }
   ]
 }
