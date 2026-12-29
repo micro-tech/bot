@@ -2579,12 +2579,19 @@ mod tests {
         }
         // WHEN no persona file exists,
         let text = composed_commander_text().expect("commander defaults to enabled");
-        // THEN the job block is intact and the task-235 injection reminder
-        // is appended (the pre-235 byte-identical guarantee was superseded
-        // by the instruction-boundary requirement):
-        // Task 491/497: AGENTS.md index may precede the job block.
-        assert!(text.contains(crate::tools::subagent_tool::COMMANDER_SYSTEM_PROMPT));
-        assert!(text.contains(crate::security::INSTRUCTION_REMINDER));
+        // THEN the AGENTS.md index (task 491, seeded by migration) leads,
+        // the job block is intact after it, and the task-235 injection
+        // reminder is appended last (the pre-235 byte-identical guarantee
+        // was superseded by the instruction-boundary requirement, and the
+        // job-first order by the AGENTS.md index):
+        assert!(text.starts_with("# AGENTS.md index"), "{text}");
+        let job_at = text
+            .find(crate::tools::subagent_tool::COMMANDER_SYSTEM_PROMPT)
+            .expect("job block missing");
+        let reminder_at = text
+            .find(crate::security::INSTRUCTION_REMINDER)
+            .expect("injection reminder missing");
+        assert!(job_at < reminder_at, "reminder must follow job block");
     }
 
     #[test]
