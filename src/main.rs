@@ -388,47 +388,12 @@ async fn run_helix() {
     // Maps [[backends]] entries onto the commander's backend names by matching
     // the entry name. Task 217.1 role decision: "local"/"desktop" -> the fast
     // interactive box (desktop RTX 3060); "lan"/"server" -> the ollama server
-    // box (overflow/embeddings). Unmatched entries fall back positionally:
-    // first -> local, second -> lan.
+    // box (overflow/embeddings). Unmatched entries fall back positionally
+    // (task 502: positional fill skips name-assigned entries, so one slot
+    // can never be handed the other slot's entry).
     {
-        use crate::tools::subagent_tool::{OllamaEndpoint, set_ollama_endpoints};
-        let mut local: Option<OllamaEndpoint> = None;
-        let mut lan: Option<OllamaEndpoint> = None;
-        for b in &ollama_backends {
-            let ep = OllamaEndpoint {
-                url: b.url.clone(),
-                model: b.model.clone(),
-                kind: b.kind,
-                api_key: b.api_key.clone(),
-            };
-            let n = b.name.to_lowercase();
-            if (n.contains("local") || n.contains("desktop")) && local.is_none() {
-                local = Some(ep);
-            } else if (n.contains("lan") || n.contains("server")) && lan.is_none() {
-                lan = Some(ep);
-            }
-        }
-        let mut iter = ollama_backends.iter();
-        if local.is_none()
-            && let Some(b) = iter.next()
-        {
-            local = Some(OllamaEndpoint {
-                url: b.url.clone(),
-                model: b.model.clone(),
-                kind: b.kind,
-                api_key: b.api_key.clone(),
-            });
-        }
-        if lan.is_none()
-            && let Some(b) = iter.next()
-        {
-            lan = Some(OllamaEndpoint {
-                url: b.url.clone(),
-                model: b.model.clone(),
-                kind: b.kind,
-                api_key: b.api_key.clone(),
-            });
-        }
+        use crate::tools::subagent_tool::{assign_ollama_endpoints, set_ollama_endpoints};
+        let (local, lan) = assign_ollama_endpoints(&ollama_backends);
         set_ollama_endpoints(local.clone(), lan.clone());
         println!(
             "spawn_subagent backends: local={} lan={}",

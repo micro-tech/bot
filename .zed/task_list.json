@@ -12507,5 +12507,19 @@
                 {"id": "498.4", "status": "pending", "title": "Live drill (Johns step): merge install R630, sub-agent job with big tool output, chat and logs normal"}
           ]
     }
+,{
+          "id": 502,
+          "title": "Desktop routing visibility fallback note and endpoint assignment skip",
+          "description": "John 2026-12-30: crew build desktop-routing fix. The 5 AM network report which desktop keeps landing on the server backend with empty content; traced to health ladder fallback plus two visibility and assignment bugs.",
+          "status": "in_progress", "dependencies": [], "priority": "high",
+          "details": "Fallback note LocalOllama unreachable fell back to LanOllama was only in the success report; failure and timeout reports omitted it. Endpoint assignment in main.rs positional fallback restarted from the first entry and did not skip name-assigned entries, so with one name match the other slot could get that same entry. Assignment extracted to assign_ollama_endpoints in subagent_tool.rs with assigned tracking; report note shared by success failure timeout.",
+          "testStrategy": "cargo test assign_endpoints and fallback_note, cargo fmt check, clippy all-targets -D warnings, full cargo test, validator.",
+          "subtasks": [
+                {"id": "502.1", "status": "done", "title": "Error checking: positional fill skips name-assigned entries, single matched entry not duplicated, fallback note present on failure and timeout"},
+                {"id": "502.2", "status": "done", "title": "Cargo test coverage: name match both config orders, one-name-match both slots, no-match positional, note absent shape unchanged"},
+                {"id": "502.3", "status": "done", "title": "Documentation: CHANGELOG task 502"},
+                {"id": "502.4", "status": "pending", "title": "Live drill (Johns step): merge install R630, check startup spawn_subagent backends line local is desktop, next desktop-down run report names the fallback"}
+          ]
+    }
   ]
 }

@@ -111,6 +111,57 @@ pub fn set_ollama_endpoints(local: Option<OllamaEndpoint>, lan: Option<OllamaEnd
     let _ = ENDPOINTS.set(BackendEndpoints { local, lan });
 }
 
+/// Map `[[backends]]` entries onto the local/lan spawn slots (task 502).
+///
+/// Name match wins first: "local"/"desktop" -> local, "lan"/"server" -> lan
+/// (first match per slot). Entries left over then fill any empty slot
+/// positionally, in config order. Positional fill SKIPS entries already
+/// assigned by name — the old main.rs inline version restarted from the
+/// first entry, so with only one name match the other slot could be handed
+/// that same entry (e.g. local silently holding the server endpoint,
+/// depending on names/order).
+pub fn assign_ollama_endpoints(
+    backends: &[crate::io::ollama::BackendConfig],
+) -> (Option<OllamaEndpoint>, Option<OllamaEndpoint>) {
+    fn endpoint(b: &crate::io::ollama::BackendConfig) -> OllamaEndpoint {
+        OllamaEndpoint {
+            url: b.url.clone(),
+            model: b.model.clone(),
+            kind: b.kind,
+            api_key: b.api_key.clone(),
+        }
+    }
+    let mut local: Option<OllamaEndpoint> = None;
+    let mut lan: Option<OllamaEndpoint> = None;
+    let mut assigned = vec![false; backends.len()];
+    for (i, b) in backends.iter().enumerate() {
+        let n = b.name.to_lowercase();
+        if (n.contains("local") || n.contains("desktop")) && local.is_none() {
+            local = Some(endpoint(b));
+            assigned[i] = true;
+        } else if (n.contains("lan") || n.contains("server")) && lan.is_none() {
+            lan = Some(endpoint(b));
+            assigned[i] = true;
+        }
+    }
+    let mut unassigned = backends
+        .iter()
+        .zip(assigned.iter())
+        .filter(|(_, taken)| !**taken)
+        .map(|(b, _)| b);
+    if local.is_none()
+        && let Some(b) = unassigned.next()
+    {
+        local = Some(endpoint(b));
+    }
+    if lan.is_none()
+        && let Some(b) = unassigned.next()
+    {
+        lan = Some(endpoint(b));
+    }
+    (local, lan)
+}
+
 pub(crate) fn resolve_ollama_endpoint(backend: &LLMBackend) -> Result<OllamaEndpoint, String> {
     if let Some(reg) = ENDPOINTS.get() {
         let hit = match backend {
@@ -503,6 +554,33 @@ async fn pick_healthy_backend(
     Err(format!("no backend usable down the ladder: {}", last_err))
 }
 
+/// The `note: ...` line naming a health-ladder fallback, or empty when the
+/// requested backend ran (task 502: shared by success/failure/timeout).
+fn fallback_line(note: Option<&str>) -> String {
+    note.map(|n| format!("note: {}\n", n)).unwrap_or_default()
+}
+
+fn format_failure_report(task_id: &str, backend_name: &str, fb_line: &str, err: &str) -> String {
+    format!(
+        "Sub-agent failed\ntask_id: {}\nbackend: {}\n{}error: {}",
+        task_id, backend_name, fb_line, err
+    )
+}
+
+fn format_timeout_report(
+    timeout_secs: u64,
+    task_id: &str,
+    backend_name: &str,
+    fb_line: &str,
+) -> String {
+    format!(
+        "Sub-agent timed out after {}s and was cancelled.\n\
+         task_id: {}\nbackend: {}\n{}\
+         The task may have been too big — retry with a smaller task or a larger timeout_secs.",
+        timeout_secs, task_id, backend_name, fb_line
+    )
+}
+
 /// Shared async dispatch core (task 216): the sync tool entry and the cron
 /// job-pump both funnel through here. Returns the formatted commander report.
 pub async fn dispatch_spawn(spec: &SpawnSpec) -> String {
@@ -642,10 +720,10 @@ pub async fn dispatch_spawn(spec: &SpawnSpec) -> String {
         ),
     );
     // Task 217.3: surface any health fallback in the report so the commander
-    // always knows what actually ran.
-    let fb_line = fallback_note
-        .map(|n| format!("note: {}\n", n))
-        .unwrap_or_default();
+    // always knows what actually ran. Task 502: failure and timeout reports
+    // carry the note too — omitting it there made every 5 AM desktop-down
+    // fallback read as a routing mystery instead of a plain unreachable box.
+    let fb_line = fallback_line(fallback_note.as_deref());
     match tokio::time::timeout(timeout, run).await {
         Ok(Ok(final_text)) => {
             crate::agents::subagent_registry::finish(
@@ -679,10 +757,7 @@ pub async fn dispatch_spawn(spec: &SpawnSpec) -> String {
                     log::debug!("persona: lesson proposal skipped: {}", e);
                 }
             }
-            format!(
-                "Sub-agent failed\ntask_id: {}\nbackend: {}\nerror: {}",
-                task_id, backend_name, err
-            )
+            format_failure_report(&task_id, &backend_name, &fb_line, &err)
         }
         Err(_) => {
             crate::agents::subagent_registry::finish(
@@ -699,12 +774,7 @@ pub async fn dispatch_spawn(spec: &SpawnSpec) -> String {
                     log::debug!("persona: lesson proposal skipped: {}", e);
                 }
             }
-            format!(
-                "Sub-agent timed out after {}s and was cancelled.\n\
-             task_id: {}\nbackend: {}\n\
-             The task may have been too big — retry with a smaller task or a larger timeout_secs.",
-                spec.timeout_secs, task_id, backend_name
-            )
+            format_timeout_report(spec.timeout_secs, &task_id, &backend_name, &fb_line)
         }
     }
 }
@@ -1152,6 +1222,87 @@ mod tests {
         assert_eq!(parse_backend("lan").unwrap(), LLMBackend::LanOllama);
         assert_eq!(parse_backend("GEMINI").unwrap(), LLMBackend::Gemini);
         assert!(parse_backend("skynet").is_err());
+    }
+
+    #[test]
+    fn assign_endpoints_name_match_both_orders() {
+        // Task 502: name match decides the slot regardless of config order.
+        for config in [
+            "[[backends]]\nname='desktop'\nurl='http://desk:8080'\nmodel='d'\n\
+             [[backends]]\nname='server'\nurl='http://srv:11434'\nmodel='s'\n",
+            "[[backends]]\nname='server'\nurl='http://srv:11434'\nmodel='s'\n\
+             [[backends]]\nname='desktop'\nurl='http://desk:8080'\nmodel='d'\n",
+        ] {
+            let (backends, warnings) = crate::io::ollama::parse_backend_configs(config);
+            assert!(warnings.is_empty(), "{warnings:?}");
+            let (local, lan) = assign_ollama_endpoints(&backends);
+            assert_eq!(local.unwrap().url, "http://desk:8080");
+            assert_eq!(lan.unwrap().url, "http://srv:11434");
+        }
+    }
+
+    #[test]
+    fn assign_endpoints_positional_skips_name_assigned() {
+        // Task 502 regression: only one entry matches by name. Positional
+        // fill must skip it, never hand the same entry to the other slot.
+        // Only lan matches, and it is first: local gets the leftover entry,
+        // not the server entry again.
+        let (backends, _) = crate::io::ollama::parse_backend_configs(
+            "[[backends]]\nname='server'\nurl='http://srv:11434'\nmodel='s'\n\
+             [[backends]]\nname='magnitude'\nurl='http://desk:10100'\nmodel='d'\n",
+        );
+        let (local, lan) = assign_ollama_endpoints(&backends);
+        assert_eq!(local.unwrap().url, "http://desk:10100");
+        assert_eq!(lan.unwrap().url, "http://srv:11434");
+        // Only local matches, and it is first: lan gets the leftover entry.
+        let (backends, _) = crate::io::ollama::parse_backend_configs(
+            "[[backends]]\nname='desktop'\nurl='http://desk:8080'\nmodel='d'\n\
+             [[backends]]\nname='overflow'\nurl='http://srv:11434'\nmodel='s'\n",
+        );
+        let (local, lan) = assign_ollama_endpoints(&backends);
+        assert_eq!(local.unwrap().url, "http://desk:8080");
+        assert_eq!(lan.unwrap().url, "http://srv:11434");
+        // Single name-matched entry: the other slot stays empty (env
+        // fallback), it does not duplicate the matched entry.
+        let (backends, _) = crate::io::ollama::parse_backend_configs(
+            "[[backends]]\nname='server'\nurl='http://srv:11434'\nmodel='s'\n",
+        );
+        let (local, lan) = assign_ollama_endpoints(&backends);
+        assert!(local.is_none(), "local must not duplicate the server entry");
+        assert_eq!(lan.unwrap().url, "http://srv:11434");
+        // No name matches at all: plain positional, first local second lan.
+        let (backends, _) = crate::io::ollama::parse_backend_configs(
+            "[[backends]]\nname='alpha'\nurl='http://a:1'\nmodel='a'\n\
+             [[backends]]\nname='beta'\nurl='http://b:2'\nmodel='b'\n",
+        );
+        let (local, lan) = assign_ollama_endpoints(&backends);
+        assert_eq!(local.unwrap().url, "http://a:1");
+        assert_eq!(lan.unwrap().url, "http://b:2");
+    }
+
+    #[test]
+    fn fallback_note_in_failure_and_timeout_reports() {
+        // Task 502: the health-ladder fallback note rides every report
+        // shape, not just success.
+        let fb = fallback_line(Some("LocalOllama unreachable, fell back to LanOllama"));
+        let failure = format_failure_report("subagent-x", "lanollama", &fb, "empty content");
+        assert!(
+            failure.contains("note: LocalOllama unreachable, fell back to LanOllama\n"),
+            "failure report must name the fallback: {failure}"
+        );
+        assert!(failure.contains("error: empty content"));
+        let timeout = format_timeout_report(600, "subagent-x", "lanollama", &fb);
+        assert!(
+            timeout.contains("note: LocalOllama unreachable, fell back to LanOllama\n"),
+            "timeout report must name the fallback: {timeout}"
+        );
+        // No fallback: no note line, report shape unchanged.
+        let plain = format_failure_report("subagent-x", "localollama", &fallback_line(None), "x");
+        assert!(!plain.contains("note:"), "got: {plain}");
+        assert_eq!(
+            plain,
+            "Sub-agent failed\ntask_id: subagent-x\nbackend: localollama\nerror: x"
+        );
     }
 
     #[test]
