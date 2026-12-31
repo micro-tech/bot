@@ -5,6 +5,9 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
+### Fixed (task 502)
+- Desktop routing visibility: the health-ladder fallback note (LocalOllama unreachable, fell back to LanOllama) now rides failure and timeout sub-agent reports too, not just success — a desktop-down 5 AM run no longer reads as a routing mystery. Endpoint assignment extracted from main.rs into assign_ollama_endpoints; positional fill now skips entries already assigned by name, so with only one name match the other slot gets the leftover entry (or stays on env fallback) instead of silently duplicating the matched entry. Tests cover name match in both config orders and one-name-match cases.
+
 ### Changed (task 498)
 - Speed batch 2 from the Dec 28 performance audit. Bench harness first: benches/speed.rs, hand-rolled with harness false and no criterion dependency, covering compressor estimate/compress, exec and tool log appends, bus publish, and tool-definition serialization; run cargo bench --bench speed with an optional substring filter. Sub-agent chat_with_tools now mirrors the commander bounds it was missing: context compressor per round, history cap 121, tool results truncated to the same 8k head, and tools execute via block_in_place on the multi-thread runtime instead of pinning a Tokio worker (direct call fallback on current-thread test runtimes). Exec log and tool log cache the open handle plus byte count, so an append is write plus sync_data only; same records, durability, and rotation, with reopen after rotation or write error. Gemini uses one shared client, Home Assistant blocking clients are cached per timeout, and the embedding client is shared, so connections are reused instead of rebuilt per call. Bus log appends no longer stat the file per streamed token; existence is rechecked every 1024 writes, bounding external-delete staleness.
 
