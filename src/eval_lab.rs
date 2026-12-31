@@ -149,10 +149,25 @@ pub struct Profile {
     /// recorded in the report harness block now).
     #[serde(default = "default_true")]
     pub refs_enabled: bool,
+    /// Per-round generation cap (task 505.6). Unbounded, Magnitude
+    /// defaults to high reasoning / 32768 tokens and one round can
+    /// outlive the task timeout.
+    #[serde(default = "default_max_tokens")]
+    pub max_tokens: u32,
+    /// Reasoning effort sent to OpenAI-kind backends (505.6);
+    /// ignored on Ollama kind. One of none/low/medium/high.
+    #[serde(default = "default_reasoning_effort")]
+    pub reasoning_effort: String,
 }
 
 fn default_max_tool_rounds() -> usize {
     25
+}
+fn default_max_tokens() -> u32 {
+    4096
+}
+fn default_reasoning_effort() -> String {
+    "none".to_string()
 }
 fn default_true() -> bool {
     true
@@ -180,6 +195,27 @@ pub fn parse_profiles(toml_str: &str) -> Result<Profiles, String> {
     for p in &profiles.profiles {
         if !seen.insert(p.name.clone()) {
             return Err(format!("duplicate eval profile name '{}'", p.name));
+        }
+        if p.max_tokens == 0 || p.max_tokens > 32768 {
+            return Err(format!(
+                "eval profile '{}' max_tokens {} out of range 1..=32768",
+                p.name, p.max_tokens
+            ));
+        }
+        if !matches!(
+            p.reasoning_effort.as_str(),
+            "none" | "low" | "medium" | "high"
+        ) {
+            return Err(format!(
+                "eval profile '{}' reasoning_effort '{}' must be none/low/medium/high",
+                p.name, p.reasoning_effort
+            ));
+        }
+        if p.max_tool_rounds == 0 {
+            return Err(format!(
+                "eval profile '{}' has zero max_tool_rounds",
+                p.name
+            ));
         }
     }
     Ok(profiles)
@@ -270,10 +306,10 @@ pub fn budget_gate(estimated_usd: f64, cap_usd: f64, local: bool) -> Result<(), 
 /// Eval tool definitions: allowlist only, dynamic `__` tools excluded
 /// (unlike the commander trim, which passes them through).
 pub fn eval_tool_definitions() -> Value {
-    let arr = crate::tools::tool_definitions()
-        .as_array()
-        .cloned()
-        .unwrap_or_default();
+    // Static definitions only (task 505.6): tool_definitions()
+    // merges MCP/OKF dynamic tools and spawns MCP servers on first
+    // fetch — eval must never do either.
+    let arr = crate::tools::static_tool_definitions().clone();
     Value::Array(
         arr.into_iter()
             .filter(|d| {
@@ -571,6 +607,8 @@ pub fn eval_trajectory(args: &TrajectoryArgs<'_>) -> crate::trajectory::AtifTraj
             "tool_trim": "eval-allowlist",
             "refs_enabled": profile.refs_enabled,
             "max_tool_rounds": profile.max_tool_rounds,
+            "max_tokens": profile.max_tokens,
+            "reasoning_effort": profile.reasoning_effort,
         }),
     );
     let meta = crate::trajectory::ExportMeta {
@@ -650,6 +688,8 @@ pub struct EvalRunConfig {
 /// when the profile/backend is missing, non-local, over budget, or
 /// unreachable — no silent fallback to another backend.
 pub async fn run_eval(cfg_in: &EvalRunConfig) -> Result<EvalReport, String> {
+    // Eval never spawns MCP servers (task 505.6).
+    crate::mcp_client::disable_for_process();
     // Absolutize before anything can chdir (see `absolutize`).
     let owned = EvalRunConfig {
         eval_dir: absolutize(&cfg_in.eval_dir),
@@ -767,6 +807,12 @@ pub async fn run_eval(cfg_in: &EvalRunConfig) -> Result<EvalReport, String> {
     Ok(report)
 }
 
+/// Eval retry policy (task 505.6): a timed-out local generation is
+/// never retried — retrying re-bills the same minutes-long round.
+pub fn eval_retry_policy() -> crate::io::retry::RetryPolicy {
+    crate::io::retry::RetryPolicy::no_retry()
+}
+
 async fn run_one(
     cfg: &EvalRunConfig,
     task: &EvalTask,
@@ -810,7 +856,20 @@ async fn run_one(
         backend.kind,
         backend.api_key.clone(),
     )
-    .with_max_tool_rounds(profile.max_tool_rounds);
+    .with_max_tool_rounds(profile.max_tool_rounds)
+    .with_generation_bounds(crate::io::ollama::llm_impl::GenerationBounds {
+        max_tokens: Some(profile.max_tokens),
+        reasoning_effort: Some(profile.reasoning_effort.clone()),
+    })
+    .with_retry_policy(eval_retry_policy())
+    .with_round_progress(std::sync::Arc::new(|round, wall_ms, tools| {
+        if tools.is_empty() {
+            println!("  round {round}: {wall_ms} ms, final answer");
+        } else {
+            println!("  round {round}: {wall_ms} ms, tools {}", tools.join(","));
+        }
+        let _ = std::io::stdout().flush();
+    }));
     use crate::io::ollama::llm_trait::OllamaLlm;
     let messages = vec![json!({"role": "user", "content": prompt})];
     let outcome = tokio::time::timeout(
@@ -990,6 +1049,8 @@ mod tests {
             backend: "desktop magnitude".to_string(),
             max_tool_rounds: 25,
             refs_enabled: true,
+            max_tokens: 4096,
+            reasoning_effort: "none".to_string(),
         };
         let traj = eval_trajectory(&TrajectoryArgs {
             task: &t,
@@ -1062,6 +1123,37 @@ mod tests {
     }
 
     #[test]
+    fn profile_bounds_default_and_validate() {
+        let p = parse_profiles("[[profiles]]\nname = \"d\"\nbackend = \"b\"\n").unwrap();
+        assert_eq!(p.profiles[0].max_tokens, 4096);
+        assert_eq!(p.profiles[0].reasoning_effort, "none");
+        assert!(
+            parse_profiles("[[profiles]]\nname = \"d\"\nbackend = \"b\"\nmax_tokens = 0\n")
+                .is_err()
+        );
+        assert!(
+            parse_profiles("[[profiles]]\nname = \"d\"\nbackend = \"b\"\nmax_tokens = 99999\n")
+                .is_err()
+        );
+        assert!(
+            parse_profiles(
+                "[[profiles]]\nname = \"d\"\nbackend = \"b\"\nreasoning_effort = \"extreme\"\n"
+            )
+            .is_err()
+        );
+        let ok = parse_profiles(
+            "[[profiles]]\nname = \"d\"\nbackend = \"b\"\nmax_tokens = 1024\nreasoning_effort = \"low\"\n",
+        )
+        .unwrap();
+        assert_eq!(ok.profiles[0].max_tokens, 1024);
+    }
+
+    #[test]
+    fn eval_retry_policy_is_single_attempt() {
+        assert_eq!(eval_retry_policy().max_attempts, 1);
+    }
+
+    #[test]
     fn shipped_manifest_and_profiles_parse() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("eval");
         let manifest = parse_manifest(
@@ -1088,5 +1180,12 @@ mod tests {
         )
         .expect("shipped profiles valid");
         assert!(profiles.profiles.iter().all(|p| !p.backend.is_empty()));
+        assert!(
+            profiles
+                .profiles
+                .iter()
+                .all(|p| p.max_tokens == 4096 && p.reasoning_effort == "none"),
+            "shipped profiles carry 505.6 generation bounds"
+        );
     }
 }

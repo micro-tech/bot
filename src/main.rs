@@ -246,16 +246,13 @@ async fn run_eval_cli(args: &[String]) {
         "/etc/helix/config.toml",
         "/usr/local/etc/helix/config.toml",
     ];
-    // Resolve the config path absolutely and hand it to the MCP
-    // client before the runner chdirs into task copies — otherwise
-    // its ./config.toml fallback warns and disables MCP (505.4).
+    // Eval never spawns MCP servers (task 505.6): disable the MCP
+    // client for this process instead of handing it the config.
+    crate::mcp_client::disable_for_process();
     let config_path = config_paths
         .iter()
         .find(|path| fs::read_to_string(path).is_ok())
         .map(|path| crate::eval_lab::absolutize(std::path::Path::new(path)));
-    if let Some(path) = &config_path {
-        crate::mcp_client::set_config_path(path.clone());
-    }
     let config_str = config_path
         .as_ref()
         .and_then(|path| fs::read_to_string(path).ok())

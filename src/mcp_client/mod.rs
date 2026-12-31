@@ -41,6 +41,24 @@ pub fn set_config_path(p: std::path::PathBuf) {
     let _ = CONFIG_PATH.set(p);
 }
 
+/// Process-wide MCP kill switch (task 505.6): eval runs must never
+/// spawn MCP servers — their tools are allowlist-excluded, and live
+/// mail/chat processes beside an eval run are pure risk.
+static MCP_DISABLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn disable_for_process() {
+    MCP_DISABLED.store(true, std::sync::atomic::Ordering::SeqCst);
+}
+
+pub fn is_disabled_for_process() -> bool {
+    MCP_DISABLED.load(std::sync::atomic::Ordering::SeqCst)
+}
+
+#[cfg(test)]
+pub fn clear_disable_for_tests() {
+    MCP_DISABLED.store(false, std::sync::atomic::Ordering::SeqCst);
+}
+
 /// Dedicated multi-threaded runtime for ALL MCP I/O. Keeping every MCP
 /// future (spawning, handshakes, stdio) on one runtime means child-process
 /// pipes stay bound to a single reactor for the whole process lifetime.
@@ -237,6 +255,10 @@ where
 }
 
 fn manager() -> Option<std::sync::Arc<McpManager>> {
+    if is_disabled_for_process() {
+        debug!("mcp: disabled for this process (eval), no manager");
+        return None;
+    }
     if !is_enabled() {
         // debug!, not warn!: this fires on every tool_definitions() /
         // try_execute() call while MCP is off, and off is the normal
@@ -399,6 +421,17 @@ mod tests {
         // which is what #[tokio::test] (and CI self-improve tests) use.
         let out: Result<u32, String> = bridge(async { 42 }, Duration::from_secs(5));
         assert_eq!(out, Ok(42));
+    }
+
+    #[test]
+    fn process_disable_blocks_manager() {
+        let _lock = disabled_test_config();
+        disable_for_process();
+        assert!(is_disabled_for_process());
+        assert!(manager().is_none());
+        assert!(tool_definitions().is_empty());
+        clear_disable_for_tests();
+        assert!(!is_disabled_for_process());
     }
 
     #[test]

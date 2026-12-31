@@ -3,15 +3,22 @@
 # kind, and key come from there — never put secrets in this file.
 # A profile whose backend is not loopback/private/.local is refused.
 # No silent fallback: unreachable pinned backend aborts the run.
+# max_tokens + reasoning_effort bound every model round (505.6):
+# unbounded, Magnitude defaults to high reasoning / 32768 tokens
+# and one round can outlive the 600s task timeout.
 
 [[profiles]]
 name = "desktop"
 backend = "desktop magnitude"
 max_tool_rounds = 25
 refs_enabled = true
+max_tokens = 4096
+reasoning_effort = "none"
 
 [[profiles]]
 name = "server"
 backend = "server"
 max_tool_rounds = 25
 refs_enabled = true
+max_tokens = 4096
+reasoning_effort = "none"

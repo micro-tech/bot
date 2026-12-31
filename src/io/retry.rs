@@ -68,6 +68,16 @@ impl Default for RetryPolicy {
 }
 
 impl RetryPolicy {
+    /// Single attempt, no retries (task 505.6): eval must not re-bill
+    /// a 300s local-model generation that timed out.
+    pub fn no_retry() -> Self {
+        Self {
+            max_attempts: 1,
+            base_delay_ms: 0,
+            max_delay_ms: 0,
+        }
+    }
+
     /// Pure exponential delay (ms) for a 0-based failed attempt index:
     /// base * 2^attempt, capped at max. No jitter — exact and testable.
     pub fn exponential_delay_ms(&self, attempt: u32) -> u64 {
