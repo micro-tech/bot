@@ -30,6 +30,40 @@ pub const DEFAULT_MAX_TOOL_ROUNDS: usize = 25;
 /// Hard ceiling for a per-task round budget.
 pub const MAX_TOOL_ROUNDS_LIMIT: usize = 100;
 
+/// Per-request generation bounds (task 505.6). Unbounded requests let
+/// Magnitude default to high reasoning with a 32768-token cap; at
+/// ~34 tok/s one round can outlive the whole eval task timeout.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GenerationBounds {
+    pub max_tokens: Option<u32>,
+    pub reasoning_effort: Option<String>,
+}
+
+/// One finished model round: (round number 1-based, wall ms, tool
+/// names called; empty on the final-answer round).
+pub type RoundProgress = std::sync::Arc<dyn Fn(usize, u64, &[String]) + Send + Sync>;
+
+/// Apply bounds to a request body per wire kind. OpenAI-kind gets
+/// `max_tokens` + `reasoning_effort`; Ollama maps the cap to
+/// `options.num_predict` and ignores reasoning effort (no such knob).
+pub fn apply_generation_bounds(body: &mut Value, kind: BackendKind, bounds: &GenerationBounds) {
+    match kind {
+        BackendKind::OpenAi => {
+            if let Some(max) = bounds.max_tokens {
+                body["max_tokens"] = json!(max);
+            }
+            if let Some(effort) = &bounds.reasoning_effort {
+                body["reasoning_effort"] = json!(effort);
+            }
+        }
+        BackendKind::Ollama => {
+            if let Some(max) = bounds.max_tokens {
+                body["options"] = json!({"num_predict": max});
+            }
+        }
+    }
+}
+
 /// Concrete implementation of `OllamaLlm` for the Ollama backend.
 pub struct OllamaLlmImpl {
     pub base_url: String,
@@ -40,6 +74,8 @@ pub struct OllamaLlmImpl {
     client: Client,
     max_tool_rounds: usize,
     retry_policy: RetryPolicy,
+    bounds: GenerationBounds,
+    round_progress: Option<RoundProgress>,
 }
 
 impl OllamaLlmImpl {
@@ -63,6 +99,8 @@ impl OllamaLlmImpl {
             client: build_client(),
             max_tool_rounds: DEFAULT_MAX_TOOL_ROUNDS,
             retry_policy: RetryPolicy::default(),
+            bounds: GenerationBounds::default(),
+            round_progress: None,
         }
     }
 
@@ -79,6 +117,18 @@ impl OllamaLlmImpl {
         self.retry_policy = policy;
         self
     }
+
+    /// Bound per-request generation (task 505.6, eval profiles).
+    pub fn with_generation_bounds(mut self, bounds: GenerationBounds) -> Self {
+        self.bounds = bounds;
+        self
+    }
+
+    /// Report each finished model round (task 505.6 eval progress).
+    pub fn with_round_progress(mut self, progress: RoundProgress) -> Self {
+        self.round_progress = Some(progress);
+        self
+    }
 }
 
 #[async_trait]
@@ -86,7 +136,7 @@ impl OllamaLlm for OllamaLlmImpl {
     async fn generate(&self, prompt: &str) -> anyhow::Result<String> {
         // OpenAI-compat has no /api/generate: map to a single-user-message
         // chat completion (task 437).
-        let (url, body) = match self.kind {
+        let (url, mut body) = match self.kind {
             BackendKind::Ollama => (
                 format!("{}/api/generate", self.base_url),
                 json!({
@@ -105,6 +155,7 @@ impl OllamaLlm for OllamaLlmImpl {
                 }),
             ),
         };
+        apply_generation_bounds(&mut body, self.kind, &self.bounds);
         let resp = apply_auth(self.client.post(url).json(&body), self.api_key.as_deref())
             .send()
             .await?;
@@ -130,7 +181,7 @@ impl OllamaLlm for OllamaLlmImpl {
     }
 
     async fn chat(&self, messages: &[Value]) -> anyhow::Result<String> {
-        let (url, body) = match self.kind {
+        let (url, mut body) = match self.kind {
             BackendKind::Ollama => (
                 format!("{}/api/chat", self.base_url),
                 json!({
@@ -149,6 +200,7 @@ impl OllamaLlm for OllamaLlmImpl {
                 }),
             ),
         };
+        apply_generation_bounds(&mut body, self.kind, &self.bounds);
         let resp = apply_auth(self.client.post(url).json(&body), self.api_key.as_deref())
             .send()
             .await?;
@@ -210,7 +262,7 @@ impl OllamaLlm for OllamaLlmImpl {
             // The body is only read for a fatal status, so a retryable
             // response is dropped unparsed. The driver re-sends the HTTP
             // request only; it never re-runs the caller's work.
-            let request_body = match self.kind {
+            let mut request_body = match self.kind {
                 BackendKind::Ollama => json!({
                     "model": self.model,
                     "messages": history,
@@ -225,6 +277,8 @@ impl OllamaLlm for OllamaLlmImpl {
                     "stream": false
                 }),
             };
+            apply_generation_bounds(&mut request_body, self.kind, &self.bounds);
+            let round_started = std::time::Instant::now();
             let policy = self.retry_policy;
             let client = self.client.clone();
             let base_url = self.base_url.clone();
@@ -305,6 +359,22 @@ impl OllamaLlm for OllamaLlmImpl {
                 BackendKind::OpenAi => normalize_openai_response(&raw),
             };
             let msg = &parsed["message"];
+            if let Some(progress) = &self.round_progress {
+                let names: Vec<String> = msg["tool_calls"]
+                    .as_array()
+                    .map(|calls| {
+                        calls
+                            .iter()
+                            .filter_map(|c| c["function"]["name"].as_str().map(str::to_string))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                progress(
+                    tool_rounds + 1,
+                    round_started.elapsed().as_millis() as u64,
+                    &names,
+                );
+            }
             history.push(msg.clone());
 
             if let Some(tool_calls) = msg["tool_calls"].as_array().filter(|a| !a.is_empty()) {
@@ -715,6 +785,90 @@ mod tests {
             super::super::tools::MAX_TOOL_RESULT_CHARS
         );
         assert_eq!(bound_tool_result("short"), "short");
+    }
+
+    #[test]
+    fn generation_bounds_shape_per_kind() {
+        let bounds = GenerationBounds {
+            max_tokens: Some(4096),
+            reasoning_effort: Some("none".to_string()),
+        };
+        let mut openai = json!({"model": "m"});
+        apply_generation_bounds(&mut openai, BackendKind::OpenAi, &bounds);
+        assert_eq!(openai["max_tokens"], json!(4096));
+        assert_eq!(openai["reasoning_effort"], json!("none"));
+        let mut ollama = json!({"model": "m"});
+        apply_generation_bounds(&mut ollama, BackendKind::Ollama, &bounds);
+        assert_eq!(ollama["options"]["num_predict"], json!(4096));
+        assert!(ollama.get("reasoning_effort").is_none());
+        let mut plain = json!({"model": "m"});
+        apply_generation_bounds(
+            &mut plain,
+            BackendKind::OpenAi,
+            &GenerationBounds::default(),
+        );
+        assert!(plain.get("max_tokens").is_none());
+    }
+
+    #[tokio::test]
+    async fn no_retry_policy_makes_single_attempt_and_reports_rounds() {
+        crate::io::ollama::ensure_crypto_provider();
+        let mut server = mockito::Server::new_async().await;
+        let m503 = server
+            .mock("POST", "/api/chat")
+            .with_status(503)
+            .with_body("unavailable")
+            .expect(1)
+            .create_async()
+            .await;
+        let llm = OllamaLlmImpl::new(server.url(), "test-model")
+            .with_retry_policy(RetryPolicy::no_retry());
+        let err = llm
+            .chat_with_tools(&[json!({"role": "user", "content": "hi"})], json!([]))
+            .await
+            .unwrap_err()
+            .to_string();
+        assert!(err.contains("failed after 1 attempts"), "got: {err}");
+        m503.assert_async().await;
+
+        // Round progress: one tool round, then final.
+        let mut server = mockito::Server::new_async().await;
+        let _m1 = server
+            .mock("POST", "/api/chat")
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(tool_call_response("totally_unknown_tool_xyz"))
+            .expect(1)
+            .create_async()
+            .await;
+        let _m2 = server
+            .mock("POST", "/api/chat")
+            .with_status(200)
+            .with_header("content-type", "application/json")
+            .with_body(chat_response("done"))
+            .expect(1)
+            .create_async()
+            .await;
+        let rounds = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+        let sink = rounds.clone();
+        let llm = OllamaLlmImpl::new(server.url(), "test-model")
+            .with_retry_policy(RetryPolicy::no_retry())
+            .with_round_progress(std::sync::Arc::new(move |round, _wall, tools| {
+                sink.lock().unwrap().push((round, tools.to_vec()));
+            }));
+        assert_eq!(
+            llm.chat_with_tools(&[json!({"role": "user", "content": "hi"})], json!([]))
+                .await
+                .unwrap(),
+            "done"
+        );
+        assert_eq!(
+            *rounds.lock().unwrap(),
+            vec![
+                (1, vec!["totally_unknown_tool_xyz".to_string()]),
+                (2, Vec::new())
+            ]
+        );
     }
 
     #[test]

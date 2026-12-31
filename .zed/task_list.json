@@ -12585,7 +12585,8 @@
         {"id": "505.2", "status": "done", "title": "Cargo test coverage: manifest validation, local URL gate, budget gate, allowlist excludes mail hall HA spawn dynamic, scorer, report math, ATIF extra, shipped manifest parses"},
         {"id": "505.3", "status": "done", "title": "Documentation: eval README authoring guide and profile docs, CHANGELOG task 505"},
         {"id": "505.4", "status": "pending", "title": "Live drill (Johns step): run desktop and server profiles on R630, John reviews first report and vetoes draft tasks"},
-        {"id": "505.5", "status": "done", "title": "Error checking plus cargo test coverage plus documentation: drill 505.4 first run 30/30 infra zero scored; absolutize eval/out/config paths at startup, fixture preflight before backend call, per-run progress lines, cwd restored between runs; regression tests chdir copy and missing-fixture preflight; CHANGELOG fixed 505"}
+        {"id": "505.5", "status": "done", "title": "Error checking plus cargo test coverage plus documentation: drill 505.4 first run 30/30 infra zero scored; absolutize eval/out/config paths at startup, fixture preflight before backend call, per-run progress lines, cwd restored between runs; regression tests chdir copy and missing-fixture preflight; CHANGELOG fixed 505"},
+        {"id": "505.6", "status": "done", "title": "Error checking plus cargo test coverage plus documentation: drill rerun every task 600s timeout from unbounded generation; per-profile max_tokens 4096 and reasoning_effort none threaded into request body (Ollama num_predict), eval no-retry on timeout, per-round wall and tool progress lines, eval never spawns MCP; tests profile validation, body shape, single attempt, round progress, MCP disable; CHANGELOG fixed 505.6"}
       ]
     }
   ]

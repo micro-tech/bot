@@ -5,6 +5,9 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
+### Fixed (task 505.6)
+- Eval drill rerun still timed out every task at 600s: chat_with_tools sent no max_tokens or reasoning_effort, so Magnitude defaulted to high reasoning with a 32768-token cap and each round could run minutes at ~34 tok/s; retry-on-timeout then re-billed the same generation. Profiles now carry max_tokens (default 4096) and reasoning_effort (default none), threaded into every request body (OpenAI kind max_tokens plus reasoning_effort, Ollama kind options.num_predict), eval uses a single-attempt no-retry policy, each model round prints wall time and tool names, and eval never spawns MCP servers (process-wide MCP kill switch plus static-only tool definitions). Bounds are recorded in the ATIF harness block. Tests cover profile defaults and validation, per-kind request-body shape, single-attempt failure, round-progress reporting, and the MCP process disable.
+
 ### Fixed (task 505)
 - Eval lab drill 505.4 first run scored 0 of 30: the runner chdirs into each task copy and never restored between runs, so relative eval/out paths re-pointed at the task copy and 29 fixture copies failed; the relative shell-confinement base also made run_shell unusable on run 1, so the model looped to the 600s timeout with no working edit/test path. Eval dir, out dir, and config path are now absolutized at startup (config path handed to the MCP client, killing the config.toml warning), all fixtures and hidden tests are preflight-checked before any backend call, cwd is restored between runs, and each run prints a flushed progress line with verdict and wall time. Regression tests cover fixture copy after chdir and missing-fixture preflight aborting before an unreachable backend is probed.
 

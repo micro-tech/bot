@@ -226,7 +226,7 @@ static STATIC_TOOL_DEFS: OnceLock<Vec<Value>> = OnceLock::new();
 
 /// The static (built-in) tool definitions, built once.
 /// Dynamic OKF/MCP definitions are merged on top per call by [`tool_definitions`].
-fn static_tool_definitions() -> &'static Vec<Value> {
+pub(crate) fn static_tool_definitions() -> &'static Vec<Value> {
     STATIC_TOOL_DEFS.get_or_init(|| {
         vec![
             serde_json::json!({
