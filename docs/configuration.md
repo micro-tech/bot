@@ -199,3 +199,23 @@ error_log = "logs/error_log.md"
 bus_log = "logs/bus_log.md"
 hartbeat_log = "logs/hartbeat_log.md"
 ```
+
+## Reference-based tool results `[tool_refs]` (task 503)
+
+On model loops, oversized results from payload-heavy tools (`read_log`,
+`repo_read`, `repo_grep`, `display_file`, `run_shell`, `mess_hall_read`)
+are stored once and the model receives a `[tool-ref ...]` envelope:
+ref id, byte/line counts, and a bounded head/tail preview. The model
+reads exact slices with `fetch_ref` (head/tail/lines/grep/bytes, all
+capped). Small results pass through unchanged; slash commands and
+other non-model callers always get raw results. Refs are ephemeral and
+session-scoped; payloads over 1 MiB spill to `<runtime>/tool-refs/`
+(0600) and are swept at startup. `display_file` payloads are
+local-only: they never preview or fetch on a cloud backend, and
+previews left in history are redacted before a Gemini turn.
+
+```toml
+[tool_refs]
+enabled = true        # default true
+inline_chars = 4000   # results over this become refs (clamped 500..=64000)
+```

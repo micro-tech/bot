@@ -47,6 +47,10 @@ pub fn execute(name: &str, args: &Value) -> String {
     let call_id = crate::exec_log::log_tool_started(name, args);
     let started = std::time::Instant::now();
     let result = execute_inner(name, args);
+    // Task 503: on model loops, oversized opted-in results become refs
+    // (envelope + fetch_ref) instead of whole payloads in context.
+    // No ToolContext (slash commands, repo explorer) = raw passthrough.
+    let result = crate::tool_refs::maybe_envelope(name, result);
     let outcome = crate::tool_log::outcome_for_result(&result);
     let duration_ms = started.elapsed().as_millis() as u64;
     crate::exec_log::log_tool_finished(&call_id, name, outcome, duration_ms, result.len());
@@ -136,6 +140,9 @@ fn execute_inner(name: &str, args: &Value) -> String {
         "home_assistant" => home_assistant::tool(args),
         // SKILL.md index cards (task 495): load one on-disk skill by name.
         "skill_lookup" => crate::skill_index::tool_lookup(args),
+        // Reference-based tool results (task 503): bounded slices of a
+        // stored payload; never itself enveloped.
+        "fetch_ref" => crate::tool_refs::tool_fetch(args),
 
         // SSH-dependent tools are behind the optional "ssh" feature.
         // When the feature is off we return a helpful message instead of failing at runtime.
@@ -356,6 +363,28 @@ fn static_tool_definitions() -> &'static Vec<Value> {
                             "name": { "type": "string", "description": "Skill name exactly as shown on its index card" }
                         },
                         "required": ["name"]
+                    }
+                }
+            }),
+            serde_json::json!({
+                "type": "function",
+                "function": {
+                    "name": "fetch_ref",
+                    "description": "Fetch a bounded slice of a stored tool result. When a tool result arrives as a [tool-ref ref=...] envelope, the full payload is NOT in context; use this to read exactly the part you need. Modes: head/tail (n lines, cap 500), lines (start/end 1-based, cap 500), grep (regex pattern, optional context lines cap 5, cap 200 matches), bytes (offset/len, cap 8000). Refs are ephemeral and session-scoped.",
+                    "parameters": {
+                        "type": "object",
+                        "properties": {
+                            "ref": { "type": "string", "description": "Ref id from the [tool-ref] envelope" },
+                            "mode": { "type": "string", "description": "head | tail | lines | grep | bytes (default head)" },
+                            "n": { "type": "integer", "description": "head/tail line count (default 50, cap 500)" },
+                            "start": { "type": "integer", "description": "lines mode: first line, 1-based" },
+                            "end": { "type": "integer", "description": "lines mode: last line, 1-based" },
+                            "pattern": { "type": "string", "description": "grep mode: regex to match" },
+                            "context": { "type": "integer", "description": "grep mode: context lines around matches (cap 5)" },
+                            "offset": { "type": "integer", "description": "bytes mode: byte offset" },
+                            "len": { "type": "integer", "description": "bytes mode: byte count (cap 8000)" }
+                        },
+                        "required": ["ref"]
                     }
                 }
             }),
@@ -956,6 +985,7 @@ pub const COMMANDER_CORE_TOOLS: &[&str] = &[
     "read_note",
     "list_notes",
     "skill_lookup",
+    "fetch_ref",
     "home_assistant",
     "browser",
     "send_email",
@@ -990,6 +1020,7 @@ pub const WORKER_CORE_TOOLS: &[&str] = &[
     "read_note",
     "list_notes",
     "skill_lookup",
+    "fetch_ref",
     "home_assistant",
     "browser",
     "send_email",

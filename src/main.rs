@@ -45,6 +45,7 @@ mod ssh;
 mod support_watch;
 mod task_list; // M28 (task 415): task-list validator
 mod tool_log; // task 489: durable redacted logs/tool_calls.jsonl
+mod tool_refs; // task 503: reference-based tool results (phase A1)
 mod tools;
 mod trajectory; // task 482: ATIF-v1.8 trajectory.json export (off hot path)
 mod utils;
@@ -293,6 +294,8 @@ async fn run_helix() {
     for w in &backend_warnings {
         eprintln!("WARNING: {w}");
     }
+    // Task 503: tool-ref spill files never survive a restart.
+    crate::tool_refs::sweep_spill_dir();
     // Task 490: register per-model context settings for the compressor.
     for b in &ollama_backends {
         crate::context_compressor::register_model_settings(&b.model, b.context);

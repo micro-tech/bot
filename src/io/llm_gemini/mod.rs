@@ -447,8 +447,10 @@ async fn call_gemini_tools(
     // only after its reply, so it never appears here twice.
     let mut contents: Vec<Value> = Vec::new();
     for turn in crate::chat_history::recent_turns() {
-        contents.push(json!({"role": "user", "parts": [{"text": turn.user}]}));
-        contents.push(json!({"role": "model", "parts": [{"text": turn.assistant}]}));
+        // Task 503: a local turn may have left LocalOnly tool-ref
+        // previews in history; redact before anything reaches cloud.
+        contents.push(json!({"role": "user", "parts": [{"text": crate::tool_refs::redact_local_only_envelopes(&turn.user)}]}));
+        contents.push(json!({"role": "model", "parts": [{"text": crate::tool_refs::redact_local_only_envelopes(&turn.assistant)}]}));
     }
     contents.push(json!({"role": "user", "parts": [{"text": prompt}]}));
     // Task 490: context compressor over the initial text history (tool
@@ -623,8 +625,14 @@ async fn call_gemini_tools(
             // and lets the runtime grow a replacement worker.
             let name_owned = name.clone();
             let args_owned = args.clone();
-            let result =
-                tokio::task::block_in_place(|| crate::tools::execute(&name_owned, &args_owned));
+            let result = tokio::task::block_in_place(|| {
+                // Task 503: cloud context — LocalOnly refs neither
+                // preview nor fetch here.
+                crate::tool_refs::with_context(
+                    crate::tool_refs::ToolContext::commander(crate::tool_refs::BackendClass::Cloud),
+                    || crate::tools::execute(&name_owned, &args_owned),
+                )
+            });
             if result.starts_with("Error") || result.starts_with("Unknown tool") {
                 // Task 265 (secrets): the error string can echo tool
                 // input; log its length, not its content. The agent

@@ -12521,5 +12521,19 @@
                 {"id": "502.4", "status": "pending", "title": "Live drill (Johns step): merge install R630, check startup spawn_subagent backends line local is desktop, next desktop-down run report names the fallback"}
           ]
     }
+,{
+          "id": 503,
+          "title": "Reference-based tool results phase A1 handle table envelope fetch_ref",
+          "description": "John approved 2026-12-30 harness lab plus reference context spec recommendations; phase A1 only. Oversized opted-in tool results on model loops become refs with bounded preview instead of whole payloads in context.",
+          "status": "in_progress", "dependencies": [], "priority": "high",
+          "details": "src/tool_refs.rs handle table behind tools::execute, thread-local ToolContext set by commander Ollama, Gemini cloud, and sub-agent loops; non-model callers get raw results. Inline threshold 4000 chars [tool_refs] config, preview at most about 2000, fetch_ref head tail lines grep bytes all capped, phase-1 opt-in read_log repo_read repo_grep display_file run_shell mess_hall_read, dedupe by sha, per-session caps with LRU eviction, spill over 1MiB to runtime tool-refs 0600 swept at startup, hard cap 16MiB honest truncated_at_store. LocalOnly classification for display_file and local-only contexts: no preview or fetch on cloud, history previews redacted before Gemini turns. Code-as-action explicitly out.",
+          "testStrategy": "cargo test tool_refs, cargo fmt check, clippy all-targets -D warnings, full cargo test, validator.",
+          "subtasks": [
+                {"id": "503.1", "status": "done", "title": "Error checking: expired foreign oversize refs fail model-actionably, LocalOnly redaction on cloud switch, fetch arg errors clear"},
+                {"id": "503.2", "status": "done", "title": "Cargo test coverage: envelope preview bounds, fetch modes caps, dedupe, scoping, classification, passthrough small unopted contextless"},
+                {"id": "503.3", "status": "done", "title": "Documentation: docs/configuration tool_refs section and CHANGELOG task 503"},
+                {"id": "503.4", "status": "pending", "title": "Live drill (Johns step): merge install R630, read regrown error log via Helix, confirm envelope plus grep fetch and token drop"}
+          ]
+    }
   ]
 }

@@ -182,6 +182,8 @@ impl OllamaLlm for OllamaLlmImpl {
         tools_json: Value,
     ) -> anyhow::Result<String> {
         let mut history = messages.to_vec();
+        // Task 503: refs created in this run are scoped to it alone.
+        let ref_ctx = crate::tool_refs::ToolContext::subagent_run();
         let max_tool_rounds = self.max_tool_rounds;
         let mut tool_rounds = 0usize;
         let mut force_final = false;
@@ -346,16 +348,20 @@ impl OllamaLlm for OllamaLlmImpl {
                     // to a direct call there.
                     let name_owned = name.to_string();
                     let args_owned = args.clone();
+                    let ctx_owned = ref_ctx.clone();
+                    let run = move || {
+                        crate::tool_refs::with_context(ctx_owned, || {
+                            crate::tools::execute(&name_owned, &args_owned)
+                        })
+                    };
                     let tool_result = match tokio::runtime::Handle::try_current() {
                         Ok(handle)
                             if handle.runtime_flavor()
                                 == tokio::runtime::RuntimeFlavor::MultiThread =>
                         {
-                            tokio::task::block_in_place(|| {
-                                crate::tools::execute(&name_owned, &args_owned)
-                            })
+                            tokio::task::block_in_place(run)
                         }
-                        _ => crate::tools::execute(&name_owned, &args_owned),
+                        _ => run(),
                     };
 
                     history.push(json!({
