@@ -32,6 +32,7 @@
 //!   tests; dynamic MCP/OKF (`__`) tools never pass.
 
 use std::collections::BTreeMap;
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -586,6 +587,57 @@ pub fn eval_trajectory(args: &TrajectoryArgs<'_>) -> crate::trajectory::AtifTraj
     )
 }
 
+/// Resolve `path` against the current directory NOW (task 505.4
+/// drill fix). The runner chdirs into each task copy, so any
+/// relative eval/out/config path kept past startup silently
+/// re-points at the task copy: fixture copies failed for 29 of 30
+/// runs on the R630 drill, and the relative shell-confinement base
+/// made every `run_shell` call unusable on run 1 (the model looped
+/// to the 600s task timeout with no working edit/test path).
+/// Canonicalizes when the path exists; otherwise joins onto the
+/// current dir (out dirs do not exist yet).
+pub fn absolutize(path: &Path) -> PathBuf {
+    if path.is_absolute() {
+        return path.to_path_buf();
+    }
+    if let Ok(canon) = path.canonicalize() {
+        return canon;
+    }
+    std::env::current_dir()
+        .map(|cwd| cwd.join(path))
+        .unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// Fail fast before any backend call when a fixture (or hidden
+/// test file) is missing — a missing fixture must never burn a
+/// task timeout or masquerade as 30 infra verdicts.
+fn preflight_fixtures(eval_dir: &Path, manifest: &Manifest) -> Result<(), String> {
+    let mut missing: Vec<String> = Vec::new();
+    for task in &manifest.tasks {
+        let fixture = eval_dir.join("tasks").join(&task.id);
+        if !fixture.is_dir() {
+            missing.push(fixture.display().to_string());
+        }
+        if task.scorer == ScorerKind::HiddenTests {
+            let hidden = eval_dir.join("hidden").join(format!("{}.rs", task.id));
+            if !hidden.is_file() {
+                missing.push(hidden.display().to_string());
+            }
+        }
+    }
+    if missing.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "eval preflight: {} fixture path(s) missing under {}: {}; aborting before any backend call",
+            missing.len(),
+            eval_dir.display(),
+            missing.join(", ")
+        ))
+    }
+}
+
+#[derive(Clone)]
 pub struct EvalRunConfig {
     pub eval_dir: PathBuf,
     pub out_dir: PathBuf,
@@ -597,7 +649,14 @@ pub struct EvalRunConfig {
 /// Run one profile over the manifest. Aborts (Err) before any task
 /// when the profile/backend is missing, non-local, over budget, or
 /// unreachable — no silent fallback to another backend.
-pub async fn run_eval(cfg: &EvalRunConfig) -> Result<EvalReport, String> {
+pub async fn run_eval(cfg_in: &EvalRunConfig) -> Result<EvalReport, String> {
+    // Absolutize before anything can chdir (see `absolutize`).
+    let owned = EvalRunConfig {
+        eval_dir: absolutize(&cfg_in.eval_dir),
+        out_dir: absolutize(&cfg_in.out_dir),
+        ..cfg_in.clone()
+    };
+    let cfg = &owned;
     let manifest = parse_manifest(
         &std::fs::read_to_string(cfg.eval_dir.join("tasks.toml"))
             .map_err(|e| format!("cannot read eval/tasks.toml: {e}"))?,
@@ -612,6 +671,8 @@ pub async fn run_eval(cfg: &EvalRunConfig) -> Result<EvalReport, String> {
         .find(|p| p.name == cfg.profile_name)
         .ok_or_else(|| format!("no eval profile named '{}'", cfg.profile_name))?
         .clone();
+    // Preflight before the backend is even probed.
+    preflight_fixtures(&cfg.eval_dir, &manifest)?;
     let (backends, _warnings) = crate::io::ollama::parse_backend_configs(&cfg.config_str);
     let backend = backends
         .iter()
@@ -668,7 +729,27 @@ pub async fn run_eval(cfg: &EvalRunConfig) -> Result<EvalReport, String> {
 
     for task in &manifest.tasks {
         for repeat in 1..=cfg.repeats {
+            println!(
+                "eval {}/{} repeat {}/{} ...",
+                profile.name, task.id, repeat, cfg.repeats
+            );
+            let _ = std::io::stdout().flush();
             let record = run_one(cfg, task, &profile, &backend, repeat).await;
+            // run_one chdirs into the task copy; restore between
+            // runs so nothing relative can drift (paths are already
+            // absolute — this is belt and braces).
+            let _ = std::env::set_current_dir(&original_cwd);
+            println!(
+                "eval {}/{} repeat {}/{}: {} ({} ms) {}",
+                profile.name,
+                task.id,
+                repeat,
+                cfg.repeats,
+                record.verdict.as_str(),
+                record.wall_ms,
+                record.detail
+            );
+            let _ = std::io::stdout().flush();
             report.runs.push(record);
         }
     }
@@ -924,6 +1005,60 @@ mod tests {
         assert_eq!(traj.extra["eval.split"], json!("held-out"));
         assert_eq!(traj.extra["eval.scorer"]["verdict"], json!("pass"));
         assert!(traj.validate().is_empty(), "{:?}", traj.validate());
+    }
+
+    #[test]
+    fn absolutized_fixture_copies_after_chdir() {
+        // 505.4 regression: relative eval-dir resolved at startup,
+        // then the runner chdirs into a task copy — the next
+        // fixture copy must still find its source.
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let eval_dir = absolutize(&root.join("eval"));
+        assert!(eval_dir.is_absolute());
+        let elsewhere =
+            std::env::temp_dir().join(format!("helix-eval-pathfix-test-{}", std::process::id()));
+        std::fs::create_dir_all(&elsewhere).unwrap();
+        let original = std::env::current_dir().unwrap();
+        std::env::set_current_dir(&elsewhere).unwrap();
+        let dest = elsewhere.join("copy");
+        let copied = copy_dir(&eval_dir.join("tasks").join("fix-off-by-one"), &dest);
+        std::env::set_current_dir(&original).unwrap();
+        assert!(copied.is_ok(), "{copied:?}");
+        assert!(dest.join("Cargo.toml").exists());
+        let _ = std::fs::remove_dir_all(&elsewhere);
+    }
+
+    #[tokio::test]
+    async fn missing_fixture_preflight_aborts_before_backend() {
+        // Backend is unreachable on purpose: the error must name
+        // the missing fixture, proving preflight ran first.
+        let dir =
+            std::env::temp_dir().join(format!("helix-eval-preflight-test-{}", std::process::id()));
+        let eval_dir = dir.join("eval");
+        std::fs::create_dir_all(eval_dir.join("tasks")).unwrap();
+        std::fs::write(
+            eval_dir.join("tasks.toml"),
+            "[[tasks]]\nid = \"gone\"\nfamily = \"fix-build\"\nsplit = \"train\"\nscorer = \"cargo-test\"\nprompt = \"fix\"\n\
+             [[tasks]]\nid = \"also-gone\"\nfamily = \"qa\"\nsplit = \"held-out\"\nscorer = \"contains\"\nexpect = [\"x\"]\nprompt = \"q\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            eval_dir.join("profiles.toml"),
+            "[[profiles]]\nname = \"desktop\"\nbackend = \"desktop magnitude\"\n",
+        )
+        .unwrap();
+        let cfg = EvalRunConfig {
+            eval_dir,
+            out_dir: dir.join("out"),
+            profile_name: "desktop".to_string(),
+            repeats: 1,
+            config_str: "[[backends]]\nname = \"desktop magnitude\"\nurl = \"http://127.0.0.1:9\"\nmodel = \"m\"\nkind = \"openai\"\n".to_string(),
+        };
+        let err = run_eval(&cfg).await.unwrap_err();
+        assert!(err.contains("preflight"), "{err}");
+        assert!(err.contains("gone"), "{err}");
+        assert!(!err.contains("unreachable"), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
