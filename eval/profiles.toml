@@ -1,0 +1,17 @@
+# Helix eval lab profiles (task 505, phase B1: local-only).
+# `backend` names a [[backends]] entry in config.toml; URL, model,
+# kind, and key come from there — never put secrets in this file.
+# A profile whose backend is not loopback/private/.local is refused.
+# No silent fallback: unreachable pinned backend aborts the run.
+
+[[profiles]]
+name = "desktop"
+backend = "desktop magnitude"
+max_tool_rounds = 25
+refs_enabled = true
+
+[[profiles]]
+name = "server"
+backend = "server"
+max_tool_rounds = 25
+refs_enabled = true
