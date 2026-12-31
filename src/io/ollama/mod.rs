@@ -1665,7 +1665,13 @@ pub mod tools {
                     let name_owned = name.to_string();
                     let args_owned = args.clone();
                     let tool_result = tokio::task::block_in_place(|| {
-                        crate::tools::execute(&name_owned, &args_owned)
+                        // Task 503: model-loop context enables tool refs.
+                        crate::tool_refs::with_context(
+                            crate::tool_refs::ToolContext::commander(
+                                crate::tool_refs::BackendClass::Local,
+                            ),
+                            || crate::tools::execute(&name_owned, &args_owned),
+                        )
                     });
 
                     // Basic error detection for tool failures
@@ -2667,8 +2673,9 @@ mod measure_payload_tests {
         let arr = defs.as_array().expect("tool_definitions is an array");
         let bytes = serde_json::to_string(&defs).unwrap().len();
         let raw = serde_json::to_string(&defs).unwrap();
+        // 41 since fetch_ref (task 503).
         assert!(
-            (20..=40).contains(&arr.len()),
+            (20..=41).contains(&arr.len()),
             "static tool count drifted: {}",
             arr.len()
         );

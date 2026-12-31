@@ -5,6 +5,9 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
+### Added (task 503)
+- Reference-based tool results, phase A1 of the harness-lab spec John approved Dec 30: on model loops, oversized results from read_log, repo_read, repo_grep, display_file, run_shell, and mess_hall_read (over the [tool_refs] inline_chars threshold, default 4000) are stored once in a handle table and the model receives a tool-ref envelope with byte and line counts plus a bounded head and tail preview instead of the whole payload. New fetch_ref tool returns capped head, tail, lines, grep, and bytes slices with position metadata, and joins the commander and worker core tool sets so refs are never trimmed unreadable. Refs are ephemeral and scoped to session plus agent (commander stable across turns, fresh per sub-agent run), deduped by content hash, capped per session with LRU eviction, spilled over 1MiB to the runtime tool-refs dir at 0600 and swept at startup. display_file payloads are local-only: no preview or fetch on a cloud backend, and previews left in history are redacted before a Gemini turn. Slash commands and other non-model callers still get raw results; small results and errors pass through unchanged. Code-as-action stays out.
+
 ### Fixed (task 502)
 - Desktop routing visibility: the health-ladder fallback note (LocalOllama unreachable, fell back to LanOllama) now rides failure and timeout sub-agent reports too, not just success — a desktop-down 5 AM run no longer reads as a routing mystery. Endpoint assignment extracted from main.rs into assign_ollama_endpoints; positional fill now skips entries already assigned by name, so with only one name match the other slot gets the leftover entry (or stays on env fallback) instead of silently duplicating the matched entry. Tests cover name match in both config orders and one-name-match cases.
 

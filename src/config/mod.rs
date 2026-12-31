@@ -12,6 +12,7 @@ pub mod reasoning;
 pub mod shell;
 pub mod socket;
 pub mod ssh;
+pub mod tool_refs; // task 503: [tool_refs] reference-based tool results
 
 use log::{debug, warn};
 
