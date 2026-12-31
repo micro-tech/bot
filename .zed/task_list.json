@@ -12521,19 +12521,55 @@
                 {"id": "502.4", "status": "pending", "title": "Live drill (Johns step): merge install R630, check startup spawn_subagent backends line local is desktop, next desktop-down run report names the fallback"}
           ]
     }
-,{
-          "id": 503,
-          "title": "Reference-based tool results phase A1 handle table envelope fetch_ref",
-          "description": "John approved 2026-12-30 harness lab plus reference context spec recommendations; phase A1 only. Oversized opted-in tool results on model loops become refs with bounded preview instead of whole payloads in context.",
-          "status": "in_progress", "dependencies": [], "priority": "high",
-          "details": "src/tool_refs.rs handle table behind tools::execute, thread-local ToolContext set by commander Ollama, Gemini cloud, and sub-agent loops; non-model callers get raw results. Inline threshold 4000 chars [tool_refs] config, preview at most about 2000, fetch_ref head tail lines grep bytes all capped, phase-1 opt-in read_log repo_read repo_grep display_file run_shell mess_hall_read, dedupe by sha, per-session caps with LRU eviction, spill over 1MiB to runtime tool-refs 0600 swept at startup, hard cap 16MiB honest truncated_at_store. LocalOnly classification for display_file and local-only contexts: no preview or fetch on cloud, history previews redacted before Gemini turns. Code-as-action explicitly out.",
-          "testStrategy": "cargo test tool_refs, cargo fmt check, clippy all-targets -D warnings, full cargo test, validator.",
-          "subtasks": [
-                {"id": "503.1", "status": "done", "title": "Error checking: expired foreign oversize refs fail model-actionably, LocalOnly redaction on cloud switch, fetch arg errors clear"},
-                {"id": "503.2", "status": "done", "title": "Cargo test coverage: envelope preview bounds, fetch modes caps, dedupe, scoping, classification, passthrough small unopted contextless"},
-                {"id": "503.3", "status": "done", "title": "Documentation: docs/configuration tool_refs section and CHANGELOG task 503"},
-                {"id": "503.4", "status": "pending", "title": "Live drill (Johns step): merge install R630, read regrown error log via Helix, confirm envelope plus grep fetch and token drop"}
-          ]
+    ,{
+      "id": 501,
+      "title": "Quota guard probe threshold too low and cleanup scope misses merged worktree targets (Dec 30 QM)",
+      "description": "Nightly QM 2026-12-30: quota-guard probe passed (256 MiB writable) in both repos, then Helix cargo test compile died mid-link with Disk quota exceeded (os error 122) writing incremental object files. quota-guard cleanup found no stale qm-work targets (>7d), so it reclaimed nothing. Recovery was manual: deleted regenerable target/ dirs of three clean, merged worktrees outside qm-work (bot-speed-batch1 11G #200, bot-speed-batch2 12G #201, bot-context-compressor 5.4G #196/#203), re-probed OK, full Helix test then passed 2502/0/15. bot-repo/target alone is 153G, grok-cli-cache/target 43G, helix-defined-agents/target 54G (unmerged branch, untouched).",
+      "status": "pending",
+      "dependencies": [
+        424
+      ],
+      "priority": "medium",
+      "details": "Ruled out: code failure (check/build warning-free before, full test green after reclaim, same HEAD 4c6f524); qm-work stale targets (cleanup dry-run: none >7d). Gaps: (1) 256 MiB probe threshold is far below what a test-profile link/incremental write needs, so probe passes and build still dies; (2) cleanup only scans ~/workspace/qm-work, missing merged ranger worktrees under ~/workspace/bot-*/target where the bulk sits; (3) live target dirs grow unbounded (153G) with no periodic trim. Suggested starting point: raise/configure probe headroom (multi-GiB), extend cleanup to merged-branch worktree target dirs (verify branch merged into PreRelese and tree clean before listing, dry-run first), and report top target-dir consumers in the QM run. Never delete a live repo target or unmerged branch worktree target without approval. Note task IDs 499/500 are absent from this list (merged work, backfill undecided) - 501 chosen to avoid collision.",
+      "testStrategy": "Unit tests for probe threshold and cleanup candidate selection (merged+clean only, dry-run lists, apply removes only listed). Manual: QM probe fails before build when headroom below threshold; full cargo test green.",
+      "subtasks": [
+        {
+          "id": "501.1",
+          "title": "Raise/configure quota probe headroom above test-link needs",
+          "status": "pending",
+          "dependencies": []
+        },
+        {
+          "id": "501.2",
+          "title": "Extend cleanup candidates to merged, clean worktree target dirs outside qm-work (dry-run first)",
+          "status": "pending",
+          "dependencies": []
+        },
+        {
+          "id": "501.3",
+          "title": "Report top workspace target-dir consumers in QM run",
+          "status": "pending",
+          "dependencies": []
+        },
+        {
+          "id": "501.4",
+          "title": "Error checking: probe fails before build below headroom, cleanup lists merged and clean worktrees only, dry-run removes nothing",
+          "status": "pending",
+          "dependencies": []
+        },
+        {
+          "id": "501.5",
+          "title": "Cargo test coverage: probe threshold and cleanup candidate selection unit tests, full cargo test green",
+          "status": "pending",
+          "dependencies": []
+        },
+        {
+          "id": "501.6",
+          "title": "Documentation: CHANGELOG task 501 and QM runbook probe and cleanup scope",
+          "status": "pending",
+          "dependencies": []
+        }
+      ]
     }
   ]
 }
