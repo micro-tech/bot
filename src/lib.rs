@@ -17,6 +17,7 @@ pub mod context_compressor; // task 490: per-model context limit + compress_at
 pub mod cpu;
 pub mod cron;
 pub mod emotion; // task 446: emotion-bubble pre-process hook
+pub mod eval_lab; // task 505: harness eval lab core (phase B1)
 pub mod exec_log; // durable execution log: append-only JSONL runs/steps/tools/sub-agents + crash-resume scan
 pub mod filing_cabinet; // task 476: Filing Cabinet phase 1 (local + gateway stubs)
 pub mod hooks;

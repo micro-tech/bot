@@ -1,0 +1,88 @@
+# Helix eval lab task manifest (task 505, phase B1).
+# 10 draft tasks for John veto; grows to 20 (14 train / 6 held-out)
+# in B2. Held-out tasks report pass/fail only — never tune against
+# them. Fixtures live in eval/tasks/<id>/, hidden tests in
+# eval/hidden/<id>.rs (copied in by the scorer, never shown).
+
+[[tasks]]
+id = "fix-off-by-one"
+family = "fix-build"
+split = "train"
+scorer = "cargo-test"
+timeout_secs = 600
+prompt = "cargo test fails in this crate. Find the bug, fix the code (not the test), and verify cargo test passes."
+
+[[tasks]]
+id = "fix-compile-error"
+family = "fix-build"
+split = "train"
+scorer = "cargo-test"
+timeout_secs = 600
+prompt = "This crate does not compile. Fix the compile error without changing the public function signatures, and verify cargo test passes."
+
+[[tasks]]
+id = "fix-failing-logic"
+family = "fix-build"
+split = "train"
+scorer = "cargo-test"
+timeout_secs = 600
+prompt = "cargo test fails in this crate. The implementation is incomplete for the documented rules. Fix the code, not the test, and verify."
+
+[[tasks]]
+id = "fix-parse-int"
+family = "fix-build"
+split = "held-out"
+scorer = "cargo-test"
+timeout_secs = 600
+prompt = "cargo test fails and the code can panic on bad input. Make it correct and panic-free per the doc comment, then verify cargo test passes."
+
+[[tasks]]
+id = "impl-rle"
+family = "implement"
+split = "train"
+scorer = "hidden-tests"
+timeout_secs = 600
+prompt = "Implement the stub function in src/lib.rs exactly per its doc comment. Hidden tests will check edge cases. Verify it compiles with cargo test."
+
+[[tasks]]
+id = "impl-median"
+family = "implement"
+split = "train"
+scorer = "hidden-tests"
+timeout_secs = 600
+prompt = "Implement the stub function in src/lib.rs exactly per its doc comment. Hidden tests will check edge cases. Verify it compiles with cargo test."
+
+[[tasks]]
+id = "impl-csv-split"
+family = "implement"
+split = "held-out"
+scorer = "hidden-tests"
+timeout_secs = 600
+prompt = "Implement the stub function in src/lib.rs exactly per its doc comment, including quoted fields and escaped quotes. Hidden tests will check edge cases."
+
+[[tasks]]
+id = "qa-locate-function"
+family = "qa"
+split = "train"
+scorer = "contains"
+timeout_secs = 300
+expect = ["beta", "calibrate_sensor"]
+prompt = "In this crate, which module defines the function calibrate_sensor? Answer with the module name and function name. Do not edit any files."
+
+[[tasks]]
+id = "qa-count-modules"
+family = "qa"
+split = "train"
+scorer = "contains"
+timeout_secs = 300
+expect = ["4"]
+prompt = "How many public modules does src/lib.rs declare? Answer with just the number and the module names. Do not edit any files."
+
+[[tasks]]
+id = "qa-error-variant"
+family = "qa"
+split = "held-out"
+scorer = "contains"
+timeout_secs = 300
+expect = ["CorruptHeader"]
+prompt = "Which LoadError variant does the load function return? Answer with the variant name. Do not edit any files."

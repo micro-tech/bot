@@ -12570,6 +12570,22 @@
           "dependencies": []
         }
       ]
+    },
+    {
+      "id": 505,
+      "title": "Harness eval lab core phase B1: runner scorer report ATIF extra 10 draft tasks",
+      "description": "Phase B1 of the harness-lab spec John approved Dec 30 (A1 reference context task 503 merged first). Fixed Rust task set in eval/ run per local profile through the real worker loop with eval tool allowlist, deterministic scorer, Markdown plus JSON report, ATIF trajectory per run with eval fields in extra. Local-only profiles, no silent fallback, infra vs task failure split, held-out split, manual helix eval CLI only, no nightly routine, no skill optimization loop, never live self-edit.",
+      "status": "in_progress",
+      "dependencies": [],
+      "priority": "medium",
+      "details": "10 draft tasks for John veto (7 train 3 held-out; B2 grows to 20 at 14/6). Profiles desktop and server pin [[backends]] entries by name; non-LAN URLs refused; budget gate function tested ahead of B2 cloud profiles. Shell confined to run root, repo tools to task copy. Tokens not returned by chat_with_tools yet, so report carries wall time and verdicts; token fields land with loop instrumentation.",
+      "testStrategy": "cargo test eval_lab, fmt check, clippy all-targets -D warnings, full cargo test, validator. Drill 505.4 manual desktop and server profile runs, John reviews first report.",
+      "subtasks": [
+        {"id": "505.1", "status": "done", "title": "Error checking: unreachable pinned backend aborts with no fallback, non-local profile refused, budget gate refuses cloud over cap, infra split from task failure"},
+        {"id": "505.2", "status": "done", "title": "Cargo test coverage: manifest validation, local URL gate, budget gate, allowlist excludes mail hall HA spawn dynamic, scorer, report math, ATIF extra, shipped manifest parses"},
+        {"id": "505.3", "status": "done", "title": "Documentation: eval README authoring guide and profile docs, CHANGELOG task 505"},
+        {"id": "505.4", "status": "pending", "title": "Live drill (Johns step): run desktop and server profiles on R630, John reviews first report and vetoes draft tasks"}
+      ]
     }
   ]
 }

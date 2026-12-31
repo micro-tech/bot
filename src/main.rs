@@ -19,6 +19,7 @@ mod context_compressor; // task 490: per-model context limit + compress_at
 mod cpu;
 mod cron;
 mod emotion; // task 446
+mod eval_lab; // task 505: harness eval lab core (phase B1)
 mod exec_log; // durable execution log (append-only JSONL + crash-resume scan)
 mod filing_cabinet; // task 485: web upload/download storage (phase 1 task 476)
 mod hooks;
@@ -92,6 +93,15 @@ async fn main() {
     // action only; nothing exports on the chat/tool hot path.
     if args.get(1).map(|s| s.as_str()) == Some("export-trajectory") {
         run_export_trajectory(args.get(2).map(String::as_str)).await;
+        return;
+    }
+
+    // `helix eval --profile NAME [--repeats N] [--eval-dir DIR]
+    // [--out DIR]` — harness eval lab (task 505, phase B1). Manual
+    // operator action only; no routine, no cloud profiles, no
+    // fallback when the pinned backend is down.
+    if args.get(1).map(|s| s.as_str()) == Some("eval") {
+        run_eval_cli(&args[2..]).await;
         return;
     }
 
@@ -189,6 +199,82 @@ async fn run_export_trajectory(path_arg: Option<&str>) {
         }
         Err(e) => {
             eprintln!("trajectory export task failed: {e}");
+            std::process::exit(1);
+        }
+    }
+}
+
+/// `helix eval` entry point (task 505). Reads config for the pinned
+/// `[[backends]]` entry only; eval fixtures/profiles come from
+/// `eval/` beside the working directory (or `--eval-dir`).
+async fn run_eval_cli(args: &[String]) {
+    let mut profile: Option<String> = None;
+    let mut repeats = crate::eval_lab::DEFAULT_REPEATS;
+    let mut eval_dir = std::path::PathBuf::from("eval");
+    let mut out_dir: Option<std::path::PathBuf> = None;
+    let mut i = 0;
+    while i < args.len() {
+        let next = args.get(i + 1).cloned();
+        match args[i].as_str() {
+            "--profile" => profile = next,
+            "--repeats" => {
+                repeats = next
+                    .as_deref()
+                    .and_then(|v| v.parse().ok())
+                    .filter(|n| *n > 0)
+                    .unwrap_or(crate::eval_lab::DEFAULT_REPEATS)
+            }
+            "--eval-dir" => {
+                if let Some(v) = next {
+                    eval_dir = std::path::PathBuf::from(v);
+                }
+            }
+            "--out" => out_dir = next.map(std::path::PathBuf::from),
+            other => {
+                eprintln!("helix eval: unknown argument '{other}'");
+                std::process::exit(2);
+            }
+        }
+        i += 2;
+    }
+    let Some(profile_name) = profile else {
+        eprintln!("usage: helix eval --profile NAME [--repeats N] [--eval-dir DIR] [--out DIR]");
+        std::process::exit(2);
+    };
+    let config_paths = [
+        "config.toml",
+        "/etc/helix/config.toml",
+        "/usr/local/etc/helix/config.toml",
+    ];
+    let config_str = config_paths
+        .iter()
+        .find_map(|path| fs::read_to_string(path).ok())
+        .unwrap_or_default();
+    let out_dir = out_dir.unwrap_or_else(|| {
+        std::path::PathBuf::from(format!(
+            "eval-runs/{}-{}",
+            crate::utils::now_ms(),
+            profile_name
+        ))
+    });
+    let cfg = crate::eval_lab::EvalRunConfig {
+        eval_dir,
+        out_dir: out_dir.clone(),
+        profile_name,
+        repeats,
+        config_str,
+    };
+    match crate::eval_lab::run_eval(&cfg).await {
+        Ok(report) => {
+            println!(
+                "Eval profile {} done: {} runs, report at {}/report.md",
+                report.profile,
+                report.runs.len(),
+                out_dir.display()
+            );
+        }
+        Err(e) => {
+            eprintln!("helix eval failed: {e}");
             std::process::exit(1);
         }
     }
