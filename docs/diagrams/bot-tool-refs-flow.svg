@@ -1,0 +1,125 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg viewBox="0 0 960 560" xmlns="http://www.w3.org/2000/svg" role="img" aria-labelledby="bot-tool-refs-flow-title bot-tool-refs-flow-desc" id="bot-tool-refs-flow-root">
+        <title id="bot-tool-refs-flow-title">Helix — reference-based tool results</title>
+        <desc id="bot-tool-refs-flow-desc">Data flow of Helix reference-based tool results (src/tool_refs.rs, task 503, PR #206, harness-lab phase A1): each model loop (commander on Ollama or Gemini, sub-agent runs) sets a thread-local ToolContext — session, agent, backend class local or cloud, local-only pin — around tools::execute, and maybe_envelope inspects every result. Only six opted-in payload-heavy tools (read_log, repo_read, repo_grep, display_file, run_shell, mess_hall_read) with a payload over the [tool_refs] inline_chars threshold (default 4000 chars, enabled by default) are enveloped; small results, errors, other tools, and non-model callers with no ToolContext (slash commands, repo explorer, CPU skills) always get the raw result unchanged. An enveloped payload is stored once in a session+agent-scoped handle table under an opaque ref id (never a path) and the model receives a compact [tool-ref] envelope: ref id, byte and line counts, and a bounded head/tail preview. The fetch_ref tool, in both commander and worker core toolsets and never itself enveloped, returns bounded slices — head/tail up to 500 lines, lines ranges, grep with context, bytes up to 8000. Refs are ephemeral: capped at 64 per session and 32 MiB per session with eviction, payloads over 1 MiB spill to the runtime tool-refs directory at 0600, spill files are swept at startup, and refs never survive restart; a sub-agent run gets a fresh session so the commander can never fetch its refs. LocalOnly classification guards finance data: display_file payloads are LocalOnly by default and every ref from a local-only pinned run is LocalOnly; a LocalOnly payload never previews or fetches on a cloud backend, and LocalOnly previews already sitting in history are redacted before a Gemini turn. Code-as-action is explicitly out of scope.</desc>
+        <defs>
+      <style>@import url('https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&amp;family=Geist:wght@400;500;600&amp;family=Geist+Mono:wght@400;500;600&amp;family=Noto+Serif:ital@0;1&amp;family=Noto+Sans+KR:wght@400;500;600&amp;family=Noto+Serif+KR:wght@400&amp;family=Noto+Sans+TC:wght@400;500;600&amp;family=Noto+Serif+TC:wght@400&amp;display=swap');
+      #bot-tool-refs-flow-root { --color-paper:   #f5f5f5;
+      --color-ink:     #2d3142;
+      --color-muted:   #4f5d75;
+      --color-accent:  #bf4520;
+      --font-sans:     'Geist', system-ui, sans-serif;
+      --font-serif:    'Instrument Serif', serif;
+      --font-mono:     'Geist Mono', ui-monospace, monospace; }
+      #bot-tool-refs-flow-root { font-family: var(--font-sans); color: var(--color-ink); }
+      #bot-tool-refs-flow-root .diagram-container { width: 100%; overflow-x: auto; }
+      #bot-tool-refs-flow-root .back { font-family: var(--font-mono);
+      font-size: 0.75rem;
+      letter-spacing: 0.04em;
+      margin-bottom: 1.5rem; }
+      #bot-tool-refs-flow-root .back a { color: var(--color-muted); text-decoration: none; border-bottom: 1px solid rgba(79,93,117,0.35); }
+      #bot-tool-refs-flow-root .back a:hover { color: var(--color-ink); }
+      #bot-tool-refs-flow-root .diagram-container { overflow-x: visible; }</style>
+          <marker id="bot-tool-refs-flow-arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#4f5d75"/></marker>
+          <marker id="bot-tool-refs-flow-arrow-accent" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto"><polygon points="0 0, 8 3, 0 6" fill="#bf4520"/></marker>
+        </defs>
+
+        <rect width="100%" height="100%" fill="#f5f5f5"/>
+
+        <!-- Arrows first (behind boxes) -->
+        <line x1="240" y1="92" x2="300" y2="92" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#bot-tool-refs-flow-arrow)"/>
+        <line x1="540" y1="92" x2="620" y2="92" stroke="#bf4520" stroke-width="1.4" marker-end="url(#bot-tool-refs-flow-arrow-accent)"/>
+        <line x1="750" y1="124" x2="750" y2="200" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#bot-tool-refs-flow-arrow)"/>
+        <line x1="620" y1="232" x2="540" y2="232" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#bot-tool-refs-flow-arrow)"/>
+        <line x1="300" y1="232" x2="240" y2="232" stroke="#4f5d75" stroke-width="1" stroke-dasharray="4,3" marker-end="url(#bot-tool-refs-flow-arrow)"/>
+
+        <!-- Arrow labels -->
+        <rect x="240" y="72" width="60" height="14" rx="2" fill="#f5f5f5"/>
+        <text x="270" y="82" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">RESULT</text>
+
+        <rect x="552" y="72" width="56" height="14" rx="2" fill="#f5f5f5"/>
+        <text x="580" y="82" fill="#bf4520" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">STORE</text>
+
+        <rect x="758" y="152" width="52" height="14" rx="2" fill="#f5f5f5"/>
+        <text x="784" y="162" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">FETCH</text>
+
+        <rect x="552" y="212" width="56" height="14" rx="2" fill="#f5f5f5"/>
+        <text x="580" y="222" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">GUARD</text>
+
+        <rect x="240" y="212" width="60" height="14" rx="2" fill="#f5f5f5"/>
+        <text x="270" y="222" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.06em">SLICES</text>
+
+        <!-- Node: Opted-in tool result -->
+        <rect x="40" y="60" width="200" height="64" rx="6" fill="#f5f5f5"/>
+        <rect x="40" y="60" width="200" height="64" rx="6" fill="#4f5d75" stroke="#5a6580" stroke-width="1" fill-opacity="0.10"/>
+        <rect x="48" y="68" width="40" height="12" rx="2" fill="none" stroke="#5a6580" stroke-width="0.8" stroke-opacity="0.40"/>
+        <text x="68" y="77" fill="#5a6580" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">INPUT</text>
+        <text x="140" y="96" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Tool result</text>
+        <text x="140" y="112" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">6 opt-in tools · model loop</text>
+
+        <!-- Node: maybe_envelope (focal) -->
+        <rect x="300" y="60" width="240" height="64" rx="6" fill="#f5f5f5"/>
+        <rect x="300" y="60" width="240" height="64" rx="6" fill="#bf4520" stroke="#bf4520" stroke-width="1" fill-opacity="0.08"/>
+        <rect x="308" y="68" width="32" height="12" rx="2" fill="none" stroke="#bf4520" stroke-width="0.8" stroke-opacity="0.50"/>
+        <text x="324" y="77" fill="#bf4520" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">CORE</text>
+        <text x="420" y="96" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">maybe_envelope</text>
+        <text x="420" y="112" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">src/tool_refs.rs · over 4k chars</text>
+
+        <!-- Node: Handle table -->
+        <rect x="620" y="60" width="260" height="64" rx="6" fill="#f5f5f5"/>
+        <rect x="620" y="60" width="260" height="64" rx="6" fill="#2d3142" stroke="#4f5d75" stroke-width="1" fill-opacity="0.05"/>
+        <rect x="628" y="68" width="36" height="12" rx="2" fill="none" stroke="#4f5d75" stroke-width="0.8" stroke-opacity="0.50"/>
+        <text x="646" y="77" fill="#4f5d75" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">STORE</text>
+        <text x="750" y="96" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Handle table</text>
+        <text x="750" y="112" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">session-scoped · spill over 1 MiB</text>
+
+        <!-- Node: fetch_ref -->
+        <rect x="620" y="200" width="260" height="64" rx="6" fill="#f5f5f5"/>
+        <rect x="620" y="200" width="260" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="628" y="208" width="32" height="12" rx="2" fill="none" stroke="#2d3142" stroke-width="0.8" stroke-opacity="0.40"/>
+        <text x="644" y="217" fill="#2d3142" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">TOOL</text>
+        <text x="750" y="236" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">fetch_ref</text>
+        <text x="750" y="252" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">head/tail · lines · grep · bytes</text>
+
+        <!-- Node: LocalOnly gate -->
+        <rect x="300" y="200" width="240" height="64" rx="6" fill="#f5f5f5"/>
+        <rect x="300" y="200" width="240" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <rect x="308" y="208" width="36" height="12" rx="2" fill="none" stroke="#2d3142" stroke-width="0.8" stroke-opacity="0.40"/>
+        <text x="326" y="217" fill="#2d3142" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">GATE</text>
+        <text x="420" y="236" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">LocalOnly gate</text>
+        <text x="420" y="252" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">display_file · never cloud</text>
+
+        <!-- Node: Model context -->
+        <rect x="40" y="200" width="200" height="64" rx="6" fill="#f5f5f5"/>
+        <rect x="40" y="200" width="200" height="64" rx="6" fill="#ffffff" stroke="#2d3142" stroke-width="1" stroke-dasharray="4,3"/>
+        <rect x="48" y="208" width="44" height="12" rx="2" fill="none" stroke="#2d3142" stroke-width="0.8" stroke-opacity="0.40"/>
+        <text x="70" y="217" fill="#2d3142" font-size="7" font-family="'Geist Mono', monospace" text-anchor="middle" letter-spacing="0.08em">CONTEXT</text>
+        <text x="140" y="236" fill="#2d3142" font-size="12" font-weight="600" font-family="'Geist', sans-serif" text-anchor="middle">Model context</text>
+        <text x="140" y="252" fill="#4f5d75" font-size="9" font-family="'Geist Mono', monospace" text-anchor="middle">[tool-ref] envelope only</text>
+
+        <!-- Callouts -->
+        <text x="480" y="340" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Instrument Serif', serif" text-anchor="middle">Model loops only — slash commands and other non-model callers always get the raw result; small results pass through unchanged.</text>
+        <text x="480" y="364" fill="#4f5d75" font-size="14" font-style="italic" font-family="'Instrument Serif', serif" text-anchor="middle">Refs are ephemeral (64 per session, swept at startup); LocalOnly previews in history are redacted before a Gemini turn.</text>
+
+        <!-- Legend strip -->
+        <line x1="40" y1="500" x2="920" y2="500" stroke="#2d3142" stroke-width="0.8" stroke-opacity="0.10"/>
+        <text x="40" y="516" fill="#4f5d75" font-size="8" font-family="'Geist Mono', monospace" letter-spacing="0.18em">LEGEND</text>
+
+        <rect x="40" y="528" width="14" height="10" rx="2" fill="#bf4520" stroke="#bf4520" stroke-width="1" fill-opacity="0.08"/>
+        <text x="60" y="536" fill="#4f5d75" font-size="8.5" font-family="'Geist', sans-serif">Focal</text>
+
+        <rect x="120" y="528" width="14" height="10" rx="2" fill="#4f5d75" stroke="#5a6580" stroke-width="1" fill-opacity="0.10"/>
+        <text x="140" y="536" fill="#4f5d75" font-size="8.5" font-family="'Geist', sans-serif">Input</text>
+
+        <rect x="210" y="528" width="14" height="10" rx="2" fill="#ffffff" stroke="#2d3142" stroke-width="1"/>
+        <text x="230" y="536" fill="#4f5d75" font-size="8.5" font-family="'Geist', sans-serif">Backend</text>
+
+        <rect x="310" y="528" width="14" height="10" rx="2" fill="#2d3142" stroke="#4f5d75" stroke-width="1" fill-opacity="0.05"/>
+        <text x="330" y="536" fill="#4f5d75" font-size="8.5" font-family="'Geist', sans-serif">Store</text>
+
+        <line x1="420" y1="533" x2="448" y2="533" stroke="#bf4520" stroke-width="1.4" marker-end="url(#bot-tool-refs-flow-arrow-accent)"/>
+        <text x="456" y="536" fill="#4f5d75" font-size="8.5" font-family="'Geist', sans-serif">Headline flow</text>
+
+        <line x1="580" y1="533" x2="608" y2="533" stroke="#4f5d75" stroke-width="1.2" marker-end="url(#bot-tool-refs-flow-arrow)"/>
+        <text x="616" y="536" fill="#4f5d75" font-size="8.5" font-family="'Geist', sans-serif">Flow</text>
+      </svg>
