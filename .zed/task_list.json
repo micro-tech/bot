@@ -12637,7 +12637,8 @@
         {"id": "506.1", "status": "done", "title": "Error checking: held-out trajectory refused by train-only filter, unreachable Reflector backend aborts no-write, malformed reflection dropped, secret-ish bullet rejected"},
         {"id": "506.2", "status": "done", "title": "Cargo test coverage: real round step recording shape, playbook parse caps counters injection, train-only filter, reflection parsing caps"},
         {"id": "506.3", "status": "done", "title": "Documentation: playbook format and reflect runbook in eval README, CHANGELOG task 506"},
-        {"id": "506.4", "status": "pending", "title": "Live drill (Johns step): fresh desktop repeats 1 baseline with step recording, helix eval reflect on run dir, John reads draft bullets"}
+        {"id": "506.4", "status": "pending", "title": "Live drill (Johns step): fresh desktop repeats 1 baseline with step recording, helix eval reflect on run dir, John reads draft bullets"},
+        {"id": "506.5", "status": "done", "title": "Error checking: Reflector tolerant JSON extraction trailing prose fence leading prose nested braces, malformed still dropped, validation kept"}
       ]
     }
   ]

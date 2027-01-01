@@ -1212,13 +1212,34 @@ pub fn parse_reflections(
     task_id: &str,
     max_bullets: usize,
 ) -> (Vec<ReflectionBullet>, Vec<String>) {
-    let start = raw.find(['[', '{']);
-    let Some(start) = start else {
-        return (Vec::new(), vec![format!("{task_id}: no JSON in reply")]);
-    };
-    let value: Value = match serde_json::from_str(&raw[start..]) {
-        Ok(v) => v,
-        Err(e) => return (Vec::new(), vec![format!("{task_id}: JSON parse: {e}")]),
+    // Tolerant extraction (task 506.5): local models wrap JSON in
+    // leading/trailing prose or code fences. Try each candidate
+    // start; StreamDeserializer reads one complete value (balanced,
+    // string-aware) and ignores whatever follows it.
+    let mut parsed: Option<Value> = None;
+    let mut last_err: Option<serde_json::Error> = None;
+    for (start, _) in raw.match_indices(['[', '{']) {
+        let mut stream = serde_json::Deserializer::from_str(&raw[start..]).into_iter::<Value>();
+        match stream.next() {
+            Some(Ok(v)) => {
+                parsed = Some(v);
+                break;
+            }
+            Some(Err(e)) => last_err = Some(e),
+            None => {}
+        }
+    }
+    let value: Value = match parsed {
+        Some(v) => v,
+        None => {
+            return (
+                Vec::new(),
+                vec![match last_err {
+                    Some(e) => format!("{task_id}: JSON parse: {e}"),
+                    None => format!("{task_id}: no JSON in reply"),
+                }],
+            );
+        }
     };
     let items = value
         .as_array()
@@ -1731,6 +1752,30 @@ mod tests {
         assert_eq!(bullets.len(), 1);
         assert_eq!(dropped.len(), 2);
         let (none, dropped) = parse_reflections("no json here", "t", 2);
+        assert!(none.is_empty() && !dropped.is_empty());
+    }
+
+    #[test]
+    fn reflector_json_tolerant_extraction() {
+        // Task 506.5 live drill: 7/7 dropped trailing characters.
+        let bullet = r#"{"section":"Strategies","text":"Run cargo check before cargo test after an edit.","evidence":"error[E0308] {mismatched}"}"#;
+        for reply in [
+            format!("[{bullet}]\nHope that helps!"),
+            format!("```json\n[{bullet}]\n```\nDone."),
+            format!("Here are the bullets [draft]:\n[{bullet}]"),
+            format!("{{\"bullets\":[{bullet}]}}\ntrailing prose {{not json}}"),
+        ] {
+            let (bullets, dropped) = parse_reflections(&reply, "t", 2);
+            assert_eq!(bullets.len(), 1, "reply: {reply} dropped: {dropped:?}");
+        }
+        // Malformed JSON still dropped, validation still applies.
+        let (none, dropped) = parse_reflections("[{\"section\":}]", "t", 2);
+        assert!(none.is_empty() && !dropped.is_empty());
+        let (none, dropped) = parse_reflections(
+            "[{\"section\":\"Strategies\",\"text\":\"Be careful.\",\"evidence\":\"x\"}] prose",
+            "t",
+            2,
+        );
         assert!(none.is_empty() && !dropped.is_empty());
     }
 

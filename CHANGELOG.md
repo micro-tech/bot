@@ -5,6 +5,9 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
+### Fixed (task 506.5)
+- Reflector live drill dropped 7 of 7 draft bullets with JSON parse trailing characters: the local model emits valid JSON followed by prose or a code fence, and the strict parser rejected the whole reply. parse_reflections now extracts the first complete JSON value via a stream deserializer (balanced, string-aware), trying each candidate start so leading prose works too, and ignores the rest. Concrete/secret-ish validation and bullet caps unchanged; malformed JSON still drops with a reason. Tests cover trailing prose, code fence, leading prose, nested braces in strings, malformed, and validation-after-extraction.
+
 ### Added (task 506)
 - ACE playbook phase C1: eval trajectories now record real per-round steps (tool calls with bounded arguments, paired observations with result bytes, llm_call_count 1 per round, playbook version in extra) via an opt-in round recorder in chat_with_tools, replacing the synthetic two-step trajectory. eval/playbook.md format parser/validator (stable pb IDs, helpful/harmful counters, 60-bullet/6000-char caps), profile playbook field with desktop-noplaybook A/B control, system-message injection. helix eval reflect drafts candidate bullets from train-split trajectories only (held-out never read, enforced and tested) on the pinned local backend, at most 2 per failed task with evidence quotes, concrete/secret-ish validation dropping malformed bullets, abort-no-write on unreachable backend, no silent fallback. Draft only: Curator and held-out gate are phase C2, landing is a PR John merges.
 
