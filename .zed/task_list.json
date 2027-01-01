@@ -12592,5 +12592,21 @@
         {"id": "505.9", "status": "done", "title": "Documentation: eval README bounded generation tightened 4096 to 1024 with 137-144s final-round evidence, profiles.toml comment, CHANGELOG fixed 505.7"}
       ]
     }
+    ,{
+      "id": 506,
+      "title": "ACE playbook phase C1: real trajectory steps, playbook format, Reflector draft",
+      "description": "Phase C1 of ACE playbook spec John approved Dec 31. Real eval ATIF steps, eval/playbook.md parser/validator plus profile injection A/B control, helix eval reflect train-only draft bullets. Curator/gate C2, production C3 separate approval. Shapiro ACE layers context: Rook aspirational top, playbook is learning loop inside, eval-only C1.",
+      "status": "in_progress",
+      "dependencies": [],
+      "priority": "medium",
+      "details": "Reflector pinned local backend abort-no-write, no silent fallback, held-out never read, at most 2 bullets per failed task evidence quote, concrete validation. Drill needs fresh baseline run with step recording then reflect, John reads draft.",
+      "testStrategy": "cargo test eval_lab, fmt check, clippy all-targets -D warnings, full cargo test, validator.",
+      "subtasks": [
+        {"id": "506.1", "status": "done", "title": "Error checking: held-out trajectory refused by train-only filter, unreachable Reflector backend aborts no-write, malformed reflection dropped, secret-ish bullet rejected"},
+        {"id": "506.2", "status": "done", "title": "Cargo test coverage: real round step recording shape, playbook parse caps counters injection, train-only filter, reflection parsing caps"},
+        {"id": "506.3", "status": "done", "title": "Documentation: playbook format and reflect runbook in eval README, CHANGELOG task 506"},
+        {"id": "506.4", "status": "pending", "title": "Live drill (Johns step): fresh desktop repeats 1 baseline with step recording, helix eval reflect on run dir, John reads draft bullets"}
+      ]
+    }
   ]
 }

@@ -15,6 +15,7 @@ max_tool_rounds = 25
 refs_enabled = true
 max_tokens = 1024
 reasoning_effort = "none"
+playbook = "eval/playbook.md"
 
 [[profiles]]
 name = "server"
@@ -23,3 +24,13 @@ max_tool_rounds = 25
 refs_enabled = true
 max_tokens = 1024
 reasoning_effort = "none"
+playbook = "eval/playbook.md"
+
+[[profiles]]
+name = "desktop-noplaybook"
+backend = "desktop magnitude"
+max_tool_rounds = 25
+refs_enabled = true
+max_tokens = 1024
+reasoning_effort = "none"
+playbook = "none"
