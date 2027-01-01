@@ -1032,10 +1032,74 @@ pub(crate) fn tool_arguments_value(arguments: &Value) -> Value {
     }
 }
 
+/// Repair tool-call pairing in a history about to be sent (task 505.7).
+///
+/// OpenAI-compat backends reject (HTTP 400) any assistant `tool_calls`
+/// message whose calls do not each have an immediately following
+/// `tool` result. Orphans arise three ways: the round-cap / repeat
+/// grace round pushes a user stop message after unexecuted calls,
+/// the context compressor summarizes away one side of a pair, and
+/// the sliding history cap drains between call and result. Repair:
+/// insert a synthetic "not executed" result for every call missing
+/// one (contiguous with any real results), and drop `tool` messages
+/// that do not answer the immediately preceding assistant calls.
+/// Well-formed histories pass through unchanged.
+pub(crate) fn repair_tool_call_history(messages: &[Value]) -> Vec<Value> {
+    let mut out: Vec<Value> = Vec::with_capacity(messages.len());
+    let mut i = 0;
+    while i < messages.len() {
+        let m = &messages[i];
+        let role = m.get("role").and_then(|r| r.as_str()).unwrap_or("");
+        if role == "tool" {
+            // Stray result: its call was summarized/drained away, or it
+            // does not follow its assistant message. Drop it — sending
+            // it is a 400 on strict backends and noise to the model.
+            i += 1;
+            continue;
+        }
+        out.push(m.clone());
+        i += 1;
+        if role != "assistant" {
+            continue;
+        }
+        let Some(calls) = m
+            .get("tool_calls")
+            .and_then(|t| t.as_array())
+            .filter(|a| !a.is_empty())
+        else {
+            continue;
+        };
+        let call_ids: Vec<Value> = calls.iter().map(|c| c["id"].clone()).collect();
+        // Consume the contiguous tool-result block, keeping results
+        // that answer these calls (first result per id wins).
+        let mut answered: Vec<Value> = Vec::new();
+        while i < messages.len() && messages[i].get("role").and_then(|r| r.as_str()) == Some("tool")
+        {
+            let id = messages[i]["tool_call_id"].clone();
+            if call_ids.contains(&id) && !answered.contains(&id) {
+                answered.push(id);
+                out.push(messages[i].clone());
+            }
+            i += 1;
+        }
+        for id in &call_ids {
+            if !answered.contains(id) {
+                out.push(json!({
+                    "role": "tool",
+                    "tool_call_id": id,
+                    "content": "Tool call was not executed (tool budget exhausted or history compressed). No result is available."
+                }));
+            }
+        }
+    }
+    out
+}
+
 /// Prepare history for the OpenAI wire: assistant tool_calls get
 /// `type:"function"` and string arguments; null content becomes "".
+/// Tool-call pairing is repaired first (task 505.7).
 pub(crate) fn messages_for_openai(messages: &[Value]) -> Vec<Value> {
-    messages
+    repair_tool_call_history(messages)
         .iter()
         .map(|m| {
             let mut m = m.clone();
@@ -1344,7 +1408,7 @@ pub mod tools {
         match kind {
             BackendKind::Ollama => json!({
                 "model": model,
-                "messages": messages,
+                "messages": repair_tool_call_history(messages),
                 "tools": tools,
                 "stream": stream,
                 "keep_alive": super::OLLAMA_KEEP_ALIVE,
@@ -1648,6 +1712,12 @@ pub mod tools {
                 }
                 if tool_rounds > max_tool_rounds || repeat_count >= 3 {
                     force_final = true;
+                    // Task 505.7: answer the unexecuted calls first — a user
+                    // message directly after tool_calls orphans them and
+                    // strict OpenAI-compat backends reject with HTTP 400.
+                    for tool in tool_calls {
+                        messages.push(json!({"role":"tool","tool_call_id":tool["id"],"content":"Tool call was not executed: tool budget exhausted or repeated calls."}));
+                    }
                     messages.push(json!({"role":"user","content":"Stop calling tools. You have used your tool budget or are repeating calls. Give your final answer now from the tool results above; state plainly anything you could not finish."}));
                     continue;
                 }
@@ -2162,6 +2232,64 @@ mod tests {
         let wire = messages_for_openai(&[out["message"].clone()]);
         assert!(wire[0]["tool_calls"][0]["function"]["arguments"].is_string());
         assert_eq!(wire[0]["tool_calls"][0]["type"], "function");
+    }
+
+    fn assistant_calls(ids: &[&str]) -> Value {
+        json!({"role":"assistant","content":"","tool_calls": ids.iter().map(|id| json!({"id":id,"type":"function","function":{"name":"run_shell","arguments":"{}"}})).collect::<Vec<_>>()})
+    }
+
+    #[test]
+    fn repair_round_cap_orphan_gets_synthetic_result_before_user() {
+        // Task 505.7 live shape: grace round pushed a user stop message
+        // after unexecuted calls; backend answered HTTP 400.
+        let history = vec![
+            json!({"role":"user","content":"fix it"}),
+            assistant_calls(&["call_1"]),
+            json!({"role":"user","content":"Stop calling tools."}),
+        ];
+        let wire = messages_for_openai(&history);
+        assert_eq!(wire.len(), 4);
+        assert_eq!(wire[2]["role"], "tool");
+        assert_eq!(wire[2]["tool_call_id"], "call_1");
+        assert_eq!(wire[3]["role"], "user");
+    }
+
+    #[test]
+    fn repair_partial_multi_call_fills_only_missing() {
+        let history = vec![
+            assistant_calls(&["call_1", "call_2", "call_3"]),
+            json!({"role":"tool","tool_call_id":"call_2","content":"real result"}),
+            json!({"role":"user","content":"next"}),
+        ];
+        let out = repair_tool_call_history(&history);
+        let ids: Vec<&str> = out[1..4]
+            .iter()
+            .map(|m| m["tool_call_id"].as_str().unwrap())
+            .collect();
+        assert_eq!(ids, vec!["call_2", "call_1", "call_3"]);
+        assert_eq!(out[1]["content"], "real result");
+        assert_eq!(out[4]["role"], "user");
+    }
+
+    #[test]
+    fn repair_compressor_drop_stray_result_removed_wellformed_untouched() {
+        // Compressor summarized the assistant call away, result remains:
+        let stray = vec![
+            json!({"role":"system","content":"summary"}),
+            json!({"role":"tool","tool_call_id":"call_9","content":"evidence"}),
+            json!({"role":"user","content":"continue"}),
+        ];
+        let out = repair_tool_call_history(&stray);
+        assert_eq!(out.len(), 2);
+        assert!(out.iter().all(|m| m["role"] != "tool"));
+        // Well-formed history is byte-identical:
+        let good = vec![
+            json!({"role":"user","content":"hi"}),
+            assistant_calls(&["call_1"]),
+            json!({"role":"tool","tool_call_id":"call_1","content":"ok"}),
+            json!({"role":"assistant","content":"done"}),
+        ];
+        assert_eq!(repair_tool_call_history(&good), good);
     }
 
     #[test]

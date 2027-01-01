@@ -164,7 +164,8 @@ fn default_max_tool_rounds() -> usize {
     25
 }
 fn default_max_tokens() -> u32 {
-    4096
+    // 505.7: 4096 still let final rounds run 137-144s at ~34 tok/s.
+    1024
 }
 fn default_reasoning_effort() -> String {
     "none".to_string()
@@ -1125,7 +1126,7 @@ mod tests {
     #[test]
     fn profile_bounds_default_and_validate() {
         let p = parse_profiles("[[profiles]]\nname = \"d\"\nbackend = \"b\"\n").unwrap();
-        assert_eq!(p.profiles[0].max_tokens, 4096);
+        assert_eq!(p.profiles[0].max_tokens, 1024);
         assert_eq!(p.profiles[0].reasoning_effort, "none");
         assert!(
             parse_profiles("[[profiles]]\nname = \"d\"\nbackend = \"b\"\nmax_tokens = 0\n")
@@ -1184,8 +1185,8 @@ mod tests {
             profiles
                 .profiles
                 .iter()
-                .all(|p| p.max_tokens == 4096 && p.reasoning_effort == "none"),
-            "shipped profiles carry 505.6 generation bounds"
+                .all(|p| p.max_tokens == 1024 && p.reasoning_effort == "none"),
+            "shipped profiles carry 505.7 generation bounds"
         );
     }
 }
