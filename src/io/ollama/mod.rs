@@ -2438,7 +2438,9 @@ mod tests {
     }
 
     #[test]
-    fn test_execute_tool_send_email_placeholder() {
+    fn test_execute_tool_send_email_blocked_by_constitution_gate() {
+        // Task 510: unapproved model dispatch of send_email fails
+        // closed at the constitution gate — no SMTP, no outbox.
         let args = json!({
             "to": "test@example.com",
             "subject": "Test",
@@ -2446,8 +2448,8 @@ mod tests {
         });
         let result = tools::execute_tool("send_email", args);
         assert!(
-            result.contains("SMTP") || result.contains("email_outbox") || result.contains("queued"),
-            "Expected SMTP/outbox response, got: {}",
+            result.starts_with("Blocked by constitution gate:"),
+            "Expected constitution block, got: {}",
             result
         );
     }

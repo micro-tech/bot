@@ -442,6 +442,23 @@ pub enum ActionKind {
     DraftProposal,
 }
 
+impl ActionKind {
+    /// Short label for audit logs and blocked-result text (task 510).
+    pub fn label(self) -> &'static str {
+        match self {
+            ActionKind::Merge => "merge",
+            ActionKind::PushMaster => "push-master",
+            ActionKind::RestartLive => "restart-live",
+            ActionKind::SendEmail => "send",
+            ActionKind::SpendMoney => "spend",
+            ActionKind::DeleteFiles => "delete",
+            ActionKind::ReadOnly => "read-only",
+            ActionKind::AssignWork => "assign-work",
+            ActionKind::DraftProposal => "draft-proposal",
+        }
+    }
+}
+
 /// House rules checked in code, not prompt: returns Err(rule) when the
 /// action needs Johns explicit approval or is never allowed autonomously.
 pub fn constitution_check(action: ActionKind, john_approved: bool) -> Result<(), &'static str> {

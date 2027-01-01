@@ -230,7 +230,10 @@ pub fn send_draft(id: &str) -> Result<SupportDraft, String> {
     // tools::execute applies the task-235 injection guard to args and tags
     // the result; a Warn verdict is logged, a Block verdict returns an
     // error string instead of sending.
-    let result = crate::tools::execute(&tools.send, &args);
+    // Task 510: this draft is Approved (John, or his auto_send config
+    // opt-in), so dispatch inside the constitution gate's approval
+    // scope. Direct model send calls never enter this scope.
+    let result = crate::tools::with_john_approval(|| crate::tools::execute(&tools.send, &args));
     // MCP results arrive wrapped in <untrusted-data> tags — strip them
     // before shape-checking, or a tagged transport error would slip
     // through as "sent" (review B3).
@@ -279,6 +282,7 @@ pub fn auto_send_draft(id: &str) -> Result<SupportDraft, String> {
 /// the server-flagged `is_error` marker, or an unknown-tool fallthrough.
 fn send_failed(result: &str) -> bool {
     result.starts_with("Blocked by injection guard:")
+        || result.starts_with("Blocked by constitution gate:")
         || result.starts_with("mcp: ")
         || result.starts_with("MCP tool reported an error:")
         || result.starts_with("Unknown tool '")
