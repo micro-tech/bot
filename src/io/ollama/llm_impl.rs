@@ -43,6 +43,56 @@ pub struct GenerationBounds {
 /// names called; empty on the final-answer round).
 pub type RoundProgress = std::sync::Arc<dyn Fn(usize, u64, &[String]) + Send + Sync>;
 
+/// One recorded tool call (task 506, eval trajectory steps).
+#[derive(Debug, Clone, Default)]
+pub struct RecordedCall {
+    pub id: String,
+    pub name: String,
+    /// Bounded arguments (serialized cap applied by recorder).
+    pub arguments: Value,
+}
+
+/// One recorded tool result (task 506).
+#[derive(Debug, Clone, Default)]
+pub struct RecordedResult {
+    pub id: String,
+    /// Bounded head of the result as fed back to the model.
+    pub content: String,
+    pub bytes: usize,
+}
+
+/// One recorded model round (task 506): real steps for eval ATIF,
+/// replacing the synthetic two-step trajectory. Opt-in only;
+/// commander/sub-agent paths unchanged when no recorder is set.
+#[derive(Debug, Clone, Default)]
+pub struct RecordedRound {
+    pub round: usize,
+    pub wall_ms: u64,
+    pub content: String,
+    pub calls: Vec<RecordedCall>,
+    pub results: Vec<RecordedResult>,
+}
+
+pub type RoundRecorder = std::sync::Arc<std::sync::Mutex<Vec<RecordedRound>>>;
+
+fn bounded_args(args: &Value) -> Value {
+    let s = serde_json::to_string(args).unwrap_or_default();
+    if s.len() <= 1000 {
+        args.clone()
+    } else {
+        json!({"truncated": crate::utils::truncate_str(&s, 1000)})
+    }
+}
+
+fn record_result(recorder: &Option<RoundRecorder>, result: RecordedResult) {
+    if let Some(recorder) = recorder
+        && let Ok(mut rounds) = recorder.lock()
+        && let Some(last) = rounds.last_mut()
+    {
+        last.results.push(result);
+    }
+}
+
 /// Apply bounds to a request body per wire kind. OpenAI-kind gets
 /// `max_tokens` + `reasoning_effort`; Ollama maps the cap to
 /// `options.num_predict` and ignores reasoning effort (no such knob).
@@ -76,6 +126,7 @@ pub struct OllamaLlmImpl {
     retry_policy: RetryPolicy,
     bounds: GenerationBounds,
     round_progress: Option<RoundProgress>,
+    round_recorder: Option<RoundRecorder>,
 }
 
 impl OllamaLlmImpl {
@@ -101,6 +152,7 @@ impl OllamaLlmImpl {
             retry_policy: RetryPolicy::default(),
             bounds: GenerationBounds::default(),
             round_progress: None,
+            round_recorder: None,
         }
     }
 
@@ -127,6 +179,12 @@ impl OllamaLlmImpl {
     /// Report each finished model round (task 505.6 eval progress).
     pub fn with_round_progress(mut self, progress: RoundProgress) -> Self {
         self.round_progress = Some(progress);
+        self
+    }
+
+    /// Record real per-round steps (task 506, eval only).
+    pub fn with_round_recorder(mut self, recorder: RoundRecorder) -> Self {
+        self.round_recorder = Some(recorder);
         self
     }
 }
@@ -375,6 +433,33 @@ impl OllamaLlm for OllamaLlmImpl {
                     &names,
                 );
             }
+            if let Some(recorder) = &self.round_recorder {
+                let calls = msg["tool_calls"]
+                    .as_array()
+                    .map(|calls| {
+                        calls
+                            .iter()
+                            .map(|c| RecordedCall {
+                                id: c["id"].as_str().unwrap_or("").to_string(),
+                                name: c["function"]["name"].as_str().unwrap_or("").to_string(),
+                                arguments: bounded_args(&tool_arguments_value(
+                                    &c["function"]["arguments"],
+                                )),
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                if let Ok(mut rounds) = recorder.lock() {
+                    let round_no = rounds.len() + 1;
+                    rounds.push(RecordedRound {
+                        round: round_no,
+                        wall_ms: round_started.elapsed().as_millis() as u64,
+                        content: msg["content"].as_str().unwrap_or("").to_string(),
+                        calls,
+                        results: Vec::new(),
+                    });
+                }
+            }
             history.push(msg.clone());
 
             if let Some(tool_calls) = msg["tool_calls"].as_array().filter(|a| !a.is_empty()) {
@@ -405,7 +490,18 @@ impl OllamaLlm for OllamaLlmImpl {
                     // message directly after tool_calls orphans them and
                     // strict OpenAI-compat backends reject with HTTP 400.
                     for tool in tool_calls {
-                        history.push(json!({"role":"tool","tool_call_id":tool["id"],"content":"Tool call was not executed: tool budget exhausted or repeated calls."}));
+                        let note =
+                            "Tool call was not executed: tool budget exhausted or repeated calls.";
+                        record_result(
+                            &self.round_recorder,
+                            RecordedResult {
+                                id: tool["id"].as_str().unwrap_or("").to_string(),
+                                content: note.to_string(),
+                                bytes: note.len(),
+                            },
+                        );
+                        history
+                            .push(json!({"role":"tool","tool_call_id":tool["id"],"content":note}));
                     }
                     history.push(json!({"role":"user","content":"Stop calling tools. You have used your tool budget or are repeating calls. Give your final answer now from the tool results above; state plainly anything you could not finish."}));
                     continue;
@@ -440,6 +536,14 @@ impl OllamaLlm for OllamaLlmImpl {
                         _ => run(),
                     };
 
+                    record_result(
+                        &self.round_recorder,
+                        RecordedResult {
+                            id: tool["id"].as_str().unwrap_or("").to_string(),
+                            content: crate::utils::truncate_str(&tool_result, 2000).to_string(),
+                            bytes: tool_result.len(),
+                        },
+                    );
                     history.push(json!({
                         "role": "tool",
                         "tool_call_id": tool["id"],
