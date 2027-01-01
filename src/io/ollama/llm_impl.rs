@@ -7,7 +7,7 @@ use super::llm_trait::OllamaLlm;
 use crate::cpu::interfaces::LlmInterface;
 use crate::io::ollama::{
     BackendKind, apply_auth, build_client, messages_for_openai, normalize_openai_response,
-    tool_arguments_value,
+    repair_tool_call_history, tool_arguments_value,
 };
 use crate::io::retry::{RetryError, RetryPolicy, is_retryable_reqwest_error, is_retryable_status};
 use crate::node_result::NodeResult;
@@ -186,7 +186,7 @@ impl OllamaLlm for OllamaLlmImpl {
                 format!("{}/api/chat", self.base_url),
                 json!({
                     "model": self.model,
-                    "messages": messages,
+                    "messages": repair_tool_call_history(messages),
                     "stream": false,
                     "keep_alive": super::OLLAMA_KEEP_ALIVE
                 }),
@@ -265,7 +265,7 @@ impl OllamaLlm for OllamaLlmImpl {
             let mut request_body = match self.kind {
                 BackendKind::Ollama => json!({
                     "model": self.model,
-                    "messages": history,
+                    "messages": repair_tool_call_history(&history),
                     "tools": if force_final { json!([]) } else { tools_json.clone() },
                     "stream": false,
                     "keep_alive": super::OLLAMA_KEEP_ALIVE
@@ -401,6 +401,12 @@ impl OllamaLlm for OllamaLlmImpl {
                     // Grace round: no tools, demand final answer from
                     // results already gathered instead of hard error.
                     force_final = true;
+                    // Task 505.7: answer the unexecuted calls first — a user
+                    // message directly after tool_calls orphans them and
+                    // strict OpenAI-compat backends reject with HTTP 400.
+                    for tool in tool_calls {
+                        history.push(json!({"role":"tool","tool_call_id":tool["id"],"content":"Tool call was not executed: tool budget exhausted or repeated calls."}));
+                    }
                     history.push(json!({"role":"user","content":"Stop calling tools. You have used your tool budget or are repeating calls. Give your final answer now from the tool results above; state plainly anything you could not finish."}));
                     continue;
                 }

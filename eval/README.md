@@ -38,8 +38,10 @@ John merges; run artifacts stay local.
   Home Assistant, server updates, spawn, browser, or MCP/OKF tools.
 - **Never live self-edit.** The lab reports; Rook proposes; John
   merges. Skill optimization is a later, separately approved phase.
-- **Bounded generation (505.6).** Profiles carry `max_tokens`
-  (default 4096) and `reasoning_effort` (default `none`), sent on
+- **Bounded generation (505.6, tightened 505.7).** Profiles carry
+  `max_tokens` (default 1024; 4096 still let final-answer rounds
+  run 137–144s at ~34 tok/s) and `reasoning_effort` (default
+  `none`), sent on
   every model round; Ollama-kind backends map the cap to
   `options.num_predict`. A timed-out round is never retried, each
   round prints wall time + tool names, and eval never spawns MCP
