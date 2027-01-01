@@ -57,7 +57,8 @@ pub fn log_path(runtime_dir: &Path) -> PathBuf {
 /// returned string "ok" (the old exec-log classification did).
 pub fn outcome_for_result(result: &str) -> &'static str {
     let t = result.trim_start();
-    if t.starts_with("Blocked by injection guard") {
+    if t.starts_with("Blocked by injection guard") || t.starts_with("Blocked by constitution gate")
+    {
         "blocked"
     } else if t.starts_with("Unknown tool") {
         "unknown_tool"

@@ -205,6 +205,17 @@ impl<P: Planner> RuntimeLoop<P> {
                     });
                     // Push the step and continue to next iteration (reflection-driven replan)
                     self.runtime_trace.push(step);
+                    // Task 509: a replan is a step of work and must burn
+                    // step budget. Without record_step, should_stop never
+                    // advances on Replan and a planner that always replans
+                    // (reflection adapter at step 2) livelocks forever.
+                    state.record_step(crate::agents::agent_step::AgentStep::LLMCall(
+                        crate::agents::agent_step::LLMCallSpec {
+                            backend: "planner".into(),
+                            prompt: "replan".into(),
+                            correlation_id: state.step_count as u64,
+                        },
+                    ));
                     continue;
                 }
                 PlannerOutput::ToolCall {
@@ -411,6 +422,33 @@ mod tests {
             first.tool_result.is_none(),
             "rejected call must not execute"
         );
+    }
+
+    /// Planner that replans forever (task 509 livelock shape).
+    struct AlwaysReplanPlanner;
+    #[async_trait]
+    impl Planner for AlwaysReplanPlanner {
+        async fn decide(&self, _state: &AgentState) -> PlannerOutput {
+            PlannerOutput::Replan {
+                new_goal_focus: "same focus".to_string(),
+                reasoning: None,
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn always_replan_planner_burns_step_budget_and_stops() {
+        // GIVEN a planner that only ever replans, 5 max steps:
+        let mut runtime = RuntimeLoop::new(
+            AlwaysReplanPlanner,
+            RuleLayer::new(vec!["system_status".into()]),
+            5,
+        );
+        // WHEN the run executes (pre-509 this never returned):
+        let final_state = runtime.run(AgentState::new()).await;
+        // THEN each replan recorded a step and the budget stopped the run.
+        assert_eq!(final_state.step_count, 5);
+        assert_eq!(runtime.runtime_trace.steps.len(), 5);
     }
 
     #[tokio::test]

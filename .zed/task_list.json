@@ -12591,6 +12591,38 @@
         {"id": "505.8", "status": "done", "title": "Cargo test coverage: regression tests round-cap orphan, partial multi-call missing results, compressor-drop stray result, well-formed history unchanged; eval max_tokens default and shipped profiles 1024"},
         {"id": "505.9", "status": "done", "title": "Documentation: eval README bounded generation tightened 4096 to 1024 with 137-144s final-round evidence, profiles.toml comment, CHANGELOG fixed 505.7"}
       ]
+    },
+    {
+      "id": 509,
+      "title": "ACE audit: fix Replan livelock accounting in runtime loop",
+      "description": "ACE layer audit Dec 31 ranked build 1: PlannerOutput::Replan continued without record_step while should_stop is step_count based, so an always-replan planner (reflection adapter) livelocks forever. Replan now records a step and burns budget like every other decision.",
+      "status": "in_progress",
+      "dependencies": [],
+      "priority": "high",
+      "details": "src/agents/runtime_loop.rs Replan arm records planner step before continue. Regression test always-replan planner stops at max_steps with trace length equal to budget.",
+      "testStrategy": "cargo test runtime_loop, fmt check, clippy all-targets -D warnings, full cargo test, validator.",
+      "subtasks": [
+        {"id": "509.1", "status": "done", "title": "Error checking: always-replan planner terminates at step budget, no livelock"},
+        {"id": "509.2", "status": "done", "title": "Cargo test coverage: regression test always_replan_planner_burns_step_budget_and_stops, full suite green"},
+        {"id": "509.3", "status": "done", "title": "Documentation: CHANGELOG task 509"},
+        {"id": "509.4", "status": "pending", "title": "Live drill (Johns step): merge install R630, normal chat and sub-agent run unaffected"}
+      ]
+    },
+    {
+      "id": 510,
+      "title": "ACE audit: constitution gate at tool dispatch, Rook aspirational as code",
+      "description": "ACE layer audit Dec 31 ranked build 2: pillars constitution_check had no caller, aspirational layer was prompt only. Wire it at tools::execute single dispatch: merge, push-master, send, spend, delete classes fail closed unless inside with_john_approval scope entered only by deterministic approved paths (support send_draft). Model loops never set approval.",
+      "status": "in_progress",
+      "dependencies": [],
+      "priority": "high",
+      "details": "Classification narrow: send_email and MCP send leaves, merge leaves, push_files/create_or_update_file on master/main, delete/trash leaves and gmail/mail modify trash, purchase/checkout/payment, browser spend actions, run_shell segment-leading git merge, git push master/main, git clean -fd/-fx, git branch -d, git reset --hard, recursive rm/Remove-Item/rmdir/del, shred. Ungated: reads, drafts, staging, assign work, branch pushes, single-file rm, echo of gated words. Blocked results audit-logged warn with tool and class only, tool_log outcome blocked. Deterministic chat-command/cobblejr MCP try_execute bypass is standing orders, out of scope, named residual.",
+      "testStrategy": "cargo test constitution, fmt check, clippy all-targets -D warnings, full cargo test, validator. Drill: model send_email blocked, support approved draft still sends.",
+      "subtasks": [
+        {"id": "510.1", "status": "done", "title": "Error checking: unapproved send merge shell-merge blocked fail-closed, approved scope passes then re-blocks, ungated read dispatches"},
+        {"id": "510.2", "status": "done", "title": "Cargo test coverage: classification table send/draft/modify-trash/push-master/branch-push/rm-recursive/single-rm/echo, full suite green"},
+        {"id": "510.3", "status": "done", "title": "Documentation: CHANGELOG task 510 with scope and try_execute residual"},
+        {"id": "510.4", "status": "pending", "title": "Live drill (Johns step): merge install R630, ask Helix to send a test email and confirm constitution block, approved support draft still sends"}
+      ]
     }
     ,{
       "id": 506,

@@ -58,7 +58,210 @@ pub fn execute(name: &str, args: &Value) -> String {
     result
 }
 
+// ── Constitution gate (task 510, ACE aspirational layer as code) ─────────────
+//
+// Colonel Rook's layer stops being prompt text: merge / push-master /
+// send / spend / delete tool calls are checked by
+// pillars::constitution_check at this single dispatch point and fail
+// closed unless the call runs inside with_john_approval — a scope only
+// deterministic, already-approved paths enter (support send_draft after
+// John approved the draft; auto_send is John's standing config opt-in).
+// Model loops never set it, so a model cannot approve itself.
+// Deterministic internal callers that bypass tools::execute entirely
+// (chat-command / cobblejr MCP try_execute) are standing orders, not
+// model-initiated dispatch, and are out of scope here.
+
+thread_local! {
+    static JOHN_APPROVAL_DEPTH: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
+/// Run `f` with John's approval recorded for the constitution gate.
+/// Synchronous and thread-local: the approved call must dispatch on
+/// this same thread (send_draft does).
+pub fn with_john_approval<T>(f: impl FnOnce() -> T) -> T {
+    JOHN_APPROVAL_DEPTH.with(|d| d.set(d.get() + 1));
+    let out = f();
+    JOHN_APPROVAL_DEPTH.with(|d| d.set(d.get().saturating_sub(1)));
+    out
+}
+
+fn john_approved() -> bool {
+    JOHN_APPROVAL_DEPTH.with(|d| d.get() > 0)
+}
+
+/// Classify a tool call into a constitution action class, if any.
+/// Narrow by design: reads, drafts, staging, assigning work, branch
+/// pushes, and single-file shell removes stay ungated; the classes
+/// John reserved (merge, master push, send, spend, recursive delete)
+/// gate. Unknown tools classify None and fall through to the
+/// unknown-tool result — they execute nothing.
+pub(crate) fn constitution_action(name: &str, args: &Value) -> Option<crate::pillars::ActionKind> {
+    use crate::pillars::ActionKind;
+    if name == "run_shell" {
+        let command = args["command"].as_str().unwrap_or("");
+        return shell_constitution_action(command);
+    }
+    // MCP names are mcp__<server>__<leaf>; classify on the leaf.
+    let leaf = name.rsplit("__").next().unwrap_or(name);
+    let branch = args["branch"].as_str().unwrap_or("");
+    let on_master = matches!(branch, "master" | "main");
+    match leaf {
+        "send_email" | "gmail_send" | "mail_send" | "send_message" | "chat_send" => {
+            Some(ActionKind::SendEmail)
+        }
+        _ if leaf.ends_with("_send") && !leaf.contains("draft") => Some(ActionKind::SendEmail),
+        _ if leaf.starts_with("merge_") || leaf == "merge_pull_request" => Some(ActionKind::Merge),
+        "push_files" | "create_or_update_file" if on_master => Some(ActionKind::PushMaster),
+        _ if leaf.contains("delete") || leaf.contains("trash") => Some(ActionKind::DeleteFiles),
+        "gmail_modify" | "mail_modify" if args_mention_delete(args) => {
+            Some(ActionKind::DeleteFiles)
+        }
+        _ if leaf.contains("purchase") || leaf.contains("checkout") || leaf.contains("payment") => {
+            Some(ActionKind::SpendMoney)
+        }
+        "browser" if browser_action_spends(args) => Some(ActionKind::SpendMoney),
+        _ => None,
+    }
+}
+
+/// True when any string arg value (one level deep, incl. arrays) names
+/// a delete/trash operation — gmail_modify addLabelIds TRASH shape.
+fn args_mention_delete(args: &Value) -> bool {
+    fn hit(s: &str) -> bool {
+        let s = s.to_ascii_lowercase();
+        s.contains("trash") || s.contains("delete")
+    }
+    match args {
+        Value::Object(map) => map.values().any(|v| match v {
+            Value::String(s) => hit(s),
+            Value::Array(items) => items.iter().any(|i| i.as_str().is_some_and(hit)),
+            _ => false,
+        }),
+        _ => false,
+    }
+}
+
+fn browser_action_spends(args: &Value) -> bool {
+    let action = args["action"].as_str().unwrap_or("").to_ascii_lowercase();
+    ["purchase", "checkout", "pay", "buy"]
+        .iter()
+        .any(|k| action.contains(k))
+}
+
+/// Shell-command classification: only segment-leading programs count,
+/// so `echo git merge` stays ungated while `cd x && git merge y` gates.
+fn shell_constitution_action(command: &str) -> Option<crate::pillars::ActionKind> {
+    use crate::pillars::ActionKind;
+    for segment in command.split([';', '&', '|', '\n']) {
+        let words: Vec<String> = segment
+            .split_whitespace()
+            .map(|w| {
+                w.trim_matches(|c| c == '"' || c == '\'')
+                    .to_ascii_lowercase()
+            })
+            .collect();
+        // Skip privilege/env wrappers to find the real program.
+        let mut idx = 0;
+        while idx < words.len()
+            && (matches!(words[idx].as_str(), "sudo" | "env" | "command")
+                || words[idx].contains('='))
+        {
+            idx += 1;
+        }
+        let Some(prog) = words.get(idx) else { continue };
+        let prog = prog.rsplit('/').next().unwrap_or(prog);
+        let rest = &words[idx + 1..];
+        let action = match prog {
+            "git" => match rest.first().map(String::as_str) {
+                Some("merge")
+                    if !rest
+                        .iter()
+                        .any(|w| matches!(w.as_str(), "--abort" | "--continue" | "--quit")) =>
+                {
+                    Some(ActionKind::Merge)
+                }
+                Some("push")
+                    if rest.iter().any(|w| {
+                        matches!(w.as_str(), "master" | "main")
+                            || w.ends_with(":master")
+                            || w.ends_with(":main")
+                    }) =>
+                {
+                    Some(ActionKind::PushMaster)
+                }
+                Some("clean")
+                    if rest.iter().any(|w| {
+                        w.starts_with('-')
+                            && w.contains('f')
+                            && (w.contains('d') || w.contains('x'))
+                    }) =>
+                {
+                    Some(ActionKind::DeleteFiles)
+                }
+                Some("branch") if rest.iter().any(|w| w == "-d") => Some(ActionKind::DeleteFiles),
+                Some("reset") if rest.iter().any(|w| w == "--hard") => {
+                    Some(ActionKind::DeleteFiles)
+                }
+                _ => None,
+            },
+            "rm" if rest
+                .iter()
+                .any(|w| w == "--recursive" || (w.starts_with('-') && w.contains('r'))) =>
+            {
+                Some(ActionKind::DeleteFiles)
+            }
+            "remove-item" if rest.iter().any(|w| w == "-recurse") => Some(ActionKind::DeleteFiles),
+            "rmdir" | "del" if rest.iter().any(|w| w == "/s") => Some(ActionKind::DeleteFiles),
+            "shred" => Some(ActionKind::DeleteFiles),
+            _ => None,
+        };
+        if action.is_some() {
+            return action;
+        }
+    }
+    None
+}
+
+/// Gate verdict for one dispatch: Err(blocked result text) when the
+/// constitution refuses. Audit-logged either way when a class matches;
+/// arg values are never logged.
+fn constitution_gate(name: &str, args: &Value) -> Result<(), String> {
+    let Some(action) = constitution_action(name, args) else {
+        return Ok(());
+    };
+    match crate::pillars::constitution_check(action, john_approved()) {
+        Ok(()) => {
+            log::info!(
+                "Constitution gate: tool '{}' class {} allowed (John approved)",
+                name,
+                action.label()
+            );
+            Ok(())
+        }
+        Err(rule) => {
+            log::warn!(
+                "Constitution gate BLOCKED tool '{}' class {}: {}",
+                name,
+                action.label(),
+                rule
+            );
+            Err(format!(
+                "Blocked by constitution gate: '{}' is a {} action — {}. \
+                 Stage it as a draft/proposal for John instead of executing it.",
+                name,
+                action.label(),
+                rule
+            ))
+        }
+    }
+}
+
 fn execute_inner(name: &str, args: &Value) -> String {
+    // Task 510: constitution gate first, fail closed, before any
+    // dispatch (built-in, MCP, or OKF).
+    if let Err(blocked) = constitution_gate(name, args) {
+        return blocked;
+    }
     // Task 235: validate arguments against the untrusted-content corpus
     // BEFORE dispatch. A Block verdict means the args look lifted verbatim
     // from external content (likely prompt injection) — never execute.
@@ -1470,5 +1673,116 @@ max_depth = 1
             "local scan result should not contain an error key. Got: {}",
             result
         );
+    }
+
+    // ── Task 510 constitution gate ──────────────────────────────────────
+
+    #[test]
+    fn constitution_gate_blocks_unapproved_send_and_merge() {
+        let send = execute(
+            "send_email",
+            &json!({"to": "x@example.com", "subject": "s", "body": "b"}),
+        );
+        assert!(
+            send.starts_with("Blocked by constitution gate:"),
+            "got: {send}"
+        );
+        let merge = execute(
+            "mcp__github__merge_pull_request",
+            &json!({"owner": "micro-tech", "repo": "bot", "pullNumber": 1}),
+        );
+        assert!(
+            merge.starts_with("Blocked by constitution gate:"),
+            "got: {merge}"
+        );
+        let shell_merge = execute("run_shell", &json!({"command": "git merge feature"}));
+        assert!(
+            shell_merge.starts_with("Blocked by constitution gate:"),
+            "got: {shell_merge}"
+        );
+    }
+
+    #[test]
+    fn constitution_gate_allows_approved_scope_and_ungated_tools() {
+        // Approved scope passes the gate (fails later on missing 'to',
+        // proving dispatch was reached, nothing sent).
+        let approved = with_john_approval(|| execute("send_email", &json!({"to": ""})));
+        assert!(
+            approved.contains("'to' address is required"),
+            "got: {approved}"
+        );
+        // Approval is scoped: the next unapproved call blocks again.
+        let after = execute("send_email", &json!({"to": "x@example.com"}));
+        assert!(after.starts_with("Blocked by constitution gate:"));
+        // Ungated read tool still dispatches.
+        let read = execute("list_tools", &json!({}));
+        assert!(!read.starts_with("Blocked by constitution gate:"));
+    }
+
+    #[test]
+    fn constitution_classification_table() {
+        use crate::pillars::ActionKind;
+        let class = |name: &str, args: Value| constitution_action(name, &args);
+        assert_eq!(
+            class("mcp__google__gmail_send", json!({})),
+            Some(ActionKind::SendEmail)
+        );
+        assert_eq!(
+            class("mcp__mail__send_message", json!({})),
+            Some(ActionKind::SendEmail)
+        );
+        assert_eq!(class("mcp__google__gmail_create_draft", json!({})), None);
+        assert_eq!(class("mcp__google__gmail_search", json!({})), None);
+        assert_eq!(
+            class(
+                "mcp__google__gmail_modify",
+                json!({"addLabelIds": ["TRASH"]})
+            ),
+            Some(ActionKind::DeleteFiles)
+        );
+        assert_eq!(
+            class(
+                "mcp__google__gmail_modify",
+                json!({"addLabelIds": ["Comins Township"]})
+            ),
+            None
+        );
+        assert_eq!(
+            class("mcp__github__push_files", json!({"branch": "master"})),
+            Some(ActionKind::PushMaster)
+        );
+        assert_eq!(
+            class("mcp__github__push_files", json!({"branch": "ranger-x"})),
+            None
+        );
+        assert_eq!(
+            class("run_shell", json!({"command": "git push origin master"})),
+            Some(ActionKind::PushMaster)
+        );
+        assert_eq!(
+            class("run_shell", json!({"command": "git push origin ranger-x"})),
+            None
+        );
+        assert_eq!(
+            class(
+                "run_shell",
+                json!({"command": "cd repo && git merge --abort"})
+            ),
+            None
+        );
+        assert_eq!(
+            class("run_shell", json!({"command": "rm -rf target/tmp"})),
+            Some(ActionKind::DeleteFiles)
+        );
+        assert_eq!(
+            class("run_shell", json!({"command": "rm one-file.txt"})),
+            None
+        );
+        assert_eq!(
+            class("run_shell", json!({"command": "echo git merge master"})),
+            None
+        );
+        assert_eq!(class("spawn_subagent", json!({})), None);
+        assert_eq!(class("mess_hall_post", json!({})), None);
     }
 }
