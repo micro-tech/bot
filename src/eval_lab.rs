@@ -158,6 +158,10 @@ pub struct Profile {
     /// ignored on Ollama kind. One of none/low/medium/high.
     #[serde(default = "default_reasoning_effort")]
     pub reasoning_effort: String,
+    /// Playbook path (task 506, ACE phase C1) or "none" for the
+    /// A/B control profile. Absent = no playbook injection.
+    #[serde(default)]
+    pub playbook: Option<String>,
 }
 
 fn default_max_tool_rounds() -> usize {
@@ -220,6 +224,151 @@ pub fn parse_profiles(toml_str: &str) -> Result<Profiles, String> {
         }
     }
     Ok(profiles)
+}
+
+// ---- Playbook (task 506, ACE phase C1) ----
+// Eval-only evolving playbook: structured bullets, stable IDs,
+// helpful/harmful counters in HTML comments. Landing a new version
+// is a PR John merges; nothing here writes eval/playbook.md.
+
+pub const PLAYBOOK_MAX_BULLETS: usize = 60;
+pub const PLAYBOOK_MAX_CHARS: usize = 6000;
+pub const PLAYBOOK_MAX_BULLET_CHARS: usize = 240;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlaybookBullet {
+    pub id: String,
+    pub section: String,
+    pub text: String,
+    pub helpful: u32,
+    pub harmful: u32,
+    pub sources: Vec<String>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Playbook {
+    pub version: u32,
+    pub bullets: Vec<PlaybookBullet>,
+}
+
+impl Playbook {
+    /// Text injected as the eval system message; empty when no
+    /// bullets (v0 seed injects nothing).
+    pub fn injection_text(&self) -> String {
+        if self.bullets.is_empty() {
+            return String::new();
+        }
+        let mut out =
+            String::from("Playbook of strategies and pitfalls learned from prior eval runs:\n");
+        for b in &self.bullets {
+            out.push_str(&format!("- [{}] {}\n", b.id, b.text));
+        }
+        out
+    }
+}
+
+/// Parse + validate playbook Markdown. Bullet shape:
+/// `- [pb-001] text <!-- h=4 x=0 src=task-a,task-b -->`
+pub fn parse_playbook(text: &str) -> Result<Playbook, String> {
+    let mut pb = Playbook::default();
+    let mut section = String::new();
+    let mut seen = std::collections::HashSet::new();
+    for line in text.lines() {
+        let line = line.trim();
+        if let Some(rest) = line.strip_prefix("# Helix Playbook v") {
+            pb.version = rest.trim().parse().unwrap_or(0);
+        } else if let Some(rest) = line.strip_prefix("## ") {
+            section = rest.trim().to_string();
+            if !matches!(section.as_str(), "Strategies" | "Pitfalls" | "Tool notes") {
+                return Err(format!("playbook unknown section '{section}'"));
+            }
+        } else if line.starts_with("- [pb-") {
+            let close = line
+                .find(']')
+                .ok_or_else(|| format!("playbook bullet missing ]: {line}"))?;
+            let id = line[3..close].to_string();
+            if !seen.insert(id.clone()) {
+                return Err(format!("playbook duplicate bullet id {id}"));
+            }
+            let rest = line[close + 1..].trim();
+            let (body, meta) = match rest.split_once("<!--") {
+                Some((b, m)) => (b.trim(), m.trim_end_matches("-->").trim()),
+                None => (rest, ""),
+            };
+            if body.is_empty() || body.chars().count() > PLAYBOOK_MAX_BULLET_CHARS {
+                return Err(format!(
+                    "playbook bullet {id} empty or over {PLAYBOOK_MAX_BULLET_CHARS} chars"
+                ));
+            }
+            if section.is_empty() {
+                return Err(format!("playbook bullet {id} outside a section"));
+            }
+            let mut bullet = PlaybookBullet {
+                id,
+                section: section.clone(),
+                text: body.to_string(),
+                helpful: 0,
+                harmful: 0,
+                sources: Vec::new(),
+            };
+            for part in meta.split_whitespace() {
+                if let Some(v) = part.strip_prefix("h=") {
+                    bullet.helpful = v.parse().unwrap_or(0);
+                } else if let Some(v) = part.strip_prefix("x=") {
+                    bullet.harmful = v.parse().unwrap_or(0);
+                } else if let Some(v) = part.strip_prefix("src=") {
+                    bullet.sources = v.split(',').map(str::to_string).collect();
+                }
+            }
+            pb.bullets.push(bullet);
+        }
+    }
+    if pb.bullets.len() > PLAYBOOK_MAX_BULLETS {
+        return Err(format!(
+            "playbook {} bullets over cap {PLAYBOOK_MAX_BULLETS}",
+            pb.bullets.len()
+        ));
+    }
+    if pb.injection_text().chars().count() > PLAYBOOK_MAX_CHARS {
+        return Err(format!(
+            "playbook injection over {PLAYBOOK_MAX_CHARS} chars"
+        ));
+    }
+    Ok(pb)
+}
+
+/// Resolve a profile playbook value against the eval dir.
+/// "none"/absent = no playbook (A/B control).
+pub fn load_profile_playbook(
+    eval_dir: &Path,
+    profile: &Profile,
+) -> Result<Option<Playbook>, String> {
+    let Some(value) = profile.playbook.as_deref() else {
+        return Ok(None);
+    };
+    if value == "none" {
+        return Ok(None);
+    }
+    let candidates = [
+        PathBuf::from(value),
+        eval_dir.join(value),
+        eval_dir.join(
+            Path::new(value)
+                .file_name()
+                .unwrap_or_else(|| std::ffi::OsStr::new(value)),
+        ),
+    ];
+    for cand in &candidates {
+        if let Ok(text) = std::fs::read_to_string(cand) {
+            return parse_playbook(&text).map(Some);
+        }
+    }
+    Err(format!(
+        "eval profile '{}' playbook '{}' not found under {}",
+        profile.name,
+        value,
+        eval_dir.display()
+    ))
 }
 
 /// Manifest invariants: unique ids, both splits present, contains
@@ -572,6 +721,9 @@ pub struct TrajectoryArgs<'a> {
     pub detail: &'a str,
     pub wall_ms: u64,
     pub final_answer: &'a str,
+    /// Real recorded rounds (task 506); empty = synthetic fallback.
+    pub rounds: &'a [crate::io::ollama::llm_impl::RecordedRound],
+    pub playbook_version: Option<u32>,
 }
 
 /// ATIF trajectory for one eval run, eval fields in `extra`
@@ -586,6 +738,8 @@ pub fn eval_trajectory(args: &TrajectoryArgs<'_>) -> crate::trajectory::AtifTraj
         detail,
         wall_ms,
         final_answer,
+        rounds,
+        playbook_version,
     } = *args;
     let mut extra = crate::trajectory::Extra::new();
     extra.insert("eval.task_id".to_string(), json!(task.id));
@@ -612,18 +766,62 @@ pub fn eval_trajectory(args: &TrajectoryArgs<'_>) -> crate::trajectory::AtifTraj
             "reasoning_effort": profile.reasoning_effort,
         }),
     );
+    if let Some(v) = playbook_version {
+        extra.insert("eval.playbook_version".to_string(), json!(v));
+    }
     let meta = crate::trajectory::ExportMeta {
         model_name: Some(model.to_string()),
         extra,
         ..crate::trajectory::ExportMeta::default()
     };
-    crate::trajectory::AtifTrajectory::new(
-        &meta,
-        vec![
-            crate::trajectory::AtifStep::user(task.prompt.clone()),
-            crate::trajectory::AtifStep::agent(final_answer.to_string()),
-        ],
-    )
+    // Task 506: real steps when recorded — one agent step per model
+    // round with tool calls + paired observations, llm_call_count 1.
+    let mut steps = vec![crate::trajectory::AtifStep::user(task.prompt.clone())];
+    if rounds.is_empty() {
+        steps.push(crate::trajectory::AtifStep::agent(final_answer.to_string()));
+    } else {
+        for round in rounds {
+            let mut step =
+                crate::trajectory::AtifStep::agent(round.content.clone()).with_llm_call_count(1);
+            step.extra
+                .insert("eval.round".to_string(), json!(round.round));
+            step.extra
+                .insert("eval.round_wall_ms".to_string(), json!(round.wall_ms));
+            for call in &round.calls {
+                step.tool_calls.push(crate::trajectory::ToolCall::new(
+                    if call.id.is_empty() {
+                        format!("round{}-{}", round.round, call.name)
+                    } else {
+                        call.id.clone()
+                    },
+                    call.name.clone(),
+                    call.arguments.clone(),
+                ));
+            }
+            if !round.results.is_empty() {
+                step.observation = Some(crate::trajectory::Observation {
+                    results: round
+                        .results
+                        .iter()
+                        .map(|r| {
+                            let mut obs = crate::trajectory::ObservationResult::text(
+                                if r.id.is_empty() {
+                                    None
+                                } else {
+                                    Some(r.id.clone())
+                                },
+                                r.content.clone(),
+                            );
+                            obs.extra.insert("result_bytes".to_string(), json!(r.bytes));
+                            obs
+                        })
+                        .collect(),
+                });
+            }
+            steps.push(step);
+        }
+    }
+    crate::trajectory::AtifTrajectory::new(&meta, steps)
 }
 
 /// Resolve `path` against the current directory NOW (task 505.4
@@ -714,6 +912,7 @@ pub async fn run_eval(cfg_in: &EvalRunConfig) -> Result<EvalReport, String> {
         .clone();
     // Preflight before the backend is even probed.
     preflight_fixtures(&cfg.eval_dir, &manifest)?;
+    let playbook = load_profile_playbook(&cfg.eval_dir, &profile)?;
     let (backends, _warnings) = crate::io::ollama::parse_backend_configs(&cfg.config_str);
     let backend = backends
         .iter()
@@ -775,7 +974,7 @@ pub async fn run_eval(cfg_in: &EvalRunConfig) -> Result<EvalReport, String> {
                 profile.name, task.id, repeat, cfg.repeats
             );
             let _ = std::io::stdout().flush();
-            let record = run_one(cfg, task, &profile, &backend, repeat).await;
+            let record = run_one(cfg, task, &profile, &backend, repeat, playbook.as_ref()).await;
             // run_one chdirs into the task copy; restore between
             // runs so nothing relative can drift (paths are already
             // absolute — this is belt and braces).
@@ -820,6 +1019,7 @@ async fn run_one(
     profile: &Profile,
     backend: &crate::io::ollama::BackendConfig,
     repeat: usize,
+    playbook: Option<&Playbook>,
 ) -> RunRecord {
     let started = Instant::now();
     let base = RunRecord {
@@ -871,8 +1071,18 @@ async fn run_one(
         }
         let _ = std::io::stdout().flush();
     }));
+    let recorder: crate::io::ollama::llm_impl::RoundRecorder =
+        std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    let client = client.with_round_recorder(recorder.clone());
     use crate::io::ollama::llm_trait::OllamaLlm;
-    let messages = vec![json!({"role": "user", "content": prompt})];
+    let mut messages = Vec::new();
+    if let Some(pb) = playbook {
+        let injection = pb.injection_text();
+        if !injection.is_empty() {
+            messages.push(json!({"role": "system", "content": injection}));
+        }
+    }
+    messages.push(json!({"role": "user", "content": prompt}));
     let outcome = tokio::time::timeout(
         Duration::from_secs(task.timeout_secs),
         client.chat_with_tools(&messages, eval_tool_definitions()),
@@ -895,6 +1105,7 @@ async fn run_one(
         }
     };
     let wall_ms = started.elapsed().as_millis() as u64;
+    let recorded = recorder.lock().map(|r| r.clone()).unwrap_or_default();
     let traj = eval_trajectory(&TrajectoryArgs {
         task,
         profile,
@@ -904,6 +1115,8 @@ async fn run_one(
         detail: &detail,
         wall_ms,
         final_answer: &final_answer,
+        rounds: &recorded,
+        playbook_version: playbook.map(|p| p.version),
     });
     let traj_name = format!("{}-r{}-trajectory.json", task.id, repeat);
     let traj_path = cfg.out_dir.join(&traj_name);
@@ -918,6 +1131,265 @@ async fn run_one(
         trajectory,
         ..base
     }
+}
+
+// ---- Reflector (task 506, ACE phase C1) ----
+// Reads TRAIN-split trajectories from one eval run dir, asks the
+// pinned local profile backend for candidate playbook bullets.
+// Held-out trajectories are never read (filter + test). Output is a
+// draft proposal only; Curator/gate are C2, landing is John's PR.
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct ReflectionBullet {
+    pub task_id: String,
+    pub section: String,
+    pub text: String,
+    pub evidence: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Reflections {
+    pub run_dir: String,
+    pub profile: String,
+    pub bullets: Vec<ReflectionBullet>,
+    pub dropped: Vec<String>,
+}
+
+/// Concrete-bullet validation: imperative, bounded, names a
+/// tool/action/check, carries evidence, no secret-ish text.
+pub fn validate_reflection_bullet(b: &ReflectionBullet) -> Result<(), String> {
+    if !matches!(b.section.as_str(), "Strategies" | "Pitfalls" | "Tool notes") {
+        return Err(format!("unknown section '{}'", b.section));
+    }
+    let text = b.text.trim();
+    if text.is_empty() || text.chars().count() > PLAYBOOK_MAX_BULLET_CHARS {
+        return Err("bullet empty or over length cap".to_string());
+    }
+    if b.evidence.trim().is_empty() {
+        return Err("bullet missing evidence quote".to_string());
+    }
+    let lower = text.to_ascii_lowercase();
+    const ACTIONS: &[&str] = &[
+        "cargo",
+        "run_shell",
+        "repo_read",
+        "repo_grep",
+        "repo_glob",
+        "scan_directory",
+        "fetch_ref",
+        "skill_lookup",
+        "read",
+        "check",
+        "run",
+        "edit",
+        "patch",
+        "test",
+        "verify",
+        "grep",
+        "search",
+        "inspect",
+        "avoid",
+        "never",
+        "before",
+        "after",
+    ];
+    if !ACTIONS.iter().any(|a| lower.contains(a)) {
+        return Err("bullet not concrete: names no tool/action/check".to_string());
+    }
+    const SECRETISH: &[&str] = &[
+        "api_key", "api key", "password", "token=", "bearer ", "secret", "sk-", "ghp_",
+    ];
+    if SECRETISH.iter().any(|s| lower.contains(s)) {
+        return Err("bullet contains secret-ish text".to_string());
+    }
+    Ok(())
+}
+
+/// Parse Reflector model JSON (array, or object with bullets key).
+/// Malformed entries are dropped with a reason, never fatal.
+pub fn parse_reflections(
+    raw: &str,
+    task_id: &str,
+    max_bullets: usize,
+) -> (Vec<ReflectionBullet>, Vec<String>) {
+    let start = raw.find(['[', '{']);
+    let Some(start) = start else {
+        return (Vec::new(), vec![format!("{task_id}: no JSON in reply")]);
+    };
+    let value: Value = match serde_json::from_str(&raw[start..]) {
+        Ok(v) => v,
+        Err(e) => return (Vec::new(), vec![format!("{task_id}: JSON parse: {e}")]),
+    };
+    let items = value
+        .as_array()
+        .cloned()
+        .or_else(|| value["bullets"].as_array().cloned())
+        .unwrap_or_default();
+    let mut bullets = Vec::new();
+    let mut dropped = Vec::new();
+    for item in items {
+        let bullet = ReflectionBullet {
+            task_id: task_id.to_string(),
+            section: item["section"].as_str().unwrap_or("Strategies").to_string(),
+            text: item["text"].as_str().unwrap_or("").to_string(),
+            evidence: item["evidence"].as_str().unwrap_or("").to_string(),
+        };
+        match validate_reflection_bullet(&bullet) {
+            Ok(()) if bullets.len() < max_bullets => bullets.push(bullet),
+            Ok(()) => dropped.push(format!("{task_id}: over bullet cap")),
+            Err(e) => dropped.push(format!("{task_id}: {e}")),
+        }
+    }
+    (bullets, dropped)
+}
+
+/// Train-split trajectory files in a run dir. Held-out files are
+/// refused here — this filter is the enforcement point, tested.
+pub fn train_trajectory_files(run_dir: &Path, manifest: &Manifest) -> Vec<(EvalTask, PathBuf)> {
+    let mut out = Vec::new();
+    for task in manifest.tasks.iter().filter(|t| t.split == Split::Train) {
+        for repeat in 1..=10 {
+            let path = run_dir.join(format!("{}-r{}-trajectory.json", task.id, repeat));
+            if path.is_file() {
+                out.push((task.clone(), path));
+            }
+        }
+    }
+    out
+}
+
+pub struct ReflectConfig {
+    pub eval_dir: PathBuf,
+    pub run_dir: PathBuf,
+    pub profile_name: String,
+    pub config_str: String,
+}
+
+/// Run the Reflector. Pinned local backend unreachable aborts
+/// before anything is written; no silent fallback.
+pub async fn run_reflect(cfg: &ReflectConfig) -> Result<Reflections, String> {
+    crate::mcp_client::disable_for_process();
+    let eval_dir = absolutize(&cfg.eval_dir);
+    let run_dir = absolutize(&cfg.run_dir);
+    let manifest = parse_manifest(
+        &std::fs::read_to_string(eval_dir.join("tasks.toml"))
+            .map_err(|e| format!("cannot read eval/tasks.toml: {e}"))?,
+    )?;
+    let profiles = parse_profiles(
+        &std::fs::read_to_string(eval_dir.join("profiles.toml"))
+            .map_err(|e| format!("cannot read eval/profiles.toml: {e}"))?,
+    )?;
+    let profile = profiles
+        .profiles
+        .iter()
+        .find(|p| p.name == cfg.profile_name)
+        .ok_or_else(|| format!("no eval profile named '{}'", cfg.profile_name))?
+        .clone();
+    let (backends, _) = crate::io::ollama::parse_backend_configs(&cfg.config_str);
+    let backend = backends
+        .iter()
+        .find(|b| b.name == profile.backend)
+        .ok_or_else(|| {
+            format!(
+                "reflect profile '{}' pins backend '{}' not in [[backends]]; refusing to fall back",
+                profile.name, profile.backend
+            )
+        })?
+        .clone();
+    if !is_local_url(&backend.url) {
+        return Err(format!(
+            "reflect backend '{}' is not local ({}); local-only",
+            backend.name, backend.url
+        ));
+    }
+    if !crate::io::ollama::backend_reachable(&backend.url, backend.kind, backend.api_key.as_deref())
+        .await
+    {
+        return Err(format!(
+            "reflect backend '{}' at {} unreachable; aborting, nothing written",
+            backend.name, backend.url
+        ));
+    }
+    let files = train_trajectory_files(&run_dir, &manifest);
+    if files.is_empty() {
+        return Err(format!(
+            "no train-split trajectories in {}; run eval first (held-out is never read)",
+            run_dir.display()
+        ));
+    }
+    let client = crate::io::ollama::llm_impl::OllamaLlmImpl::with_kind(
+        backend.url.clone(),
+        backend.model.clone(),
+        backend.kind,
+        backend.api_key.clone(),
+    )
+    .with_generation_bounds(crate::io::ollama::llm_impl::GenerationBounds {
+        max_tokens: Some(1024),
+        reasoning_effort: Some("none".to_string()),
+    })
+    .with_retry_policy(eval_retry_policy());
+    use crate::io::ollama::llm_trait::OllamaLlm;
+    let mut all = Reflections {
+        run_dir: run_dir.display().to_string(),
+        profile: profile.name.clone(),
+        bullets: Vec::new(),
+        dropped: Vec::new(),
+    };
+    for (task, path) in &files {
+        let traj_text = std::fs::read_to_string(path)
+            .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        let traj: Value = serde_json::from_str(&traj_text)
+            .map_err(|e| format!("trajectory {} parse: {e}", path.display()))?;
+        let verdict = traj["extra"]["eval.scorer"]["verdict"]
+            .as_str()
+            .unwrap_or("unknown");
+        let max_bullets = if verdict == "pass" { 1 } else { 2 };
+        let steps = serde_json::to_string(&traj["steps"]).unwrap_or_default();
+        let prompt = format!(
+            "You are the Reflector for an eval playbook. Task {} verdict {}. \
+             From the trajectory steps below, propose at most {} concrete playbook bullets \
+             (strategies or pitfalls naming a tool/action/check, each <=240 chars) with a short \
+             quoted evidence line from the trajectory. Reply with a JSON array only: \
+             [{{\"section\":\"Strategies|Pitfalls|Tool notes\",\"text\":\"...\",\"evidence\":\"...\"}}]. \
+             No secrets, no personal data.\n\nSteps: {}",
+            task.id,
+            verdict,
+            max_bullets,
+            crate::utils::truncate_str(&steps, 12000)
+        );
+        let reply = client
+            .chat(&[json!({"role": "user", "content": prompt})])
+            .await
+            .map_err(|e| format!("reflect backend call failed, nothing written: {e}"))?;
+        let (bullets, dropped) = parse_reflections(&reply, &task.id, max_bullets);
+        all.bullets.extend(bullets);
+        all.dropped.extend(dropped);
+    }
+    let json_path = run_dir.join("reflections.json");
+    std::fs::write(
+        &json_path,
+        serde_json::to_string_pretty(&all).unwrap_or_default(),
+    )
+    .map_err(|e| format!("cannot write {}: {e}", json_path.display()))?;
+    let mut md = format!(
+        "# Reflections — profile {} run {}\n\nDraft only; Curator/gate are phase C2, landing is a PR John merges.\n\n",
+        all.profile, all.run_dir
+    );
+    for b in &all.bullets {
+        md.push_str(&format!(
+            "- [{}] ({}) {} — evidence: {}\n",
+            b.section, b.task_id, b.text, b.evidence
+        ));
+    }
+    if !all.dropped.is_empty() {
+        md.push_str("\nDropped:\n");
+        for d in &all.dropped {
+            md.push_str(&format!("- {d}\n"));
+        }
+    }
+    std::fs::write(run_dir.join("reflections.md"), md)
+        .map_err(|e| format!("cannot write reflections.md: {e}"))?;
+    Ok(all)
 }
 
 #[cfg(test)]
@@ -1052,6 +1524,7 @@ mod tests {
             refs_enabled: true,
             max_tokens: 4096,
             reasoning_effort: "none".to_string(),
+            playbook: None,
         };
         let traj = eval_trajectory(&TrajectoryArgs {
             task: &t,
@@ -1062,6 +1535,8 @@ mod tests {
             detail: "green",
             wall_ms: 42,
             final_answer: "done",
+            rounds: &[],
+            playbook_version: None,
         });
         assert_eq!(traj.extra["eval.task_id"], json!("a"));
         assert_eq!(traj.extra["eval.split"], json!("held-out"));
@@ -1152,6 +1627,111 @@ mod tests {
     #[test]
     fn eval_retry_policy_is_single_attempt() {
         assert_eq!(eval_retry_policy().max_attempts, 1);
+    }
+
+    #[test]
+    fn trajectory_records_real_round_steps() {
+        let t = task("a", Split::Train, ScorerKind::CargoTest);
+        let p = Profile {
+            name: "desktop".to_string(),
+            backend: "b".to_string(),
+            max_tool_rounds: 25,
+            refs_enabled: true,
+            max_tokens: 1024,
+            reasoning_effort: "none".to_string(),
+            playbook: Some("eval/playbook.md".to_string()),
+        };
+        let rounds = vec![
+            crate::io::ollama::llm_impl::RecordedRound {
+                round: 1,
+                wall_ms: 12,
+                content: String::new(),
+                calls: vec![crate::io::ollama::llm_impl::RecordedCall {
+                    id: "call_1".to_string(),
+                    name: "run_shell".to_string(),
+                    arguments: json!({"command": "cargo test"}),
+                }],
+                results: vec![crate::io::ollama::llm_impl::RecordedResult {
+                    id: "call_1".to_string(),
+                    content: "red".to_string(),
+                    bytes: 3,
+                }],
+            },
+            crate::io::ollama::llm_impl::RecordedRound {
+                round: 2,
+                wall_ms: 9,
+                content: "done".to_string(),
+                calls: Vec::new(),
+                results: Vec::new(),
+            },
+        ];
+        let traj = eval_trajectory(&TrajectoryArgs {
+            task: &t,
+            profile: &p,
+            model: "m",
+            repeat: 1,
+            verdict: Verdict::Fail,
+            detail: "red",
+            wall_ms: 21,
+            final_answer: "done",
+            rounds: &rounds,
+            playbook_version: Some(0),
+        });
+        assert_eq!(traj.steps.len(), 3);
+        assert_eq!(traj.steps[1].tool_calls[0].function_name, "run_shell");
+        assert_eq!(traj.steps[1].llm_call_count, Some(1));
+        assert!(traj.steps[1].observation.is_some());
+        assert_eq!(traj.extra["eval.playbook_version"], json!(0));
+        assert!(traj.validate().is_empty(), "{:?}", traj.validate());
+    }
+
+    #[test]
+    fn playbook_parse_caps_and_injection() {
+        let pb = parse_playbook(
+            "# Helix Playbook v3\n\n## Strategies\n- [pb-001] Run cargo check before cargo test after an edit. <!-- h=4 x=0 src=fix-compile-error -->\n\n## Pitfalls\n- [pb-002] Never rewrite a whole file to fix one function; patch it. <!-- h=1 x=0 src=impl-rle -->\n",
+        )
+        .unwrap();
+        assert_eq!(pb.version, 3);
+        assert_eq!(pb.bullets.len(), 2);
+        assert_eq!(pb.bullets[0].helpful, 4);
+        assert!(pb.injection_text().contains("pb-001"));
+        assert!(parse_playbook("## Bogus\n- [pb-001] Run cargo test. <!-- h=0 x=0 -->\n").is_err());
+        assert!(parse_playbook(
+            "## Strategies\n- [pb-001] Run cargo test. <!-- h=0 x=0 -->\n- [pb-001] Run cargo check. <!-- h=0 x=0 -->\n"
+        )
+        .is_err());
+        let empty = parse_playbook("# Helix Playbook v0\n\n## Strategies\n").unwrap();
+        assert!(empty.injection_text().is_empty());
+    }
+
+    #[test]
+    fn reflector_train_only_and_malformed_dropped() {
+        let dir = std::env::temp_dir().join(format!("helix-reflect-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("train-task-r1-trajectory.json"), "{}").unwrap();
+        std::fs::write(dir.join("held-task-r1-trajectory.json"), "{}").unwrap();
+        let manifest = Manifest {
+            tasks: vec![
+                task("train-task", Split::Train, ScorerKind::CargoTest),
+                task("held-task", Split::HeldOut, ScorerKind::CargoTest),
+            ],
+        };
+        let files = train_trajectory_files(&dir, &manifest);
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].0.id, "train-task");
+        let _ = std::fs::remove_dir_all(&dir);
+
+        let (bullets, dropped) = parse_reflections(
+            r#"[{"section":"Strategies","text":"Run cargo check before cargo test after an edit.","evidence":"error[E0308]"},
+                {"section":"Strategies","text":"Be careful.","evidence":"x"},
+                {"section":"Pitfalls","text":"Check the api_key before run_shell.","evidence":"y"}]"#,
+            "train-task",
+            2,
+        );
+        assert_eq!(bullets.len(), 1);
+        assert_eq!(dropped.len(), 2);
+        let (none, dropped) = parse_reflections("no json here", "t", 2);
+        assert!(none.is_empty() && !dropped.is_empty());
     }
 
     #[test]

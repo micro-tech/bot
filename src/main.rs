@@ -208,6 +208,12 @@ async fn run_export_trajectory(path_arg: Option<&str>) {
 /// `[[backends]]` entry only; eval fixtures/profiles come from
 /// `eval/` beside the working directory (or `--eval-dir`).
 async fn run_eval_cli(args: &[String]) {
+    // `helix eval reflect --run DIR [--profile NAME] [--eval-dir DIR]`
+    // (task 506, ACE phase C1 Reflector draft; train split only).
+    if args.first().map(|s| s.as_str()) == Some("reflect") {
+        run_reflect_cli(&args[1..]).await;
+        return;
+    }
     let mut profile: Option<String> = None;
     let mut repeats = crate::eval_lab::DEFAULT_REPEATS;
     let mut eval_dir = std::path::PathBuf::from("eval");
@@ -282,6 +288,68 @@ async fn run_eval_cli(args: &[String]) {
         }
         Err(e) => {
             eprintln!("helix eval failed: {e}");
+            std::process::exit(1);
+        }
+    }
+}
+
+async fn run_reflect_cli(args: &[String]) {
+    let mut run_dir: Option<std::path::PathBuf> = None;
+    let mut profile = "desktop".to_string();
+    let mut eval_dir = std::path::PathBuf::from("eval");
+    let mut i = 0;
+    while i < args.len() {
+        let next = args.get(i + 1).cloned();
+        match args[i].as_str() {
+            "--run" => run_dir = next.map(std::path::PathBuf::from),
+            "--profile" => {
+                if let Some(v) = next {
+                    profile = v;
+                }
+            }
+            "--eval-dir" => {
+                if let Some(v) = next {
+                    eval_dir = std::path::PathBuf::from(v);
+                }
+            }
+            other => {
+                eprintln!("helix eval reflect: unknown argument '{other}'");
+                std::process::exit(2);
+            }
+        }
+        i += 2;
+    }
+    let Some(run_dir) = run_dir else {
+        eprintln!("usage: helix eval reflect --run DIR [--profile NAME] [--eval-dir DIR]");
+        std::process::exit(2);
+    };
+    crate::mcp_client::disable_for_process();
+    let config_str = [
+        "config.toml",
+        "/etc/helix/config.toml",
+        "/usr/local/etc/helix/config.toml",
+    ]
+    .iter()
+    .find_map(|path| {
+        let abs = crate::eval_lab::absolutize(std::path::Path::new(path));
+        std::fs::read_to_string(abs).ok()
+    })
+    .unwrap_or_default();
+    let cfg = crate::eval_lab::ReflectConfig {
+        eval_dir,
+        run_dir: run_dir.clone(),
+        profile_name: profile,
+        config_str,
+    };
+    match crate::eval_lab::run_reflect(&cfg).await {
+        Ok(r) => println!(
+            "Reflections: {} draft bullets, {} dropped; see {}/reflections.md",
+            r.bullets.len(),
+            r.dropped.len(),
+            run_dir.display()
+        ),
+        Err(e) => {
+            eprintln!("helix eval reflect failed: {e}");
             std::process::exit(1);
         }
     }

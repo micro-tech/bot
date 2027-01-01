@@ -66,3 +66,26 @@ John merges; run artifacts stay local.
 B1 ships 10 draft tasks (7 train / 3 held-out). B2 grows to 20
 (14/6), adds the refs on/off A/B profile pair and baseline-drift
 re-runs.
+
+## Playbook + Reflector (phase C1, task 506)
+
+ACE-style learning loop, eval-only. `eval/playbook.md` holds
+structured bullets (stable `pb-NNN` IDs, helpful/harmful counters
+in HTML comments, cap 60 bullets / 6000 injected chars). Profiles
+set `playbook = "eval/playbook.md"` (injected as system message) or
+`playbook = "none"` (`desktop-noplaybook` A/B control). Trajectories
+record real per-round steps (tool calls + paired observations).
+
+```
+helix eval --profile desktop --repeats 1
+helix eval reflect --run eval-runs/<dir> --profile desktop
+```
+
+Reflector reads **train-split trajectories only** (held-out never
+read, enforced + tested), asks the pinned local backend for at most
+2 concrete bullets per failed task (1 per pass) with evidence
+quotes, validates/drops malformed or secret-ish bullets, and writes
+`reflections.json` + `reflections.md` in the run dir. Draft only:
+Curator delta-merge + held-out gate are phase C2; landing a playbook
+version is a PR John merges. Unreachable pinned backend aborts with
+nothing written — no silent fallback.
