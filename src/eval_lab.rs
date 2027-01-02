@@ -249,6 +249,10 @@ pub struct PlaybookBullet {
 pub struct Playbook {
     pub version: u32,
     pub bullets: Vec<PlaybookBullet>,
+    /// Highest bullet number ever assigned (task 507). Persisted in
+    /// the file header so pruning the highest bullet and merging
+    /// the proposal can never make its ID reusable.
+    pub id_high_water: u32,
 }
 
 impl Playbook {
@@ -267,9 +271,61 @@ impl Playbook {
     }
 }
 
+/// Numeric part of a `pb-NNN` bullet ID; None when malformed.
+pub fn bullet_number(id: &str) -> Option<u32> {
+    id.strip_prefix("pb-")?
+        .parse::<u32>()
+        .ok()
+        .filter(|n| *n > 0)
+}
+
+/// Render a playbook back to the canonical Markdown shape. Existing
+/// bullet text/section/order are preserved (grouped by section in
+/// canonical order); only counters, sources, version, and the ID
+/// high-water header reflect a Curator delta — never a rewrite of
+/// bullet wording (task 507).
+pub fn render_playbook(pb: &Playbook) -> String {
+    let high_water = pb
+        .bullets
+        .iter()
+        .filter_map(|b| bullet_number(&b.id))
+        .max()
+        .unwrap_or(0)
+        .max(pb.id_high_water);
+    let mut out = format!("# Helix Playbook v{}\n", pb.version);
+    out.push_str("<!-- generated deltas only; edit via curator proposals, John merges -->\n");
+    out.push_str(&format!("<!-- id_high_water={high_water} -->\n"));
+    for section in ["Strategies", "Pitfalls", "Tool notes"] {
+        out.push_str(&format!("\n## {section}\n"));
+        for b in pb.bullets.iter().filter(|b| b.section == section) {
+            out.push_str(&format!(
+                "- [{}] {} <!-- h={} x={}",
+                b.id, b.text, b.helpful, b.harmful
+            ));
+            if !b.sources.is_empty() {
+                out.push_str(&format!(" src={}", b.sources.join(",")));
+            }
+            out.push_str(" -->\n");
+        }
+    }
+    out
+}
+
 /// Parse + validate playbook Markdown. Bullet shape:
 /// `- [pb-001] text <!-- h=4 x=0 src=task-a,task-b -->`
 pub fn parse_playbook(text: &str) -> Result<Playbook, String> {
+    parse_playbook_inner(text, true)
+}
+
+/// Lenient parse for the Curator base (task 507): structural rules
+/// still hold, but total/char caps do not reject — an over-cap
+/// current playbook is exactly what prune proposals exist to fix.
+/// Injection and candidate validation keep the strict parse.
+pub fn parse_playbook_lenient(text: &str) -> Result<Playbook, String> {
+    parse_playbook_inner(text, false)
+}
+
+fn parse_playbook_inner(text: &str, enforce_caps: bool) -> Result<Playbook, String> {
     let mut pb = Playbook::default();
     let mut section = String::new();
     let mut seen = std::collections::HashSet::new();
@@ -277,6 +333,8 @@ pub fn parse_playbook(text: &str) -> Result<Playbook, String> {
         let line = line.trim();
         if let Some(rest) = line.strip_prefix("# Helix Playbook v") {
             pb.version = rest.trim().parse().unwrap_or(0);
+        } else if let Some(rest) = line.strip_prefix("<!-- id_high_water=") {
+            pb.id_high_water = rest.trim_end_matches("-->").trim().parse().unwrap_or(0);
         } else if let Some(rest) = line.strip_prefix("## ") {
             section = rest.trim().to_string();
             if !matches!(section.as_str(), "Strategies" | "Pitfalls" | "Tool notes") {
@@ -287,6 +345,10 @@ pub fn parse_playbook(text: &str) -> Result<Playbook, String> {
                 .find(']')
                 .ok_or_else(|| format!("playbook bullet missing ]: {line}"))?;
             let id = line[3..close].to_string();
+            let Some(number) = bullet_number(&id) else {
+                return Err(format!("playbook bullet id '{id}' is not pb-NNN"));
+            };
+            pb.id_high_water = pb.id_high_water.max(number);
             if !seen.insert(id.clone()) {
                 return Err(format!("playbook duplicate bullet id {id}"));
             }
@@ -323,18 +385,34 @@ pub fn parse_playbook(text: &str) -> Result<Playbook, String> {
             pb.bullets.push(bullet);
         }
     }
-    if pb.bullets.len() > PLAYBOOK_MAX_BULLETS {
+    if enforce_caps && pb.bullets.len() > PLAYBOOK_MAX_BULLETS {
         return Err(format!(
             "playbook {} bullets over cap {PLAYBOOK_MAX_BULLETS}",
             pb.bullets.len()
         ));
     }
-    if pb.injection_text().chars().count() > PLAYBOOK_MAX_CHARS {
+    if enforce_caps && pb.injection_text().chars().count() > PLAYBOOK_MAX_CHARS {
         return Err(format!(
             "playbook injection over {PLAYBOOK_MAX_CHARS} chars"
         ));
     }
     Ok(pb)
+}
+
+/// Existing file for a profile playbook value, resolved against
+/// the working directory then the eval dir (task 507: the Curator
+/// needs the path, not just the parsed playbook).
+pub fn resolve_playbook_path(eval_dir: &Path, value: &str) -> Option<PathBuf> {
+    let candidates = [
+        PathBuf::from(value),
+        eval_dir.join(value),
+        eval_dir.join(
+            Path::new(value)
+                .file_name()
+                .unwrap_or_else(|| std::ffi::OsStr::new(value)),
+        ),
+    ];
+    candidates.into_iter().find(|cand| cand.is_file())
 }
 
 /// Resolve a profile playbook value against the eval dir.
@@ -349,19 +427,10 @@ pub fn load_profile_playbook(
     if value == "none" {
         return Ok(None);
     }
-    let candidates = [
-        PathBuf::from(value),
-        eval_dir.join(value),
-        eval_dir.join(
-            Path::new(value)
-                .file_name()
-                .unwrap_or_else(|| std::ffi::OsStr::new(value)),
-        ),
-    ];
-    for cand in &candidates {
-        if let Ok(text) = std::fs::read_to_string(cand) {
-            return parse_playbook(&text).map(Some);
-        }
+    if let Some(path) = resolve_playbook_path(eval_dir, value) {
+        let text = std::fs::read_to_string(&path)
+            .map_err(|e| format!("cannot read playbook {}: {e}", path.display()))?;
+        return parse_playbook(&text).map(Some);
     }
     Err(format!(
         "eval profile '{}' playbook '{}' not found under {}",
@@ -514,6 +583,12 @@ pub struct EvalReport {
     pub started_ms: u64,
     pub repeats: usize,
     pub runs: Vec<RunRecord>,
+    /// Playbook version injected for this run (task 507 gate
+    /// evidence: candidate vs current arms must be distinguishable
+    /// in report.json, not only in trajectory extra). Absent in
+    /// pre-507 reports and no-playbook runs.
+    #[serde(default)]
+    pub playbook_version: Option<u32>,
 }
 
 impl EvalReport {
@@ -531,6 +606,25 @@ impl EvalReport {
         }
         let pass = scored.iter().filter(|r| r.verdict == Verdict::Pass).count();
         Some(pass as f64 / scored.len() as f64)
+    }
+
+    /// (pass, scored, infra) counts for one split (task 507 gate
+    /// math needs the denominators, not just the rate).
+    pub fn counts(&self, split: Split) -> (usize, usize, usize) {
+        let mut pass = 0;
+        let mut scored = 0;
+        let mut infra = 0;
+        for r in self.runs.iter().filter(|r| r.split == split) {
+            match r.verdict {
+                Verdict::Pass => {
+                    pass += 1;
+                    scored += 1;
+                }
+                Verdict::Fail => scored += 1,
+                Verdict::Infra => infra += 1,
+            }
+        }
+        (pass, scored, infra)
     }
 
     /// Tasks with mixed scored verdicts across repeats (flaky, §3.5).
@@ -585,6 +679,9 @@ impl EvalReport {
             self.runs.len(),
             infra
         ));
+        if let Some(v) = self.playbook_version {
+            out.push_str(&format!("Playbook v{v} injected.\n\n"));
+        }
         out.push_str(&format!(
             "- Pass rate (all scored): {}\n- Train: {}\n- Held-out: {}\n- Median wall: {} ms\n",
             fmt_rate(self.pass_rate(None)),
@@ -848,9 +945,17 @@ pub fn absolutize(path: &Path) -> PathBuf {
 /// Fail fast before any backend call when a fixture (or hidden
 /// test file) is missing — a missing fixture must never burn a
 /// task timeout or masquerade as 30 infra verdicts.
-fn preflight_fixtures(eval_dir: &Path, manifest: &Manifest) -> Result<(), String> {
+fn preflight_fixtures(
+    eval_dir: &Path,
+    manifest: &Manifest,
+    split_filter: Option<Split>,
+) -> Result<(), String> {
     let mut missing: Vec<String> = Vec::new();
-    for task in &manifest.tasks {
+    for task in manifest
+        .tasks
+        .iter()
+        .filter(|t| split_filter.is_none_or(|s| t.split == s))
+    {
         let fixture = eval_dir.join("tasks").join(&task.id);
         if !fixture.is_dir() {
             missing.push(fixture.display().to_string());
@@ -887,6 +992,19 @@ pub struct EvalRunConfig {
 /// when the profile/backend is missing, non-local, over budget, or
 /// unreachable — no silent fallback to another backend.
 pub async fn run_eval(cfg_in: &EvalRunConfig) -> Result<EvalReport, String> {
+    run_eval_inner(cfg_in, None, None).await
+}
+
+/// Runner with gate plumbing (task 507): `split_filter` restricts
+/// to one split (held-out-only gate arm), `playbook_override`
+/// injects exactly that playbook instead of the profile field so
+/// candidate vs current arms differ only in the playbook — same
+/// profile, same pinned backend, same bounds, no fallback.
+async fn run_eval_inner(
+    cfg_in: &EvalRunConfig,
+    split_filter: Option<Split>,
+    playbook_override: Option<Playbook>,
+) -> Result<EvalReport, String> {
     // Eval never spawns MCP servers (task 505.6).
     crate::mcp_client::disable_for_process();
     // Absolutize before anything can chdir (see `absolutize`).
@@ -911,8 +1029,11 @@ pub async fn run_eval(cfg_in: &EvalRunConfig) -> Result<EvalReport, String> {
         .ok_or_else(|| format!("no eval profile named '{}'", cfg.profile_name))?
         .clone();
     // Preflight before the backend is even probed.
-    preflight_fixtures(&cfg.eval_dir, &manifest)?;
-    let playbook = load_profile_playbook(&cfg.eval_dir, &profile)?;
+    preflight_fixtures(&cfg.eval_dir, &manifest, split_filter)?;
+    let playbook = match playbook_override {
+        Some(pb) => Some(pb),
+        None => load_profile_playbook(&cfg.eval_dir, &profile)?,
+    };
     let (backends, _warnings) = crate::io::ollama::parse_backend_configs(&cfg.config_str);
     let backend = backends
         .iter()
@@ -964,10 +1085,15 @@ pub async fn run_eval(cfg_in: &EvalRunConfig) -> Result<EvalReport, String> {
         started_ms,
         repeats: cfg.repeats,
         runs: Vec::new(),
+        playbook_version: playbook.as_ref().map(|p| p.version),
     };
     let original_cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
 
-    for task in &manifest.tasks {
+    for task in manifest
+        .tasks
+        .iter()
+        .filter(|t| split_filter.is_none_or(|s| t.split == s))
+    {
         for repeat in 1..=cfg.repeats {
             println!(
                 "eval {}/{} repeat {}/{} ...",
@@ -1164,6 +1290,12 @@ pub fn validate_reflection_bullet(b: &ReflectionBullet) -> Result<(), String> {
     let text = b.text.trim();
     if text.is_empty() || text.chars().count() > PLAYBOOK_MAX_BULLET_CHARS {
         return Err("bullet empty or over length cap".to_string());
+    }
+    // Bullet text renders into Markdown with an HTML-comment
+    // metadata tail; comment markers or newlines in the text
+    // would corrupt the round-trip (task 507).
+    if text.contains("<!--") || text.contains("-->") || text.contains('\n') {
+        return Err("bullet contains comment markers or newline".to_string());
     }
     if b.evidence.trim().is_empty() {
         return Err("bullet missing evidence quote".to_string());
@@ -1413,6 +1545,1005 @@ pub async fn run_reflect(cfg: &ReflectConfig) -> Result<Reflections, String> {
     Ok(all)
 }
 
+// ---- Curator + held-out gate (task 507, ACE phase C2) ----
+// Deterministic delta merge of Reflector bullets into a candidate
+// playbook: add / dedupe-increment / counter update / prune
+// proposals. The Curator never rewrites existing bullet wording,
+// never writes eval/playbook.md, and never presents a candidate
+// as mergeable without the held-out gate (or an explicit ungated /
+// identical-injection marking). Landing is a PR John merges.
+
+/// Per-section bullet cap (grow-and-refine); 3 sections x 20 = the
+/// 60-bullet total cap.
+pub const PLAYBOOK_SECTION_CAP: usize = 20;
+/// Normalized token-set Jaccard at or above this is a near-duplicate.
+pub const PLAYBOOK_DEDUPE_THRESHOLD: f64 = 0.60;
+/// Harmful-counter prune threshold: x >= 3 and x > h.
+pub const PLAYBOOK_PRUNE_HARMFUL_MIN: u32 = 3;
+/// Gate runs use at least this many repeats per arm; repeats-1 is
+/// too noisy to gate on (spec D5).
+pub const GATE_MIN_REPEATS: usize = 3;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CounterChange {
+    pub id: String,
+    /// "h" helpful or "x" harmful.
+    pub counter: String,
+    pub before: u32,
+    pub after: u32,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PruneProposal {
+    pub id: String,
+    pub section: String,
+    pub text: String,
+    pub helpful: u32,
+    pub harmful: u32,
+    pub reason: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AddedBullet {
+    pub bullet: PlaybookBullet,
+    pub evidence: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CuratorOutcome {
+    pub candidate: Playbook,
+    pub added: Vec<AddedBullet>,
+    pub deduped: Vec<String>,
+    pub counter_changes: Vec<CounterChange>,
+    pub pruned: Vec<PruneProposal>,
+    pub rejected: Vec<String>,
+    pub notes: Vec<String>,
+}
+
+impl CuratorOutcome {
+    /// Any delta that changes the candidate file (rejections and
+    /// notes alone change nothing).
+    pub fn has_changes(&self) -> bool {
+        !self.added.is_empty() || !self.counter_changes.is_empty() || !self.pruned.is_empty()
+    }
+}
+
+fn normalized_tokens(text: &str) -> std::collections::BTreeSet<String> {
+    text.to_ascii_lowercase()
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|t| !t.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// Deterministic dedupe similarity: Jaccard over normalized token
+/// sets (lowercase, punctuation stripped). No model judgement (D3).
+pub fn bullet_similarity(a: &str, b: &str) -> f64 {
+    let ta = normalized_tokens(a);
+    let tb = normalized_tokens(b);
+    if ta.is_empty() && tb.is_empty() {
+        return 1.0;
+    }
+    let union = ta.union(&tb).count();
+    if union == 0 {
+        return 0.0;
+    }
+    ta.intersection(&tb).count() as f64 / union as f64
+}
+
+fn bump_counter(
+    bullet: &mut PlaybookBullet,
+    counter: &str,
+    reason: String,
+    changes: &mut Vec<CounterChange>,
+) {
+    let (before, after) = if counter == "h" {
+        let before = bullet.helpful;
+        bullet.helpful = bullet.helpful.saturating_add(1);
+        (before, bullet.helpful)
+    } else {
+        let before = bullet.harmful;
+        bullet.harmful = bullet.harmful.saturating_add(1);
+        (before, bullet.harmful)
+    };
+    changes.push(CounterChange {
+        id: bullet.id.clone(),
+        counter: counter.to_string(),
+        before,
+        after,
+        reason,
+    });
+}
+
+/// Index of the weakest bullet (lowest h-x, then oldest = lowest
+/// ID number), optionally restricted to one section.
+fn weakest_bullet(bullets: &[PlaybookBullet], section: Option<&str>) -> Option<usize> {
+    bullets
+        .iter()
+        .enumerate()
+        .filter(|(_, b)| section.is_none_or(|s| b.section == s))
+        .min_by_key(|(_, b)| {
+            (
+                b.helpful as i64 - b.harmful as i64,
+                bullet_number(&b.id).unwrap_or(u32::MAX),
+            )
+        })
+        .map(|(i, _)| i)
+}
+
+fn prune_at(
+    bullets: &mut Vec<PlaybookBullet>,
+    idx: usize,
+    reason: String,
+    pruned: &mut Vec<PruneProposal>,
+) {
+    let b = bullets.remove(idx);
+    pruned.push(PruneProposal {
+        id: b.id,
+        section: b.section,
+        text: b.text,
+        helpful: b.helpful,
+        harmful: b.harmful,
+        reason,
+    });
+}
+
+/// Train-split pass/fail counts for one task in a source report.
+fn train_task_counts(report: Option<&EvalReport>, task_id: &str) -> (usize, usize) {
+    let Some(report) = report else {
+        return (0, 0);
+    };
+    let mut pass = 0;
+    let mut fail = 0;
+    for r in report
+        .runs
+        .iter()
+        .filter(|r| r.split == Split::Train && r.task_id == task_id)
+    {
+        match r.verdict {
+            Verdict::Pass => pass += 1,
+            Verdict::Fail => fail += 1,
+            Verdict::Infra => {}
+        }
+    }
+    (pass, fail)
+}
+
+/// Deterministic Curator delta merge (spec §3.3).
+///
+/// Order: (1) outcome counters on pre-existing bullets from the
+/// source run's TRAIN split only — held-out outcomes never tune
+/// counters; attribution is coarse whole-playbook presence, one
+/// increment per bullet per cycle, majority of scored source-family
+/// train runs decides h vs x; (2) reflection bullets validated,
+/// held-out/unknown sources rejected, near-duplicates merged into
+/// the existing bullet (source merged, counter by source-task
+/// verdict), the rest added with fresh never-reused IDs;
+/// (3) prune proposals: harmful threshold, then section overflow,
+/// then total/char cap overflow, weakest (h-x, oldest) first.
+/// Pruning is proposed in the delta and reflected in the candidate
+/// file only — nothing here touches eval/playbook.md.
+pub fn curate_playbook(
+    current: &Playbook,
+    reflections: &[ReflectionBullet],
+    manifest: Option<&Manifest>,
+    source_report: Option<&EvalReport>,
+) -> CuratorOutcome {
+    let mut out = CuratorOutcome {
+        candidate: current.clone(),
+        ..CuratorOutcome::default()
+    };
+    let pre_existing: std::collections::HashSet<String> =
+        current.bullets.iter().map(|b| b.id.clone()).collect();
+
+    // (1) Outcome counters.
+    match (manifest, source_report) {
+        (Some(manifest), Some(report))
+            if report.playbook_version.is_none_or(|v| v == current.version) =>
+        {
+            if report.playbook_version.is_none() {
+                out.notes.push(
+                    "source report carries no playbook version; counter attribution assumes \
+                     the current playbook was injected for that run"
+                        .to_string(),
+                );
+            }
+            let family_of: BTreeMap<&str, Family> = manifest
+                .tasks
+                .iter()
+                .map(|t| (t.id.as_str(), t.family))
+                .collect();
+            for bullet in out.candidate.bullets.iter_mut() {
+                let families: Vec<Family> = bullet
+                    .sources
+                    .iter()
+                    .filter_map(|s| family_of.get(s.as_str()).copied())
+                    .collect();
+                if families.is_empty() {
+                    continue;
+                }
+                let mut pass = 0usize;
+                let mut fail = 0usize;
+                for r in report
+                    .runs
+                    .iter()
+                    .filter(|r| r.split == Split::Train && families.contains(&r.family))
+                {
+                    match r.verdict {
+                        Verdict::Pass => pass += 1,
+                        Verdict::Fail => fail += 1,
+                        Verdict::Infra => {}
+                    }
+                }
+                if pass > fail {
+                    bump_counter(
+                        bullet,
+                        "h",
+                        format!(
+                            "source-family train runs passed {pass} vs failed {fail} with playbook present (coarse attribution)"
+                        ),
+                        &mut out.counter_changes,
+                    );
+                } else if fail > pass {
+                    bump_counter(
+                        bullet,
+                        "x",
+                        format!(
+                            "source-family train runs failed {fail} vs passed {pass} with playbook present (coarse attribution)"
+                        ),
+                        &mut out.counter_changes,
+                    );
+                }
+            }
+            out.notes.push(
+                "counter attribution is coarse (whole-playbook presence, train split only); \
+                 per-bullet ablation is out of scope, the held-out gate is the real verdict"
+                    .to_string(),
+            );
+        }
+        (Some(_), Some(report)) => {
+            out.notes.push(format!(
+                "outcome counters skipped: source report playbook v{} != current v{}",
+                report.playbook_version.unwrap_or(0),
+                current.version
+            ));
+        }
+        _ => {
+            out.notes.push(
+                "outcome counters skipped: no source run report (or manifest) supplied".to_string(),
+            );
+        }
+    }
+
+    // (2) Add / dedupe reflection bullets.
+    let mut next_number = current
+        .bullets
+        .iter()
+        .filter_map(|b| bullet_number(&b.id))
+        .max()
+        .unwrap_or(0)
+        .max(current.id_high_water);
+    for reflection in reflections {
+        if let Err(e) = validate_reflection_bullet(reflection) {
+            out.rejected
+                .push(format!("{}: {e} ({})", reflection.task_id, reflection.text));
+            continue;
+        }
+        if reflection.task_id.is_empty()
+            || !reflection
+                .task_id
+                .chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        {
+            out.rejected.push(format!(
+                "source task id '{}' is not path-safe; bullet rejected",
+                reflection.task_id
+            ));
+            continue;
+        }
+        if let Some(manifest) = manifest {
+            match manifest.tasks.iter().find(|t| t.id == reflection.task_id) {
+                Some(t) if t.split == Split::Train => {}
+                Some(_) => {
+                    out.rejected.push(format!(
+                        "{}: held-out source; held-out trajectories never feed the playbook",
+                        reflection.task_id
+                    ));
+                    continue;
+                }
+                None => {
+                    out.rejected.push(format!(
+                        "{}: unknown source task; bullet rejected",
+                        reflection.task_id
+                    ));
+                    continue;
+                }
+            }
+        }
+        let best = out
+            .candidate
+            .bullets
+            .iter()
+            .enumerate()
+            .map(|(i, b)| (i, bullet_similarity(&b.text, &reflection.text)))
+            .filter(|(_, sim)| *sim >= PLAYBOOK_DEDUPE_THRESHOLD)
+            .max_by(|a, b| a.1.partial_cmp(&b.1).unwrap_or(std::cmp::Ordering::Equal));
+        if let Some((idx, sim)) = best {
+            let bullet = &mut out.candidate.bullets[idx];
+            if !bullet.sources.contains(&reflection.task_id) {
+                bullet.sources.push(reflection.task_id.clone());
+            }
+            out.deduped.push(format!(
+                "{} bullet merged into {} (similarity {:.2}): {}",
+                reflection.task_id, bullet.id, sim, reflection.text
+            ));
+            if pre_existing.contains(&bullet.id) {
+                let (pass, fail) = train_task_counts(source_report, &reflection.task_id);
+                if fail > pass {
+                    bump_counter(
+                        bullet,
+                        "x",
+                        format!(
+                            "near-duplicate rediscovered from {} which failed {fail} vs passed {pass} with the bullet present",
+                            reflection.task_id
+                        ),
+                        &mut out.counter_changes,
+                    );
+                } else {
+                    bump_counter(
+                        bullet,
+                        "h",
+                        format!(
+                            "near-duplicate rediscovered from {} (independent evidence)",
+                            reflection.task_id
+                        ),
+                        &mut out.counter_changes,
+                    );
+                }
+            }
+            continue;
+        }
+        let section_count = out
+            .candidate
+            .bullets
+            .iter()
+            .filter(|b| b.section == reflection.section)
+            .count();
+        if section_count >= PLAYBOOK_SECTION_CAP {
+            out.rejected.push(format!(
+                "{}: section '{}' at cap {PLAYBOOK_SECTION_CAP}; new bullet not added ({})",
+                reflection.task_id, reflection.section, reflection.text
+            ));
+            continue;
+        }
+        next_number += 1;
+        let bullet = PlaybookBullet {
+            id: format!("pb-{next_number:03}"),
+            section: reflection.section.clone(),
+            text: reflection.text.trim().to_string(),
+            helpful: 0,
+            harmful: 0,
+            sources: vec![reflection.task_id.clone()],
+        };
+        out.candidate.bullets.push(bullet.clone());
+        out.added.push(AddedBullet {
+            bullet,
+            evidence: reflection.evidence.clone(),
+        });
+    }
+    out.candidate.id_high_water = next_number.max(current.id_high_water);
+
+    // (3) Prune proposals, never silent: every removal is listed
+    // in the delta with its reason.
+    let harmful_ids: Vec<String> = out
+        .candidate
+        .bullets
+        .iter()
+        .filter(|b| b.harmful >= PLAYBOOK_PRUNE_HARMFUL_MIN && b.harmful > b.helpful)
+        .map(|b| b.id.clone())
+        .collect();
+    for id in harmful_ids {
+        if let Some(idx) = out.candidate.bullets.iter().position(|b| b.id == id) {
+            let b = &out.candidate.bullets[idx];
+            let reason = format!(
+                "harmful counter x={} >= {PLAYBOOK_PRUNE_HARMFUL_MIN} and x > h={}",
+                b.harmful, b.helpful
+            );
+            prune_at(&mut out.candidate.bullets, idx, reason, &mut out.pruned);
+        }
+    }
+    for section in ["Strategies", "Pitfalls", "Tool notes"] {
+        while out
+            .candidate
+            .bullets
+            .iter()
+            .filter(|b| b.section == section)
+            .count()
+            > PLAYBOOK_SECTION_CAP
+        {
+            let Some(idx) = weakest_bullet(&out.candidate.bullets, Some(section)) else {
+                break;
+            };
+            prune_at(
+                &mut out.candidate.bullets,
+                idx,
+                format!(
+                    "section '{section}' over cap {PLAYBOOK_SECTION_CAP}; weakest (h-x, oldest) first"
+                ),
+                &mut out.pruned,
+            );
+        }
+    }
+    while out.candidate.bullets.len() > PLAYBOOK_MAX_BULLETS
+        || out.candidate.injection_text().chars().count() > PLAYBOOK_MAX_CHARS
+    {
+        let Some(idx) = weakest_bullet(&out.candidate.bullets, None) else {
+            break;
+        };
+        prune_at(
+            &mut out.candidate.bullets,
+            idx,
+            format!(
+                "playbook over cap ({PLAYBOOK_MAX_BULLETS} bullets / {PLAYBOOK_MAX_CHARS} injected chars); weakest (h-x, oldest) first"
+            ),
+            &mut out.pruned,
+        );
+    }
+    // A pruned just-added bullet is not an addition anymore.
+    let pruned_ids: std::collections::HashSet<&str> =
+        out.pruned.iter().map(|p| p.id.as_str()).collect();
+    out.added
+        .retain(|a| !pruned_ids.contains(a.bullet.id.as_str()));
+
+    if out.has_changes() {
+        out.candidate.version = current.version + 1;
+    }
+    out
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum GateStatus {
+    /// Held-out pass rate did not drop; mergeable subject to
+    /// John's PR approval.
+    Accepted,
+    /// Held-out drop, or gate inconclusive/failed. Never presented
+    /// as clean; John may still override by hand.
+    Rejected,
+    /// Operator skipped the gate (--no-gate). Not mergeable.
+    Ungated,
+    /// Injected text identical to current (counter-only delta);
+    /// a gate run would measure noise, not the delta.
+    NotRequired,
+    /// Curator produced no delta; nothing to land.
+    NoChange,
+}
+
+impl GateStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            GateStatus::Accepted => "ACCEPTED",
+            GateStatus::Rejected => "REJECTED",
+            GateStatus::Ungated => "UNGATED",
+            GateStatus::NotRequired => "GATE NOT REQUIRED (identical injection)",
+            GateStatus::NoChange => "NO CHANGE",
+        }
+    }
+    /// Only an accepted gate (or identical injection) may be
+    /// presented as mergeable, and even then only via John's PR.
+    pub fn mergeable(self) -> bool {
+        matches!(self, GateStatus::Accepted | GateStatus::NotRequired)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct GateRate {
+    pub pass: usize,
+    pub scored: usize,
+    pub infra: usize,
+    pub rate: Option<f64>,
+}
+
+fn gate_rate(report: &EvalReport, split: Split) -> GateRate {
+    let (pass, scored, infra) = report.counts(split);
+    GateRate {
+        pass,
+        scored,
+        infra,
+        rate: report.pass_rate(Some(split)),
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct GateVerdict {
+    pub status: GateStatus,
+    pub current_held_out: Option<GateRate>,
+    pub candidate_held_out: Option<GateRate>,
+    pub current_train: Option<GateRate>,
+    pub candidate_train: Option<GateRate>,
+    /// Train up + held-out down: the AGL-SKILL metric-gaming shape.
+    pub gaming_suspected: bool,
+    pub reasons: Vec<String>,
+    pub warnings: Vec<String>,
+}
+
+impl GateVerdict {
+    pub fn not_run(status: GateStatus, reason: String) -> Self {
+        GateVerdict {
+            status,
+            current_held_out: None,
+            candidate_held_out: None,
+            current_train: None,
+            candidate_train: None,
+            gaming_suspected: false,
+            reasons: vec![reason],
+            warnings: Vec::new(),
+        }
+    }
+}
+
+/// Held-out gate verdict math (spec §3.4): candidate held-out pass
+/// rate must not drop vs current, or the proposal is REJECTED.
+/// No scored held-out runs on either arm is inconclusive and also
+/// REJECTED — never clean by default. Train rates (present when
+/// the gate ran the full manifest) feed the gaming flag only;
+/// they never override the held-out verdict.
+pub fn gate_verdict(current: &EvalReport, candidate: &EvalReport) -> GateVerdict {
+    let cur_held = gate_rate(current, Split::HeldOut);
+    let cand_held = gate_rate(candidate, Split::HeldOut);
+    let cur_train = gate_rate(current, Split::Train);
+    let cand_train = gate_rate(candidate, Split::Train);
+    let mut warnings = Vec::new();
+    let held_tasks: std::collections::HashSet<&str> = candidate
+        .runs
+        .iter()
+        .filter(|r| r.split == Split::HeldOut)
+        .map(|r| r.task_id.as_str())
+        .collect();
+    if held_tasks.len() < 6 {
+        warnings.push(format!(
+            "weak gate: {} held-out task(s); grow the task set (B2: 6 held-out) before trusting this gate beyond the eval playbook",
+            held_tasks.len()
+        ));
+    }
+    if cur_held.infra > 0 || cand_held.infra > 0 {
+        warnings.push(format!(
+            "held-out infra runs excluded from rates (current {}, candidate {}); infra is not a quality signal",
+            cur_held.infra, cand_held.infra
+        ));
+    }
+    let train_measured = cur_train.rate.is_some() && cand_train.rate.is_some();
+    if !train_measured {
+        warnings.push(
+            "train rates not measured in this gate; train-up/held-out-down gaming not assessed"
+                .to_string(),
+        );
+    }
+    let (status, reasons, gaming) = match (cur_held.rate, cand_held.rate) {
+        (Some(cur), Some(cand)) if cand < cur => {
+            let gaming =
+                train_measured && cand_train.rate.unwrap_or(0.0) > cur_train.rate.unwrap_or(0.0);
+            let mut reasons = vec![format!(
+                "held-out pass rate dropped {:.0}% -> {:.0}%; proposal REJECTED",
+                cur * 100.0,
+                cand * 100.0
+            )];
+            if gaming {
+                reasons.push(format!(
+                    "METRIC GAMING SUSPECTED: train pass rate rose {:.0}% -> {:.0}% while held-out dropped (AGL-SKILL shape); do not land",
+                    cur_train.rate.unwrap_or(0.0) * 100.0,
+                    cand_train.rate.unwrap_or(0.0) * 100.0
+                ));
+            }
+            (GateStatus::Rejected, reasons, gaming)
+        }
+        (Some(cur), Some(cand)) => (
+            GateStatus::Accepted,
+            vec![format!(
+                "held-out pass rate did not drop ({:.0}% -> {:.0}%)",
+                cur * 100.0,
+                cand * 100.0
+            )],
+            false,
+        ),
+        _ => (
+            GateStatus::Rejected,
+            vec![format!(
+                "gate inconclusive: no scored held-out runs (current scored {}, candidate scored {}); REJECTED, never clean by default",
+                cur_held.scored, cand_held.scored
+            )],
+            false,
+        ),
+    };
+    GateVerdict {
+        status,
+        current_held_out: Some(cur_held),
+        candidate_held_out: Some(cand_held),
+        current_train: train_measured.then_some(cur_train),
+        candidate_train: train_measured.then_some(cand_train),
+        gaming_suspected: gaming,
+        reasons,
+        warnings,
+    }
+}
+
+fn fmt_gate_rate(rate: Option<GateRate>) -> String {
+    match rate {
+        Some(r) => match r.rate {
+            Some(v) => format!(
+                "{:.0}% ({}/{} scored, {} infra)",
+                v * 100.0,
+                r.pass,
+                r.scored,
+                r.infra
+            ),
+            None => format!("n/a (0 scored, {} infra)", r.infra),
+        },
+        None => "not measured".to_string(),
+    }
+}
+
+/// Human-readable delta report: every add / dedupe / counter /
+/// prune / rejection with its reason, plus the gate verdict.
+/// Nothing in a proposal is silent (task 507).
+pub fn render_delta_markdown(
+    current: &Playbook,
+    outcome: &CuratorOutcome,
+    gate: &GateVerdict,
+    run_dir: &Path,
+    gate_dir: Option<&Path>,
+    gate_repeats: usize,
+    gate_train: bool,
+) -> String {
+    let mut out = String::new();
+    out.push_str(&format!(
+        "# Playbook proposal delta — v{} -> v{}\n\n",
+        current.version, outcome.candidate.version
+    ));
+    out.push_str(&format!("Source run: `{}`\n\n", run_dir.display()));
+    out.push_str(&format!("## Gate verdict: {}\n\n", gate.status.as_str()));
+    if gate.gaming_suspected {
+        out.push_str(
+            "**METRIC GAMING SUSPECTED: train improved while held-out dropped. Do not land.**\n\n",
+        );
+    }
+    for reason in &gate.reasons {
+        out.push_str(&format!("- {reason}\n"));
+    }
+    for warning in &gate.warnings {
+        out.push_str(&format!("- warning: {warning}\n"));
+    }
+    if gate.current_held_out.is_some() {
+        out.push_str(&format!(
+            "\nGate arms: same profile/backend, repeats {gate_repeats} per arm, {}.\n\n",
+            if gate_train {
+                "full manifest (train rates feed the gaming flag)"
+            } else {
+                "held-out split only (gaming not assessed)"
+            }
+        ));
+        out.push_str("| Split | Current | Candidate |\n|---|---|---|\n");
+        out.push_str(&format!(
+            "| held-out | {} | {} |\n",
+            fmt_gate_rate(gate.current_held_out),
+            fmt_gate_rate(gate.candidate_held_out)
+        ));
+        out.push_str(&format!(
+            "| train | {} | {} |\n",
+            fmt_gate_rate(gate.current_train),
+            fmt_gate_rate(gate.candidate_train)
+        ));
+        if let Some(dir) = gate_dir {
+            out.push_str(&format!(
+                "\nGate reports: `{}/current/report.md`, `{}/candidate/report.md`\n",
+                dir.display(),
+                dir.display()
+            ));
+        }
+    }
+    out.push_str("\n## Added\n\n");
+    if outcome.added.is_empty() {
+        out.push_str("None.\n");
+    }
+    for a in &outcome.added {
+        out.push_str(&format!(
+            "- [{}] ({}) {} — evidence: {}\n",
+            a.bullet.id, a.bullet.section, a.bullet.text, a.evidence
+        ));
+    }
+    out.push_str("\n## Deduped into existing bullets\n\n");
+    if outcome.deduped.is_empty() {
+        out.push_str("None.\n");
+    }
+    for d in &outcome.deduped {
+        out.push_str(&format!("- {d}\n"));
+    }
+    out.push_str("\n## Counter changes\n\n");
+    if outcome.counter_changes.is_empty() {
+        out.push_str("None.\n");
+    }
+    for c in &outcome.counter_changes {
+        out.push_str(&format!(
+            "- [{}] {} {} -> {}: {}\n",
+            c.id, c.counter, c.before, c.after, c.reason
+        ));
+    }
+    out.push_str("\n## Prune proposals (never silent)\n\n");
+    if outcome.pruned.is_empty() {
+        out.push_str("None.\n");
+    }
+    for p in &outcome.pruned {
+        out.push_str(&format!(
+            "- [{}] ({}) {} (h={} x={}): {}\n",
+            p.id, p.section, p.text, p.helpful, p.harmful, p.reason
+        ));
+    }
+    out.push_str("\n## Rejected reflection bullets\n\n");
+    if outcome.rejected.is_empty() {
+        out.push_str("None.\n");
+    }
+    for r in &outcome.rejected {
+        out.push_str(&format!("- {r}\n"));
+    }
+    if !outcome.notes.is_empty() {
+        out.push_str("\n## Notes\n\n");
+        for n in &outcome.notes {
+            out.push_str(&format!("- {n}\n"));
+        }
+    }
+    out.push_str(
+        "\n## Landing\n\n\
+         This tool never writes `eval/playbook.md`. Landing is a PR John merges: \
+         copy `playbook-proposal.md` over `eval/playbook.md` in that PR. \
+         REJECTED and UNGATED proposals are not presented as clean; \
+         overriding one is John's explicit hand decision, recorded in the PR.\n",
+    );
+    out
+}
+
+pub struct ProposeConfig {
+    pub eval_dir: PathBuf,
+    pub run_dir: PathBuf,
+    pub profile_name: String,
+    pub config_str: String,
+    /// Load run_dir/reflections.json instead of re-running the
+    /// Reflector model call (the draft John already read).
+    pub reuse_reflections: bool,
+    /// Run the held-out gate. False marks the proposal UNGATED /
+    /// not mergeable; it never silently passes.
+    pub gate: bool,
+    pub gate_repeats: usize,
+    /// Gate arms run the full manifest so train rates can feed
+    /// the gaming flag. False = held-out split only (cheaper,
+    /// gaming not assessed, stated in the delta).
+    pub gate_train: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct ProposeOutcome {
+    pub current_version: u32,
+    pub candidate_version: u32,
+    pub added: usize,
+    pub deduped: usize,
+    pub counter_changes: usize,
+    pub pruned: usize,
+    pub rejected: usize,
+    pub gate: GateVerdict,
+    pub proposal_path: PathBuf,
+    pub delta_path: PathBuf,
+}
+
+/// `helix eval playbook propose` core (task 507): Reflector (or
+/// reused draft) -> deterministic Curator delta -> held-out gate
+/// candidate vs current -> proposal + delta files in the run dir.
+/// Writes only inside the run dir; eval/playbook.md is never
+/// touched and no candidate lands without gate + John's PR merge.
+pub async fn run_playbook_propose(cfg: &ProposeConfig) -> Result<ProposeOutcome, String> {
+    crate::mcp_client::disable_for_process();
+    if cfg.gate && cfg.gate_repeats < GATE_MIN_REPEATS {
+        return Err(format!(
+            "gate repeats {} below minimum {GATE_MIN_REPEATS}; repeats-1 is too noisy to gate on (use --no-gate for an ungated draft)",
+            cfg.gate_repeats
+        ));
+    }
+    let eval_dir = absolutize(&cfg.eval_dir);
+    let run_dir = absolutize(&cfg.run_dir);
+    let manifest = parse_manifest(
+        &std::fs::read_to_string(eval_dir.join("tasks.toml"))
+            .map_err(|e| format!("cannot read eval/tasks.toml: {e}"))?,
+    )?;
+    let profiles = parse_profiles(
+        &std::fs::read_to_string(eval_dir.join("profiles.toml"))
+            .map_err(|e| format!("cannot read eval/profiles.toml: {e}"))?,
+    )?;
+    let profile = profiles
+        .profiles
+        .iter()
+        .find(|p| p.name == cfg.profile_name)
+        .ok_or_else(|| format!("no eval profile named '{}'", cfg.profile_name))?
+        .clone();
+    // Current playbook: the profile's file when set, else the
+    // canonical eval/playbook.md (a no-playbook A/B profile still
+    // proposes against the canonical current version).
+    let current_path = match profile.playbook.as_deref() {
+        Some(value) if value != "none" => {
+            resolve_playbook_path(&eval_dir, value).ok_or_else(|| {
+                format!(
+                    "eval profile '{}' playbook '{}' not found under {}",
+                    profile.name,
+                    value,
+                    eval_dir.display()
+                )
+            })?
+        }
+        _ => eval_dir.join("playbook.md"),
+    };
+    let current_text = std::fs::read_to_string(&current_path).map_err(|e| {
+        format!(
+            "cannot read current playbook {}: {e}",
+            current_path.display()
+        )
+    })?;
+    let current = parse_playbook_lenient(&current_text)?;
+
+    let reflections = if cfg.reuse_reflections {
+        let path = run_dir.join("reflections.json");
+        let text = std::fs::read_to_string(&path).map_err(|e| {
+            format!(
+                "cannot read {} ({e}); run helix eval reflect first or drop --reuse-reflections",
+                path.display()
+            )
+        })?;
+        serde_json::from_str::<Reflections>(&text)
+            .map_err(|e| format!("reflections.json parse failed: {e}"))?
+    } else {
+        run_reflect(&ReflectConfig {
+            eval_dir: eval_dir.clone(),
+            run_dir: run_dir.clone(),
+            profile_name: cfg.profile_name.clone(),
+            config_str: cfg.config_str.clone(),
+        })
+        .await?
+    };
+    let source_report = match std::fs::read_to_string(run_dir.join("report.json")) {
+        Ok(text) => Some(
+            serde_json::from_str::<EvalReport>(&text)
+                .map_err(|e| format!("source report.json parse failed: {e}"))?,
+        ),
+        Err(_) => None,
+    };
+    // A report from a different profile must not drive counters
+    // for this profile's proposal.
+    let (source_report, profile_note) = match source_report {
+        Some(report) if report.profile != cfg.profile_name => (
+            None,
+            Some(format!(
+                "outcome counters skipped: source report profile '{}' != propose profile '{}'",
+                report.profile, cfg.profile_name
+            )),
+        ),
+        other => (other, None),
+    };
+
+    let mut outcome = curate_playbook(
+        &current,
+        &reflections.bullets,
+        Some(&manifest),
+        source_report.as_ref(),
+    );
+    if let Some(note) = profile_note {
+        outcome.notes.push(note);
+    }
+    // Candidate must strict-parse (caps included) before any gate
+    // run burns model time or any file is written.
+    let proposal_text = render_playbook(&outcome.candidate);
+    parse_playbook(&proposal_text)
+        .map_err(|e| format!("candidate playbook failed validation, nothing written: {e}"))?;
+
+    let mut gate_dir: Option<PathBuf> = None;
+    let gate = if !outcome.has_changes() {
+        GateVerdict::not_run(
+            GateStatus::NoChange,
+            "curator produced no delta; nothing to gate or land".to_string(),
+        )
+    } else if outcome.candidate.injection_text() == current.injection_text() {
+        GateVerdict::not_run(
+            GateStatus::NotRequired,
+            "injected playbook text identical to current (counter-only delta); gate would measure noise, John's PR approval still required"
+                .to_string(),
+        )
+    } else if !cfg.gate {
+        GateVerdict::not_run(
+            GateStatus::Ungated,
+            "gate skipped by operator (--no-gate); proposal is NOT mergeable until gated"
+                .to_string(),
+        )
+    } else {
+        let dir = run_dir.join(format!("gate-{}", crate::utils::now_ms()));
+        gate_dir = Some(dir.clone());
+        let split_filter = if cfg.gate_train {
+            None
+        } else {
+            Some(Split::HeldOut)
+        };
+        let arm = |out_dir: PathBuf| EvalRunConfig {
+            eval_dir: eval_dir.clone(),
+            out_dir,
+            profile_name: cfg.profile_name.clone(),
+            repeats: cfg.gate_repeats,
+            config_str: cfg.config_str.clone(),
+        };
+        println!(
+            "playbook gate: current v{} arm, repeats {} ...",
+            current.version, cfg.gate_repeats
+        );
+        let current_arm = run_eval_inner(
+            &arm(dir.join("current")),
+            split_filter,
+            Some(current.clone()),
+        )
+        .await;
+        match current_arm {
+            Err(e) => GateVerdict::not_run(
+                GateStatus::Rejected,
+                format!("gate current arm failed (infra, no fallback): {e}; proposal REJECTED"),
+            ),
+            Ok(current_report) => {
+                println!(
+                    "playbook gate: candidate v{} arm, repeats {} ...",
+                    outcome.candidate.version, cfg.gate_repeats
+                );
+                match run_eval_inner(
+                    &arm(dir.join("candidate")),
+                    split_filter,
+                    Some(outcome.candidate.clone()),
+                )
+                .await
+                {
+                    Err(e) => GateVerdict::not_run(
+                        GateStatus::Rejected,
+                        format!(
+                            "gate candidate arm failed (infra, no fallback): {e}; proposal REJECTED"
+                        ),
+                    ),
+                    Ok(candidate_report) => gate_verdict(&current_report, &candidate_report),
+                }
+            }
+        }
+    };
+
+    std::fs::create_dir_all(&run_dir)
+        .map_err(|e| format!("cannot create run dir {}: {e}", run_dir.display()))?;
+    let proposal_path = run_dir.join("playbook-proposal.md");
+    let delta_path = run_dir.join("playbook-delta.md");
+    std::fs::write(&proposal_path, &proposal_text)
+        .map_err(|e| format!("cannot write {}: {e}", proposal_path.display()))?;
+    let delta_text = render_delta_markdown(
+        &current,
+        &outcome,
+        &gate,
+        &run_dir,
+        gate_dir.as_deref(),
+        cfg.gate_repeats,
+        cfg.gate_train,
+    );
+    std::fs::write(&delta_path, delta_text)
+        .map_err(|e| format!("cannot write {}: {e}", delta_path.display()))?;
+    Ok(ProposeOutcome {
+        current_version: current.version,
+        candidate_version: outcome.candidate.version,
+        added: outcome.added.len(),
+        deduped: outcome.deduped.len(),
+        counter_changes: outcome.counter_changes.len(),
+        pruned: outcome.pruned.len(),
+        rejected: outcome.rejected.len(),
+        gate,
+        proposal_path,
+        delta_path,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1528,6 +2659,7 @@ mod tests {
                 mk("b", Split::HeldOut, Verdict::Infra),
                 mk("b", Split::HeldOut, Verdict::Pass),
             ],
+            playbook_version: None,
         };
         assert_eq!(report.pass_rate(None), Some(2.0 / 3.0));
         assert_eq!(report.pass_rate(Some(Split::HeldOut)), Some(1.0));
@@ -1777,6 +2909,509 @@ mod tests {
             2,
         );
         assert!(none.is_empty() && !dropped.is_empty());
+    }
+
+    fn pb_bullet(
+        id: &str,
+        section: &str,
+        text: &str,
+        helpful: u32,
+        harmful: u32,
+        sources: &[&str],
+    ) -> PlaybookBullet {
+        PlaybookBullet {
+            id: id.to_string(),
+            section: section.to_string(),
+            text: text.to_string(),
+            helpful,
+            harmful,
+            sources: sources.iter().map(|s| s.to_string()).collect(),
+        }
+    }
+
+    fn reflection(task_id: &str, section: &str, text: &str) -> ReflectionBullet {
+        ReflectionBullet {
+            task_id: task_id.to_string(),
+            section: section.to_string(),
+            text: text.to_string(),
+            evidence: "cargo test output line".to_string(),
+        }
+    }
+
+    fn curator_manifest() -> Manifest {
+        Manifest {
+            tasks: vec![
+                task("fix-a", Split::Train, ScorerKind::CargoTest),
+                task("fix-b", Split::Train, ScorerKind::CargoTest),
+                task("held-a", Split::HeldOut, ScorerKind::CargoTest),
+            ],
+        }
+    }
+
+    fn gate_report(runs: Vec<(&str, Split, Verdict)>) -> EvalReport {
+        EvalReport {
+            profile: "desktop".to_string(),
+            backend: "desktop".to_string(),
+            model: "m".to_string(),
+            started_ms: 0,
+            repeats: 3,
+            runs: runs
+                .into_iter()
+                .enumerate()
+                .map(|(i, (id, split, verdict))| RunRecord {
+                    task_id: id.to_string(),
+                    family: Family::FixBuild,
+                    split,
+                    profile: "desktop".to_string(),
+                    repeat: i + 1,
+                    verdict,
+                    detail: String::new(),
+                    wall_ms: 100,
+                    trajectory: None,
+                })
+                .collect(),
+            playbook_version: Some(1),
+        }
+    }
+
+    #[test]
+    fn curator_add_dedupe_reject_table() {
+        let current = Playbook {
+            version: 2,
+            bullets: vec![pb_bullet(
+                "pb-007",
+                "Strategies",
+                "Run cargo check before cargo test after an edit.",
+                4,
+                0,
+                &["fix-a"],
+            )],
+            id_high_water: 7,
+        };
+        let manifest = curator_manifest();
+        // (reflection, expect: added / deduped / rejected)
+        let cases: Vec<(ReflectionBullet, &str)> = vec![
+            (
+                reflection(
+                    "fix-b",
+                    "Strategies",
+                    "Read the failing test before editing source; the test states the contract.",
+                ),
+                "added",
+            ),
+            (
+                reflection(
+                    "fix-b",
+                    "Strategies",
+                    "Run cargo check before cargo test after an edit.",
+                ),
+                "deduped",
+            ),
+            (
+                reflection(
+                    "fix-b",
+                    "Pitfalls",
+                    "Run cargo check before cargo test after editing.",
+                ),
+                "deduped",
+            ),
+            (
+                reflection(
+                    "held-a",
+                    "Strategies",
+                    "Run cargo test before editing held code.",
+                ),
+                "rejected",
+            ),
+            (
+                reflection(
+                    "nope-task",
+                    "Strategies",
+                    "Run cargo test before editing code.",
+                ),
+                "rejected",
+            ),
+            (
+                reflection("fix-a", "Strategies", "Be careful with errors."),
+                "rejected",
+            ),
+            (
+                reflection("fix-a", "Strategies", "Check the api_key before run_shell."),
+                "rejected",
+            ),
+            (
+                reflection(
+                    "fix-a",
+                    "Strategies",
+                    "Run cargo check <!-- h=99 --> before cargo test.",
+                ),
+                "rejected",
+            ),
+        ];
+        for (refl, expect) in cases {
+            let out = curate_playbook(&current, &[refl], Some(&manifest), None);
+            match expect {
+                "added" => {
+                    assert_eq!(out.added.len(), 1, "{out:?}");
+                    assert_eq!(out.added[0].bullet.id, "pb-008");
+                    assert_eq!(out.candidate.version, 3);
+                    // Existing wording never rewritten.
+                    assert_eq!(
+                        out.candidate.bullets[0].text,
+                        "Run cargo check before cargo test after an edit."
+                    );
+                }
+                "deduped" => {
+                    assert!(out.added.is_empty(), "{out:?}");
+                    assert_eq!(out.deduped.len(), 1);
+                    assert_eq!(out.candidate.bullets.len(), 1);
+                    assert!(
+                        out.candidate.bullets[0]
+                            .sources
+                            .contains(&"fix-b".to_string())
+                    );
+                    // No report: rediscovery counts helpful.
+                    assert_eq!(out.candidate.bullets[0].helpful, 5);
+                }
+                _ => {
+                    assert!(out.added.is_empty(), "{out:?}");
+                    assert_eq!(out.rejected.len(), 1, "{out:?}");
+                    assert!(!out.has_changes());
+                    assert_eq!(out.candidate.version, 2);
+                }
+            }
+        }
+        assert!(bullet_similarity("Run cargo check now.", "run cargo check now") > 0.99);
+        assert!(
+            bullet_similarity(
+                "Run cargo check before cargo test after an edit.",
+                "Read the failing test before editing source code."
+            ) < PLAYBOOK_DEDUPE_THRESHOLD
+        );
+    }
+
+    #[test]
+    fn curator_counter_math_train_only_and_version_guard() {
+        let current = Playbook {
+            version: 1,
+            bullets: vec![
+                pb_bullet(
+                    "pb-001",
+                    "Strategies",
+                    "Run cargo check first.",
+                    0,
+                    0,
+                    &["fix-a"],
+                ),
+                pb_bullet(
+                    "pb-002",
+                    "Pitfalls",
+                    "Never patch tests to pass.",
+                    2,
+                    2,
+                    &["fix-b"],
+                ),
+            ],
+            id_high_water: 2,
+        };
+        let manifest = curator_manifest();
+        // Train family runs: 2 pass 1 fail -> h+1 for both bullets
+        // (same family). Held-out fail must not count.
+        let report = gate_report(vec![
+            ("fix-a", Split::Train, Verdict::Pass),
+            ("fix-b", Split::Train, Verdict::Pass),
+            ("fix-a", Split::Train, Verdict::Fail),
+            ("held-a", Split::HeldOut, Verdict::Fail),
+            ("held-a", Split::HeldOut, Verdict::Fail),
+            ("held-a", Split::HeldOut, Verdict::Fail),
+        ]);
+        let out = curate_playbook(&current, &[], Some(&manifest), Some(&report));
+        assert_eq!(out.candidate.bullets[0].helpful, 1);
+        assert_eq!(out.candidate.bullets[0].harmful, 0);
+        assert_eq!(out.candidate.bullets[1].helpful, 3);
+        assert_eq!(out.counter_changes.len(), 2);
+        assert!(out.notes.iter().any(|n| n.contains("coarse")));
+        // Majority fail -> x+1; x=3 > h=2 crosses prune threshold.
+        let failing = gate_report(vec![
+            ("fix-a", Split::Train, Verdict::Fail),
+            ("fix-b", Split::Train, Verdict::Fail),
+            ("fix-a", Split::Train, Verdict::Pass),
+        ]);
+        let out = curate_playbook(&current, &[], Some(&manifest), Some(&failing));
+        assert_eq!(out.candidate.bullets.len(), 1);
+        assert_eq!(out.candidate.bullets[0].harmful, 1);
+        assert_eq!(out.pruned.len(), 1);
+        assert_eq!(out.pruned[0].id, "pb-002");
+        assert!(out.pruned[0].reason.contains("harmful counter"));
+        // Report from a different playbook version: counters skipped.
+        let mut other = failing.clone();
+        other.playbook_version = Some(99);
+        let out = curate_playbook(&current, &[], Some(&manifest), Some(&other));
+        assert!(out.counter_changes.is_empty());
+        assert!(out.notes.iter().any(|n| n.contains("counters skipped")));
+        // Dedupe from a failing source task (fix-b: 0 pass 1 fail)
+        // counts harmful on top of the outcome increment.
+        let out = curate_playbook(
+            &current,
+            &[reflection("fix-b", "Strategies", "Run cargo check first.")],
+            Some(&manifest),
+            Some(&failing),
+        );
+        let pb1 = out
+            .candidate
+            .bullets
+            .iter()
+            .find(|b| b.id == "pb-001")
+            .unwrap();
+        // Outcome x+1 plus dedupe x+1.
+        assert_eq!(pb1.harmful, 2);
+    }
+
+    #[test]
+    fn curator_prune_caps_and_id_never_reused() {
+        // Harmful prune of the highest ID, merge (render+parse),
+        // then a new bullet must not reuse the pruned ID.
+        let current = Playbook {
+            version: 5,
+            bullets: vec![
+                pb_bullet(
+                    "pb-001",
+                    "Strategies",
+                    "Run cargo check first.",
+                    3,
+                    0,
+                    &["fix-a"],
+                ),
+                pb_bullet(
+                    "pb-009",
+                    "Pitfalls",
+                    "Never run cargo test blindly.",
+                    0,
+                    3,
+                    &["fix-a"],
+                ),
+            ],
+            id_high_water: 9,
+        };
+        let manifest = curator_manifest();
+        let out = curate_playbook(&current, &[], Some(&manifest), None);
+        assert_eq!(out.pruned.len(), 1);
+        assert_eq!(out.candidate.id_high_water, 9);
+        let rendered = render_playbook(&out.candidate);
+        assert!(rendered.contains("id_high_water=9"));
+        let merged = parse_playbook(&rendered).unwrap();
+        assert_eq!(merged, out.candidate);
+        let out2 = curate_playbook(
+            &merged,
+            &[reflection(
+                "fix-b",
+                "Strategies",
+                "Read the failing test before editing source code.",
+            )],
+            Some(&manifest),
+            None,
+        );
+        assert_eq!(out2.added[0].bullet.id, "pb-010");
+        // Section cap: 21 in one section prunes weakest/oldest,
+        // listed with reason; additions to a full section reject.
+        let mut bullets = Vec::new();
+        for i in 1..=21u32 {
+            bullets.push(pb_bullet(
+                &format!("pb-{i:03}"),
+                "Strategies",
+                &format!("Run cargo check variant {i} before testing module {i}."),
+                i,
+                0,
+                &["fix-a"],
+            ));
+        }
+        let over = Playbook {
+            version: 1,
+            bullets,
+            id_high_water: 21,
+        };
+        let out = curate_playbook(&over, &[], Some(&manifest), None);
+        assert_eq!(out.candidate.bullets.len(), PLAYBOOK_SECTION_CAP);
+        assert_eq!(out.pruned.len(), 1);
+        assert_eq!(out.pruned[0].id, "pb-001");
+        assert!(out.pruned[0].reason.contains("section"));
+        let full = out.candidate.clone();
+        let out = curate_playbook(
+            &full,
+            &[reflection(
+                "fix-b",
+                "Strategies",
+                "Inspect repo_grep output before editing any caller.",
+            )],
+            Some(&manifest),
+            None,
+        );
+        assert!(out.added.is_empty());
+        assert!(out.rejected[0].contains("at cap"));
+        // Injected-char cap overflow prunes weakest/oldest until
+        // the candidate fits, and strict-parses within caps.
+        // (Section caps 3x20 already bound the bullet count.)
+        let mut bullets = Vec::new();
+        for i in 1..=60u32 {
+            let section = ["Strategies", "Pitfalls", "Tool notes"][(i as usize - 1) / 20];
+            bullets.push(pb_bullet(
+                &format!("pb-{i:03}"),
+                section,
+                &format!(
+                    "Check module {i} output before editing file {i} today and verify every related caller carefully before patching any shared helper function in the crate again."
+                ),
+                5,
+                0,
+                &["fix-a"],
+            ));
+        }
+        let over_chars = Playbook {
+            version: 1,
+            bullets,
+            id_high_water: 60,
+        };
+        assert!(over_chars.injection_text().chars().count() > PLAYBOOK_MAX_CHARS);
+        let out = curate_playbook(&over_chars, &[], Some(&manifest), None);
+        assert!(out.candidate.injection_text().chars().count() <= PLAYBOOK_MAX_CHARS);
+        assert!(!out.pruned.is_empty());
+        assert!(out.pruned[0].reason.contains("over cap"));
+        assert!(parse_playbook(&render_playbook(&out.candidate)).is_ok());
+    }
+
+    #[test]
+    fn gate_verdict_math_drop_gaming_inconclusive() {
+        let held = |verdicts: &[Verdict]| {
+            verdicts
+                .iter()
+                .map(|v| ("held-a", Split::HeldOut, *v))
+                .collect::<Vec<_>>()
+        };
+        let train = |verdicts: &[Verdict]| {
+            verdicts
+                .iter()
+                .map(|v| ("fix-a", Split::Train, *v))
+                .collect::<Vec<_>>()
+        };
+        use Verdict::{Fail, Infra, Pass};
+        // Equal held-out: accepted. Up: accepted.
+        let cur = gate_report(held(&[Pass, Pass, Fail]));
+        let cand = gate_report(held(&[Pass, Fail, Pass]));
+        assert_eq!(gate_verdict(&cur, &cand).status, GateStatus::Accepted);
+        let cand = gate_report(held(&[Pass, Pass, Pass]));
+        assert_eq!(gate_verdict(&cur, &cand).status, GateStatus::Accepted);
+        // Drop: rejected, no gaming without train data.
+        let cand = gate_report(held(&[Pass, Fail, Fail]));
+        let verdict = gate_verdict(&cur, &cand);
+        assert_eq!(verdict.status, GateStatus::Rejected);
+        assert!(!verdict.gaming_suspected);
+        assert!(verdict.warnings.iter().any(|w| w.contains("weak gate")));
+        assert!(verdict.warnings.iter().any(|w| w.contains("not assessed")));
+        // Train up + held-out down: gaming flagged.
+        let mut cur_runs = held(&[Pass, Pass, Fail]);
+        cur_runs.extend(train(&[Fail, Fail, Pass]));
+        let mut cand_runs = held(&[Pass, Fail, Fail]);
+        cand_runs.extend(train(&[Pass, Pass, Pass]));
+        let verdict = gate_verdict(&gate_report(cur_runs), &gate_report(cand_runs));
+        assert_eq!(verdict.status, GateStatus::Rejected);
+        assert!(verdict.gaming_suspected);
+        assert!(verdict.reasons.iter().any(|r| r.contains("GAMING")));
+        // Train up + held-out equal: not gaming, accepted.
+        let mut cand_runs = held(&[Pass, Pass, Fail]);
+        cand_runs.extend(train(&[Pass, Pass, Pass]));
+        let mut cur_runs = held(&[Pass, Pass, Fail]);
+        cur_runs.extend(train(&[Fail, Fail, Pass]));
+        let verdict = gate_verdict(&gate_report(cur_runs), &gate_report(cand_runs));
+        assert_eq!(verdict.status, GateStatus::Accepted);
+        assert!(!verdict.gaming_suspected);
+        // All infra on candidate: inconclusive = rejected.
+        let cand = gate_report(held(&[Infra, Infra, Infra]));
+        let verdict = gate_verdict(&cur, &cand);
+        assert_eq!(verdict.status, GateStatus::Rejected);
+        assert!(verdict.reasons[0].contains("inconclusive"));
+        assert!(!GateStatus::Ungated.mergeable());
+        assert!(!GateStatus::Rejected.mergeable());
+        assert!(GateStatus::Accepted.mergeable());
+    }
+
+    #[tokio::test]
+    async fn propose_reuse_ungated_writes_run_dir_only() {
+        let dir = std::env::temp_dir().join(format!("helix-propose-test-{}", std::process::id()));
+        let eval_dir = dir.join("eval");
+        let run_dir = dir.join("run");
+        std::fs::create_dir_all(&eval_dir).unwrap();
+        std::fs::create_dir_all(&run_dir).unwrap();
+        std::fs::write(
+            eval_dir.join("tasks.toml"),
+            "[[tasks]]\nid = \"fix-a\"\nfamily = \"fix-build\"\nsplit = \"train\"\nscorer = \"cargo-test\"\nprompt = \"fix\"\n\
+             [[tasks]]\nid = \"held-a\"\nfamily = \"qa\"\nsplit = \"held-out\"\nscorer = \"contains\"\nexpect = [\"x\"]\nprompt = \"q\"\n",
+        )
+        .unwrap();
+        std::fs::write(
+            eval_dir.join("profiles.toml"),
+            "[[profiles]]\nname = \"desktop\"\nbackend = \"desktop magnitude\"\nplaybook = \"eval/playbook.md\"\n",
+        )
+        .unwrap();
+        let playbook_text =
+            "# Helix Playbook v0\n\n## Strategies\n\n## Pitfalls\n\n## Tool notes\n";
+        std::fs::write(eval_dir.join("playbook.md"), playbook_text).unwrap();
+        let reflections = Reflections {
+            run_dir: run_dir.display().to_string(),
+            profile: "desktop".to_string(),
+            bullets: vec![reflection(
+                "fix-a",
+                "Strategies",
+                "Run cargo check before cargo test after an edit.",
+            )],
+            dropped: Vec::new(),
+        };
+        std::fs::write(
+            run_dir.join("reflections.json"),
+            serde_json::to_string(&reflections).unwrap(),
+        )
+        .unwrap();
+        let cfg = ProposeConfig {
+            eval_dir: eval_dir.clone(),
+            run_dir: run_dir.clone(),
+            profile_name: "desktop".to_string(),
+            config_str: String::new(),
+            reuse_reflections: true,
+            gate: false,
+            gate_repeats: 3,
+            gate_train: true,
+        };
+        let outcome = run_playbook_propose(&cfg).await.unwrap();
+        assert_eq!(outcome.added, 1);
+        assert_eq!(outcome.candidate_version, 1);
+        assert_eq!(outcome.gate.status, GateStatus::Ungated);
+        assert!(!outcome.gate.status.mergeable());
+        let proposal = std::fs::read_to_string(&outcome.proposal_path).unwrap();
+        assert!(proposal.contains("[pb-001] Run cargo check"));
+        let delta = std::fs::read_to_string(&outcome.delta_path).unwrap();
+        assert!(delta.contains("UNGATED"));
+        assert!(delta.contains("never writes `eval/playbook.md`"));
+        // Current playbook untouched, byte for byte.
+        assert_eq!(
+            std::fs::read_to_string(eval_dir.join("playbook.md")).unwrap(),
+            playbook_text
+        );
+        // Gate repeats below the floor refuse before anything runs.
+        let bad = ProposeConfig {
+            gate: true,
+            gate_repeats: 1,
+            ..ProposeConfig {
+                eval_dir,
+                run_dir,
+                profile_name: "desktop".to_string(),
+                config_str: String::new(),
+                reuse_reflections: true,
+                gate: true,
+                gate_repeats: 3,
+                gate_train: true,
+            }
+        };
+        let err = run_playbook_propose(&bad).await.unwrap_err();
+        assert!(err.contains("below minimum"), "{err}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

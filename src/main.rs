@@ -215,6 +215,19 @@ async fn run_eval_cli(args: &[String]) {
         run_reflect_cli(&args[1..]).await;
         return;
     }
+    // `helix eval playbook propose --run DIR [...]` (task 507, ACE
+    // phase C2 Curator + held-out gate; proposal only, John merges).
+    if args.first().map(|s| s.as_str()) == Some("playbook") {
+        if args.get(1).map(|s| s.as_str()) == Some("propose") {
+            run_playbook_propose_cli(&args[2..]).await;
+        } else {
+            eprintln!(
+                "usage: helix eval playbook propose --run DIR [--profile NAME] [--eval-dir DIR] [--reuse-reflections] [--no-gate] [--gate-repeats N] [--held-out-only]"
+            );
+            std::process::exit(2);
+        }
+        return;
+    }
     let mut profile: Option<String> = None;
     let mut repeats = crate::eval_lab::DEFAULT_REPEATS;
     let mut eval_dir = std::path::PathBuf::from("eval");
@@ -351,6 +364,135 @@ async fn run_reflect_cli(args: &[String]) {
         ),
         Err(e) => {
             eprintln!("helix eval reflect failed: {e}");
+            std::process::exit(1);
+        }
+    }
+}
+
+/// Config text for eval entry points: first readable of the
+/// standard paths, absolutized before any chdir (task 505.4).
+fn load_eval_config_str() -> String {
+    [
+        "config.toml",
+        "/etc/helix/config.toml",
+        "/usr/local/etc/helix/config.toml",
+    ]
+    .iter()
+    .find_map(|path| {
+        let abs = crate::eval_lab::absolutize(std::path::Path::new(path));
+        std::fs::read_to_string(abs).ok()
+    })
+    .unwrap_or_default()
+}
+
+async fn run_playbook_propose_cli(args: &[String]) {
+    let mut run_dir: Option<std::path::PathBuf> = None;
+    let mut profile = "desktop".to_string();
+    let mut eval_dir = std::path::PathBuf::from("eval");
+    let mut reuse_reflections = false;
+    let mut gate = true;
+    let mut gate_repeats = crate::eval_lab::GATE_MIN_REPEATS;
+    let mut gate_train = true;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--reuse-reflections" => {
+                reuse_reflections = true;
+                i += 1;
+            }
+            "--no-gate" => {
+                gate = false;
+                i += 1;
+            }
+            "--held-out-only" => {
+                gate_train = false;
+                i += 1;
+            }
+            "--run" | "--profile" | "--eval-dir" | "--gate-repeats" => {
+                let Some(next) = args.get(i + 1).cloned() else {
+                    eprintln!("helix eval playbook propose: {} needs a value", args[i]);
+                    std::process::exit(2);
+                };
+                match args[i].as_str() {
+                    "--run" => run_dir = Some(std::path::PathBuf::from(next)),
+                    "--profile" => profile = next,
+                    "--eval-dir" => eval_dir = std::path::PathBuf::from(next),
+                    "--gate-repeats" => {
+                        gate_repeats = match next.parse::<usize>() {
+                            Ok(n) if n >= crate::eval_lab::GATE_MIN_REPEATS => n,
+                            _ => {
+                                eprintln!(
+                                    "helix eval playbook propose: --gate-repeats must be >= {} (repeats-1 is too noisy to gate on; --no-gate for an ungated draft)",
+                                    crate::eval_lab::GATE_MIN_REPEATS
+                                );
+                                std::process::exit(2);
+                            }
+                        }
+                    }
+                    _ => unreachable!(),
+                }
+                i += 2;
+            }
+            other => {
+                eprintln!("helix eval playbook propose: unknown argument '{other}'");
+                std::process::exit(2);
+            }
+        }
+    }
+    let Some(run_dir) = run_dir else {
+        eprintln!(
+            "usage: helix eval playbook propose --run DIR [--profile NAME] [--eval-dir DIR] [--reuse-reflections] [--no-gate] [--gate-repeats N] [--held-out-only]"
+        );
+        std::process::exit(2);
+    };
+    crate::mcp_client::disable_for_process();
+    let cfg = crate::eval_lab::ProposeConfig {
+        eval_dir,
+        run_dir,
+        profile_name: profile,
+        config_str: load_eval_config_str(),
+        reuse_reflections,
+        gate,
+        gate_repeats,
+        gate_train,
+    };
+    match crate::eval_lab::run_playbook_propose(&cfg).await {
+        Ok(outcome) => {
+            println!(
+                "Playbook proposal v{} -> v{}: {} added, {} deduped, {} counter changes, {} prune proposals, {} rejected",
+                outcome.current_version,
+                outcome.candidate_version,
+                outcome.added,
+                outcome.deduped,
+                outcome.counter_changes,
+                outcome.pruned,
+                outcome.rejected
+            );
+            println!("Gate verdict: {}", outcome.gate.status.as_str());
+            for reason in &outcome.gate.reasons {
+                println!("  {reason}");
+            }
+            for warning in &outcome.gate.warnings {
+                println!("  warning: {warning}");
+            }
+            println!(
+                "Proposal: {}\nDelta: {}",
+                outcome.proposal_path.display(),
+                outcome.delta_path.display()
+            );
+            if outcome.gate.status.mergeable() {
+                println!(
+                    "Mergeable subject to John's PR approval; the tool never writes eval/playbook.md."
+                );
+            } else {
+                println!("NOT mergeable as-is; landing requires John's explicit override in a PR.");
+            }
+            if outcome.gate.status == crate::eval_lab::GateStatus::Rejected {
+                std::process::exit(1);
+            }
+        }
+        Err(e) => {
+            eprintln!("helix eval playbook propose failed: {e}");
             std::process::exit(1);
         }
     }
