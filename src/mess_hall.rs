@@ -197,6 +197,7 @@ pub fn post(from: &str, text: &str) -> Result<MessMessage, String> {
             opened_at_post: msg.id,
             escalated: false,
         });
+        crate::reporting_chain::record_assignment_event(id, &owner, &task, false, "");
         push(
             &mut guard,
             "Corporal Radar",
@@ -206,13 +207,30 @@ pub fn post(from: &str, text: &str) -> Result<MessMessage, String> {
             ),
         );
     }
+    // Evidence-required REPORT closure (task 511): a REPORT that
+    // carries no numbers or checked/found line does not close the
+    // assignment — posting is not doing.
+    if let Some(id) = parse_report(&text)
+        && guard
+            .assignments
+            .iter()
+            .any(|a| a.id == id && a.owner == from)
+        && !crate::reporting_chain::has_evidence(
+            text.split_once(':').map(|(_, body)| body).unwrap_or(&text),
+        )
+    {
+        return Err(format!(
+            "REPORT #{id} rejected: closure needs tool evidence (numbers or a              checked/found/result line), or plainly say you cannot with the error"
+        ));
+    }
     if let Some(id) = parse_report(&text)
         && let Some(pos) = guard
             .assignments
             .iter()
             .position(|a| a.id == id && a.owner == from)
     {
-        guard.assignments.remove(pos);
+        let closed = guard.assignments.remove(pos);
+        crate::reporting_chain::record_assignment_event(id, from, &closed.task, true, &text);
         push(
             &mut guard,
             "Corporal Radar",
@@ -449,6 +467,27 @@ mod tests {
         // Rook prompt carries assignment format; others do not.
         assert!(drop_by_task("Colonel Rook", 0).contains("ASSIGN @"));
         assert!(!drop_by_task("Sentinel", 0).contains("As commander"));
+    }
+
+    #[test]
+    fn report_without_evidence_does_not_close_assignment() {
+        let task = format!("count gizmo {} crates", crate::utils::now_ms());
+        post("Colonel Rook", &format!("ASSIGN @Sentinel: {task}")).unwrap();
+        let id = open_assignments()
+            .iter()
+            .find(|a| a.task == task)
+            .expect("assignment open")
+            .id;
+        // Bare done: rejected, assignment stays open.
+        assert!(post("Sentinel", &format!("REPORT #{id}: done")).is_err());
+        assert!(open_assignments().iter().any(|a| a.id == id));
+        // Evidence closes it.
+        post(
+            "Sentinel",
+            &format!("REPORT #{id}: checked, found 3 gizmo crates, clean"),
+        )
+        .unwrap();
+        assert!(open_assignments().iter().all(|a| a.id != id));
     }
 
     #[test]

@@ -389,7 +389,11 @@ pub(crate) fn effective_local_only(spec: &SpawnSpec) -> bool {
     // wording carries no finance keyword. Aliases resolve through
     // the crew registry (accounting/bookkeeper/rosey/ledger -> base-accounting).
     let pinned_role = crate::persona::resolve_role_stem(&spec.role_hint)
-        .is_some_and(|stem| stem == "base-accounting" || stem == "home-control");
+        .is_some_and(|stem| stem == "base-accounting" || stem == "home-control")
+        // Reporting chain (task 511): Rosey/Sentinel/Trace sources and
+        // Radar's collect synthesis carry finance/mail/security
+        // contents, so the whole chain pins local by role.
+        || crate::reporting_chain::role_local_only(&spec.role_hint);
     spec.local_only || pinned_role || is_finance_task(&spec.task)
 }
 /// Buildout orders (task 481): addressed to the Corps of Engineers /

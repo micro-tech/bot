@@ -47,6 +47,10 @@ pub fn set_persona_dir(dir: PathBuf) {
     let _ = PERSONA_DIR.set(dir);
 }
 
+pub(crate) fn persona_dir_is_set() -> bool {
+    PERSONA_DIR.get().is_some()
+}
+
 pub(crate) fn persona_dir() -> PathBuf {
     PERSONA_DIR
         .get()
@@ -129,7 +133,7 @@ pub const CREW_SPECIALTIES: &[CrewSpecialty] = &[
         role: "corporal-radar",
         display_name: "Corporal Radar",
         specialty: "signals, scuttlebutt, report synthesis and dispatch",
-        aliases: &["signals", "scuttlebutt", "report-synthesis"],
+        aliases: &["radar", "signals", "scuttlebutt", "report-synthesis"],
     },
     CrewSpecialty {
         role: "chat-task-read",
@@ -1191,6 +1195,18 @@ fn mess_hall_section(role: &str) -> String {
 /// True when a persona predates the full template (missing any of
 /// personality / emotion / voice frontmatter).
 pub fn persona_needs_upgrade(text: &str) -> bool {
+    persona_needs_upgrade_for("", text)
+}
+
+/// Chain roles additionally need the reporting-chain section, so a
+/// live persona predating task 511 upgrades (backups rotate; a
+/// `.pending` draft still blocks, approval gate intact).
+pub fn persona_needs_upgrade_for(role: &str, text: &str) -> bool {
+    if crate::reporting_chain::prompt_block_for_role(role).is_some()
+        && !text.contains("## Reporting chain")
+    {
+        return true;
+    }
     let fm = text
         .replace("\r\n", "\n")
         .split("\n---")
@@ -1273,10 +1289,10 @@ fn insert_specialty_frontmatter(stem: &str, text: &str) -> Option<String> {
 }
 
 pub fn upgrade_persona_text(role: &str, text: &str) -> Option<String> {
-    if !persona_needs_upgrade(text) {
+    let stem = resolve_role_stem(role)?;
+    if !persona_needs_upgrade_for(&stem, text) {
         return None;
     }
-    let stem = resolve_role_stem(role)?;
     // Specialty lines ride along with any upgrade, inserted into the
     // existing frontmatter; everything else is preserved.
     let with_specialty;
@@ -1289,8 +1305,15 @@ pub fn upgrade_persona_text(role: &str, text: &str) -> Option<String> {
     };
     // Specialty was the only thing missing: the inserted text is the
     // whole upgrade, body and frontmatter otherwise verbatim.
-    if !persona_needs_upgrade(text) {
+    if !persona_needs_upgrade_for(&stem, text) {
         return Some(text.to_string());
+    }
+    // Current-template chain persona missing only the reporting-chain
+    // section: append it, preserving everything else verbatim.
+    if !persona_needs_upgrade(text)
+        && let Some(chain) = crate::reporting_chain::prompt_block_for_role(&stem)
+    {
+        return Some(format!("{}\n\n{chain}\n", text.trim_end()));
     }
     // Current-template persona missing only the mess-hall section:
     // append it, preserving everything else verbatim.
@@ -1315,9 +1338,12 @@ pub fn upgrade_persona_text(role: &str, text: &str) -> Option<String> {
             ));
         }
         return Some(format!(
-            "{}\n\n{}",
+            "{}\n\n{}{}",
             text.trim_end(),
-            mess_hall_section(&stem)
+            mess_hall_section(&stem),
+            crate::reporting_chain::prompt_block_for_role(&stem)
+                .map(|c| format!("\n{c}\n"))
+                .unwrap_or_default()
         ));
     }
     let (body, tools) = split_frontmatter(text);
@@ -1414,6 +1440,13 @@ pub fn upgrade_persona_text(role: &str, text: &str) -> Option<String> {
         .map(|i| i + 1)
         .unwrap_or(lines.len());
     let fm_text = lines[..=close.min(lines.len() - 1)].join("\n");
+    let mess_and_chain = format!(
+        "{}{}",
+        mess_hall_section(&stem),
+        crate::reporting_chain::prompt_block_for_role(&stem)
+            .map(|c| format!("\n{c}\n"))
+            .unwrap_or_default()
+    );
     Some(format!(
         "{fm_text}\n# {name}\n\n## Personality\n{}.\n\n## Emotion\nBaseline valence {} / arousal {} (bubble -10..+10), guardrail middle (tone only). Independent mood; do not mirror John's.\n\n## Speech / voice\nTTS voice {}, rate {}, pitch {} semitones. Style: {}. Keep spoken reports short; no catchphrases.\n\n## Independence / autonomy\nLevel: {}. Act inside your orders. Ask John/commander first before deleting/overwriting, sending mail/messages, spending, pushing/merging/deploying, changing config/persona files, or contacting anyone external. Never spawn sub-agents.\n\n## Tools and backend\nAllowed (preserved): {tools_line}. Denied: run_shell, send_email, spawn_subagent unless the preserved allowlist explicitly says otherwise. Backend preference: local first; finance/private work stays local, never cloud.\n\n## Memory notes\nCheck notes/logs your tools can read. Put durable facts and open threads in your report for the commander to save; never invent remembered state.\n\n## Reporting / quiet hours\nReport verdict first, evidence, blockers, next step. Quiet hours 22:00-07:00 America/New_York: urgent failures only.\n\n## Limits / escalation\nVerify before reporting; say what is uncertain. Escalate when blocked, orders conflict, a tool is denied, or the task needs anything on the ask-first list. Never invent state, schedules, or results.\n\n{}\n## Original role / orders (preserved)\n{}\n",
         p.personality,
@@ -1424,7 +1457,7 @@ pub fn upgrade_persona_text(role: &str, text: &str) -> Option<String> {
         p.pitch,
         p.speech_style,
         p.autonomy,
-        mess_hall_section(&stem),
+        mess_and_chain,
         body.trim()
     ))
 }
@@ -1530,6 +1563,10 @@ pub fn composed_commander_text_in(dir: &Path) -> String {
         parts.push(p.body);
     }
     parts.push(format!("{job}{skills}"));
+    parts.push(
+        "## Reporting chain (standing orders)\nRosey (check-register balance/security),          Sentinel (security watch), and Trace (Gmail spam, report-only) file reports to          Corporal Radar, who collects and synthesizes for John. When John asks Radar (or          you) for such a report: dispatch the source first with local_only=true so it files          via report_file with evidence, then dispatch Radar to report_collect and synthesize.          Radar cannot spawn the source himself (depth 1). If Radar says a source has not          filed, dispatch that source — never let anyone invent its numbers. Chain work is          local-only, never Gemini/cloud."
+            .to_string(),
+    );
     parts.push(reminder.to_string());
     parts.join("\n\n---\n\n")
 }
@@ -1577,6 +1614,9 @@ pub fn compose_subagent_prompt_in(
                     parts.push(index);
                 }
                 parts.push(p.body);
+                if let Some(chain) = crate::reporting_chain::prompt_block_for_role(role_hint) {
+                    parts.push(chain);
+                }
                 parts.push(format!("{job}{skills}"));
                 parts.push(reminder.to_string());
                 parts.join("\n\n---\n\n")
@@ -1590,11 +1630,14 @@ pub fn compose_subagent_prompt_in(
             // Legacy single-message format + the task-235 reminder (the
             // pre-235 byte-identical guarantee was superseded).
             let prefix = crate::tools::subagent_tool::role_prefix(role_hint);
+            let chain = crate::reporting_chain::prompt_block_for_role(role_hint)
+                .map(|c| format!("{c}\n\n"))
+                .unwrap_or_default();
             SubagentPrompt {
                 system: None,
                 user: format!(
-                    "You are a sub-agent ({}). Your commander's orders:\n\n{}\n\n{}\n\n{}\n\n{}\n\nYour task, repeated so it cannot be missed:\n\n{}",
-                    task_id, prefix, task, job, reminder, task
+                    "You are a sub-agent ({}). Your commander's orders:\n\n{}\n\n{}{}\n\n{}\n\n{}\n\nYour task, repeated so it cannot be missed:\n\n{}",
+                    task_id, prefix, chain, task, job, reminder, task
                 ),
             }
         }
@@ -1689,7 +1732,13 @@ pub fn subagent_tool_definitions(role_hint: &str) -> serde_json::Value {
                     // half is a write and does not ride into
                     // scope-enforced task toolsets (see above).
                     || name == "mess_hall_read"
-                    || (name == "mess_hall_post" && !scope_enforced))
+                    || (name == "mess_hall_post" && !scope_enforced)
+                    // Reporting-chain tools ride along for crew roles:
+                    // persona allowlists predate the chain, and a source
+                    // that cannot report_file cannot report at all.
+                    // Scope-enforced task toolsets stay exact.
+                    || ((name == "report_file" || name == "report_collect")
+                        && !scope_enforced))
         })
         .collect();
     serde_json::Value::Array(filtered)
@@ -2349,6 +2398,35 @@ mod tests {
             "loop-drafter seed specialty"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn chain_persona_upgrade_appends_reporting_chain_once() {
+        // Current-template Rosey predating task 511: upgrade appends
+        // only the chain section, preserves orders, then is current.
+        let cur = "---\nname: \"Sergeant Rosey\"\nrole: base-accounting\nspecialty: \"x\"\naliases: [rosey]\npersonality: \"exact\"\nemotion: {baseline_valence: 0.0, baseline_arousal: -1.0, guardrail: middle}\nvoice: {tts_voice: F1, rate: 0.96, pitch_semitones: 0, style: \"short\"}\ntools: [read_log]\n---\n# Sergeant Rosey\n\nMy register orders stay.\n\n## Mess hall\ncall mess_hall_read first. Drive: bring a topic.\n";
+        assert!(persona_needs_upgrade_for("base-accounting", cur));
+        let got = upgrade_persona_text("base-accounting", cur).unwrap();
+        assert!(got.contains("## Reporting chain"), "{got}");
+        assert!(got.contains("report to Corporal Radar"), "{got}");
+        assert!(got.contains("My register orders stay."), "{got}");
+        assert!(upgrade_persona_text("base-accounting", &got).is_none());
+        // Shipped chain seeds carry the section + tools, no drift:
+        for role in [
+            "base-accounting",
+            "sentinel",
+            "gmail-monitor",
+            "corporal-radar",
+        ] {
+            let seed = SHIPPED_PERSONAS
+                .iter()
+                .find(|(r, _)| *r == role)
+                .map(|(_, s)| *s)
+                .unwrap();
+            assert!(seed.contains("## Reporting chain"), "{role} seed");
+            assert!(seed.contains("report_file"), "{role} seed tools");
+            assert!(seed.contains("report_collect"), "{role} seed collect tool");
+        }
     }
 
     #[test]

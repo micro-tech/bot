@@ -12640,6 +12640,38 @@
         {"id": "506.4", "status": "pending", "title": "Live drill (Johns step): fresh desktop repeats 1 baseline with step recording, helix eval reflect on run dir, John reads draft bullets"},
         {"id": "506.5", "status": "done", "title": "Error checking: Reflector tolerant JSON extraction trailing prose fence leading prose nested braces, malformed still dropped, validation kept"}
       ]
+    },
+    {
+          "id": 511,
+          "title": "Reporting chain: Rosey/Sentinel/Trace file to Radar, Radar synthesizes for John, persistent evidence ledger",
+          "description": "John Jan 1 asked Radar for check-register security/balance report and got nothing: personas generic, mess hall no task reports, only Radar to Rook wired, REPORT closure in-memory. Deterministic chain definitions with topics and local-only/report-only flags, dispatch injection plus persona seed and upgrade migration pending-safe, append-only report ledger evidence-required filing collect deliver, Radar report_collect entry, commander orchestration source then Radar, finance/mail/security pinned local blocked cloud, Trace report-only, mess-hall REPORT evidence gate plus assignment events persisted.",
+          "status": "in_progress",
+          "dependencies": [],
+          "priority": "high",
+          "details": "Autonomy branch ranger-autonomy-timeout task 519 unmerged overlaps task_list and CHANGELOG only; merge second may need bookkeeping rebase. Drill: ask Radar check-register report, expect Rosey filed evidence then Radar synthesis local.",
+          "testStrategy": "cargo test reporting_chain mess_hall persona, fmt check, clippy all-targets -D warnings, full cargo test, task-list validator.",
+          "subtasks": [
+                {
+                      "id": "511.1",
+                      "status": "done",
+                      "title": "Error checking: bare done and promise reports rejected, non-source filing rejected, REPORT without evidence does not close assignment, missing source named not invented"
+                },
+                {
+                      "id": "511.2",
+                      "status": "done",
+                      "title": "Cargo test coverage: chain links flags routing, prompt blocks, ledger file collect deliver fold, persona chain upgrade once, mess-hall evidence closure"
+                },
+                {
+                      "id": "511.3",
+                      "status": "done",
+                      "title": "Documentation: CHANGELOG task 511, shipped persona chain sections, commander orchestration orders"
+                },
+                {
+                      "id": "511.4",
+                      "status": "pending",
+                      "title": "Live drill (Johns step): ask Radar for check-register security and balance report, Rosey files evidence, Radar synthesizes local, delivered marked"
+                }
+          ]
     }
   ]
 }

@@ -37,6 +37,7 @@ mod planning;
 mod problem_dag; // task 465: checker-gated problem decomposition
 mod reasoning;
 mod reliability; // task 466: reliability compare + context audit
+mod reporting_chain; // task 511: crew reporting chain + ledger
 mod router;
 mod security;
 mod self_improve;
