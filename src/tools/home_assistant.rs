@@ -9,6 +9,7 @@
 use crate::config::home_assistant::HomeAssistantConfig;
 use serde_json::{Value, json};
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -245,8 +246,15 @@ fn resolve_entity(
 }
 
 fn stage(entity_id: String, change: Change, summary: String) -> String {
+    // Task 520: millis alone collide when two changes stage in the same
+    // millisecond (parallel tests, or real back-to-back staging) and the
+    // store insert silently overwrote the first pending change. The
+    // process-wide sequence suffix makes every id unique in-process; the
+    // store dies on restart, so cross-restart uniqueness is not needed.
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let seq = SEQ.fetch_add(1, Ordering::Relaxed);
     let id = format!(
-        "ha-{}",
+        "ha-{}-{seq}",
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .map(|d| d.as_millis())
@@ -508,7 +516,11 @@ mod tests {
     }
 
     fn test_cfg(url: String) -> HomeAssistantConfig {
-        let dir = std::env::temp_dir().join(format!("helix-ha-test-{}", std::process::id()));
+        // Task 520: unique temp dir per call — parallel tests sharing one
+        // token path could truncate it under a concurrent token() read.
+        static SEQ: AtomicU64 = AtomicU64::new(0);
+        let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("helix-ha-test-{}-{seq}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let token = dir.join("token");
         std::fs::write(&token, "test-token-not-real\n").unwrap();
@@ -630,6 +642,36 @@ mod tests {
             &json!({"action": "set_hvac_mode", "hvac_mode": "fan_only"}),
         );
         assert!(out.contains("not supported"), "{out}");
+    }
+
+    #[test]
+    fn rapid_stage_ids_are_unique() {
+        // Task 520 regression: 1000 rapid stage() calls span far less
+        // than 1000 ms, so millis-only ids collided near-certainly and
+        // silently overwrote pending changes in the store.
+        let mut ids = std::collections::HashSet::new();
+        let mut staged = Vec::new();
+        for i in 0..1000 {
+            let out = stage(
+                "climate.nest".into(),
+                Change::Temperature(70.0),
+                format!("rapid stage {i}"),
+            );
+            let id = out
+                .split("Pending approval ")
+                .nth(1)
+                .unwrap()
+                .split(':')
+                .next()
+                .unwrap()
+                .to_string();
+            assert!(ids.insert(id.clone()), "duplicate staged id {id}");
+            staged.push(id);
+        }
+        assert_eq!(ids.len(), 1000);
+        for id in &staged {
+            discard_pending(id);
+        }
     }
 
     #[test]
