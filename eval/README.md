@@ -85,7 +85,80 @@ Reflector reads **train-split trajectories only** (held-out never
 read, enforced + tested), asks the pinned local backend for at most
 2 concrete bullets per failed task (1 per pass) with evidence
 quotes, validates/drops malformed or secret-ish bullets, and writes
-`reflections.json` + `reflections.md` in the run dir. Draft only:
-Curator delta-merge + held-out gate are phase C2; landing a playbook
-version is a PR John merges. Unreachable pinned backend aborts with
-nothing written — no silent fallback.
+`reflections.json` + `reflections.md` in the run dir. Unreachable
+pinned backend aborts with nothing written — no silent fallback.
+
+## Curator + held-out gate (phase C2, task 507)
+
+```
+eval run (train trajectories)
+  -> Reflector draft bullets (train only)
+  -> Curator deterministic delta merge
+       add | dedupe-increment | counter update | prune proposals
+  -> held-out gate: candidate vs current, same profile/backend,
+       repeats >= 3 per arm
+  -> playbook-proposal.md + playbook-delta.md in the run dir
+  -> John merges (or kills) via PR; the tool never writes
+       eval/playbook.md
+```
+
+```
+helix eval playbook propose --run eval-runs/<dir> --profile desktop
+helix eval playbook propose --run eval-runs/<dir> --reuse-reflections
+helix eval playbook propose --run eval-runs/<dir> --held-out-only
+helix eval playbook propose --run eval-runs/<dir> --no-gate
+```
+
+Curator rules (deterministic Rust, no model judgement):
+
+- **Add** a validated reflection bullet with a fresh `pb-NNN` ID.
+  IDs are never reused: the file header carries `id_high_water`,
+  so pruning the highest bullet and merging cannot recycle it.
+  Held-out or unknown source tasks, secret-ish or non-concrete
+  bullets are rejected and listed in the delta.
+- **Dedupe**: normalized token-set similarity >= 0.60 against an
+  existing bullet merges instead of adding — source merged,
+  counter incremented (harmful when the source task failed with
+  the bullet present, helpful otherwise).
+- **Counters**: pre-existing bullets get one increment per cycle
+  from the source run's **train split only** (majority of scored
+  source-family train runs: pass majority `h+1`, fail majority
+  `x+1`). Attribution is coarse whole-playbook presence, stated
+  in the delta; held-out outcomes never tune counters.
+- **Prune proposals, never silent**: `x >= 3 and x > h`, section
+  overflow (cap 20 per section), or total overflow (60 bullets /
+  6000 injected chars, weakest `h-x` then oldest first). Every
+  removal is listed in `playbook-delta.md` with its reason and
+  reflected only in the candidate file.
+- Existing bullet wording is never rewritten — a delta, not a
+  regeneration (ACE context-collapse / brevity-bias guard).
+
+Held-out gate (before a proposal is presented as mergeable):
+
+- Candidate vs current playbook, same profile and pinned backend,
+  `--gate-repeats N` with N >= 3 (default 3; below that refuses).
+  Default arms run the full manifest so train rates can feed the
+  gaming flag — that is 2 x tasks x repeats runs (60 at the
+  current 10 tasks / repeats 3). `--held-out-only` cuts it to the
+  held-out split (18 runs) and the delta states gaming was not
+  assessed.
+- **Gate: held-out pass rate must not drop.** A drop marks the
+  proposal **REJECTED** in the delta and the CLI exits nonzero.
+  No scored held-out runs (all infra) is inconclusive and also
+  REJECTED — never clean by default. Infra runs are excluded
+  from rates and named.
+- **Train up + held-out down = metric gaming suspected**
+  (AGL-SKILL shape), flagged in the delta and CLI output.
+- The gate is weak while held-out is 3 tasks; the delta says so
+  until B2 grows it to 6. `--no-gate` writes an **UNGATED**,
+  not-mergeable draft. A counter-only delta whose injected text
+  is identical to current skips the gate as noise and says why;
+  John's PR approval is still required either way.
+- Gate arm reports land in `<run>/gate-<ms>/current|candidate/`.
+  Landing: copy `playbook-proposal.md` over `eval/playbook.md`
+  in a PR John merges. Overriding a REJECTED/UNGATED proposal is
+  John's explicit hand decision, recorded in that PR.
+- Success metric (spec): desktop train pass rate moves off the
+  3/10 baseline over two proposal cycles without held-out drop,
+  or phase C is declared not paying and parked. Production
+  injection is C3, separate approval.
