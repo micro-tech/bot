@@ -12674,19 +12674,19 @@
           ]
     },
     {
-      "id": 507,
-      "title": "ACE playbook phase C2: Curator delta merge plus held-out gate",
-      "description": "Phase C2 of ACE playbook spec John approved Dec 31, after C1 task 506 merged. Deterministic Curator merges Reflector bullets as delta only (add, dedupe-increment, train-only outcome counters, prune proposals never silent, IDs never reused via id_high_water), helix eval playbook propose writes proposal plus delta in the run dir, held-out gate candidate vs current same profile repeats at least 3 must not drop or REJECTED, train-up held-out-down flagged metric gaming. Tool never writes eval/playbook.md; landing is a PR John merges, no auto-apply without gate plus approval. Production injection C3 separate approval.",
+      "id": 519,
+      "title": "Code-fix autonomy: realistic test timeout, transient MCP tick never arms fixer",
+      "description": "Nightly report Jan 1 06:30: autonomy armed on one transient network-capture MCP tick error, verification cargo test --lib timed out at the 60s shell default, reverted; same Dec 30. Full lib test never fits 60s on R630, so autonomy could never land a fix.",
       "status": "in_progress",
-      "dependencies": [506],
+      "dependencies": [],
       "priority": "medium",
-      "details": "Gate arms full manifest by default so train rates feed gaming flag (2 x tasks x repeats runs); --held-out-only cheaper with gaming unassessed stated in delta; --no-gate UNGATED not mergeable; counter-only identical injection skips gate as noise with reason; all-infra inconclusive REJECTED; weak gate warning while held-out is 3 tasks. Success metric: desktop train pass rate moves off 3/10 baseline over two proposal cycles without held-out drop, or phase C parked. Autonomy branch ranger-autonomy-timeout overlaps task_list and CHANGELOG only; merge order may need bookkeeping rebase.",
-      "testStrategy": "cargo test eval_lab, fmt check, clippy all-targets -D warnings, full cargo test, task-list validator.",
+      "details": "NIGHTLY_FIX_TEST_TIMEOUT_SECS 900 passed explicitly to verification run_shell and injected as default for model-chosen run_shell in fix loop (model-set timeout respected, 3600s ceiling unchanged). is_transient_error_line narrow: network-capture-log tick failed plus MCP tool reported an error only; transient lines stay in review, skipped by maybe_nightly_fix, propose-only report when nothing actionable, mixed nights attempt actionable only. Revert-on-red preserved.",
+      "testStrategy": "cargo test transient_capture nightly_shell_args, fmt check, clippy all-targets -D warnings, full cargo test, validator. Drill: next nightly report shows transient propose-only or verification completing.",
       "subtasks": [
-        {"id": "507.1", "status": "done", "title": "Error checking: gate held-out drop and all-infra inconclusive REJECTED, gaming flagged, prune never silent, ID reuse impossible after prune-merge, held-out or unknown reflection source rejected, gate repeats below 3 refused, propose writes run dir only and never eval/playbook.md"},
-        {"id": "507.2", "status": "done", "title": "Cargo test coverage: curator add dedupe reject table, counter math train-only plus version guard, prune caps section and total, gate verdict drop gaming inconclusive, propose reuse ungated integration, full suite green"},
-        {"id": "507.3", "status": "done", "title": "Documentation: curator rules plus gate runbook and flow diagram in eval README, playbook header C2, CHANGELOG task 507"},
-        {"id": "507.4", "status": "pending", "title": "Live drill (Johns step): propose playbook v1 from baseline reflections, gate it, John merges or kills via PR"}
+        {"id": "519.1", "status": "done", "title": "Error checking: transient capture-tick MCP line classified log-only, non-MCP capture failure and other MCP errors stay actionable"},
+        {"id": "519.2", "status": "done", "title": "Cargo test coverage: transient classifier table, nightly args timeout injection respects model-set value and leaves non-shell tools untouched, full suite green"},
+        {"id": "519.3", "status": "done", "title": "Documentation: CHANGELOG task 519"},
+        {"id": "519.4", "status": "pending", "title": "Live drill (Johns step): merge install R630, next nightly report verification completes or transient tick reports propose-only"}
       ]
     }
   ]
