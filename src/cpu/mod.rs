@@ -1718,15 +1718,39 @@ where
             }
             FixDecision::Armed => {}
         }
+        // Task 519: transient tick failures (a single MCP hiccup on an
+        // hourly capture tick) are logged in the review but never arm
+        // the fixer — there is no code defect to repair, and Jan 1 the
+        // fixer burned its attempt on exactly that shape.
+        let actionable: Vec<&String> = findings
+            .recent
+            .iter()
+            .filter(|line| !is_transient_error_line(line))
+            .collect();
+        let transient = findings.recent.len() - actionable.len();
+        if actionable.is_empty() {
+            self.nightly_report(
+                "Code-fix autonomy",
+                &format!(
+                    "Propose-only: {} logged error(s) are transient tick failures \
+                     (MCP hiccup, self-recovering) — logged only, no fix attempted.",
+                    transient
+                ),
+            );
+            return;
+        }
         self.nightly_report(
             "Code-fix autonomy",
             &format!(
-                "ARMED (1–7am window, {} logged errors, [shell] enabled). Attempting fixes.",
-                findings.total
+                "ARMED (1–7am window, {} logged errors, {} actionable, {} transient skipped, \
+                 [shell] enabled). Attempting fixes.",
+                findings.total,
+                actionable.len(),
+                transient
             ),
         );
         // Bound the night's work: at most 2 distinct errors, 8 tool steps each.
-        for entry in findings.recent.iter().take(2) {
+        for entry in actionable.iter().take(2) {
             self.attempt_nightly_fix(entry).await;
         }
     }
@@ -1738,8 +1762,25 @@ where
     /// tool names are dynamic and include `spawn_subagent` / `browser` /
     /// `mcp__*`, which need a worker context — those use `block_in_place`.)
     async fn nightly_shell(&self, command: String) -> String {
+        self.nightly_shell_with_timeout(command, None).await
+    }
+
+    /// Task 519: nightly shell with an explicit per-command timeout.
+    /// Without one, run_shell falls back to `[shell] default_timeout_secs`
+    /// (60s) — a full `cargo test --lib` never fits that on the R630, so
+    /// every autonomy verification timed out and reverted (Dec 30, Jan 1)
+    /// regardless of whether the fix was good.
+    async fn nightly_shell_with_timeout(
+        &self,
+        command: String,
+        timeout_secs: Option<u64>,
+    ) -> String {
         tokio::task::spawn_blocking(move || {
-            crate::tools::execute("run_shell", &serde_json::json!({ "command": command }))
+            let mut args = serde_json::json!({ "command": command });
+            if let Some(secs) = timeout_secs {
+                args["timeout_secs"] = serde_json::json!(secs);
+            }
+            crate::tools::execute("run_shell", &args)
         })
         .await
         .unwrap_or_else(|e| format!("Error: nightly shell task failed: {}", e))
@@ -1826,7 +1867,10 @@ where
                 ));
                 continue;
             }
-            let args = call.get("args").cloned().unwrap_or(serde_json::Value::Null);
+            let args = nightly_tool_args(
+                tool,
+                call.get("args").cloned().unwrap_or(serde_json::Value::Null),
+            );
             // run_shell is already gated on [shell] enabled + denylist +
             // timeouts + workdir confinement (task 191).
             // H6 (task 383): the tool here is model-chosen but confined to
@@ -1861,8 +1905,13 @@ where
             .collect();
 
         // Guardrail: verify with the relevant tests; revert on red.
+        // Task 519: explicit realistic timeout — the 60s shell default
+        // killed every verification run before tests finished.
         let test_out = self
-            .nightly_shell("cargo test --lib 2>&1 | tail -5".to_string())
+            .nightly_shell_with_timeout(
+                "cargo test --lib 2>&1 | tail -5".to_string(),
+                Some(NIGHTLY_FIX_TEST_TIMEOUT_SECS),
+            )
             .await;
         let green = test_out.contains("test result: ok");
         if green {
@@ -2737,6 +2786,46 @@ pub fn fix_autonomy_decision(
     FixDecision::Armed
 }
 
+/// Task 519: wall-clock budget for the autonomy verification test run
+/// (and for model-chosen run_shell calls inside the fix loop that do not
+/// set their own timeout). A full `cargo test --lib` on the R630 takes
+/// minutes; the 60s `[shell]` default guaranteed a timeout-kill and a
+/// revert on every attempt. 900s stays well inside the 1–7am window and
+/// under run_shell's 3600s hard ceiling. Revert-on-red is unchanged: a
+/// timeout still reads as red, it just has to be a real hang now.
+const NIGHTLY_FIX_TEST_TIMEOUT_SECS: u64 = 900;
+
+/// Task 519: transient tick failures — logged in the nightly review so
+/// John sees them, but never actionable for code-fix autonomy. A single
+/// hourly network-capture tick whose MCP wire call hiccuped recovers on
+/// the next tick (Jan 1: 02:16 tick failed, 5 AM report clean); there is
+/// no code defect for the fixer to repair. Narrow on purpose: only the
+/// capture-tick MCP shape is transient. A capture failure with any other
+/// cause, or any other error mentioning MCP, still arms the fixer.
+fn is_transient_error_line(line: &str) -> bool {
+    let body = error_body(line);
+    body.starts_with("network-capture-log: tick failed:")
+        && body.contains("MCP tool reported an error")
+}
+
+/// Task 519: model-chosen nightly tool args, with a realistic default
+/// timeout injected for run_shell calls that do not set one (the fix
+/// loop's own test runs hit the same 60s wall as verification did).
+/// A model-set timeout is respected; run_shell still clamps to its
+/// 3600s ceiling. Non-shell tools pass through untouched.
+fn nightly_tool_args(tool: &str, mut args: serde_json::Value) -> serde_json::Value {
+    if tool == "run_shell"
+        && args.get("timeout_secs").is_none()
+        && let Some(obj) = args.as_object_mut()
+    {
+        obj.insert(
+            "timeout_secs".to_string(),
+            serde_json::json!(NIGHTLY_FIX_TEST_TIMEOUT_SECS),
+        );
+    }
+    args
+}
+
 fn truncate_200(s: &str) -> &str {
     crate::utils::truncate_str(s, 200)
 }
@@ -3071,6 +3160,49 @@ mod nightly_tests {
             fix_autonomy_decision(true, 3, false),
             FixDecision::ProposeOnly("[shell] not enabled — fixes cannot be test-verified")
         );
+    }
+
+    #[test]
+    fn transient_capture_tick_never_arms_fixer() {
+        // Task 519: the exact Jan 1 line is transient — logged, not fixed.
+        assert!(is_transient_error_line(
+            "[2027-01-01 02:16:28 AM] network-capture-log: tick failed: \
+             wire interfaces call failed: MCP tool reported an error:"
+        ));
+        // A capture failure with a non-MCP cause is still actionable.
+        assert!(!is_transient_error_line(
+            "[2027-01-01 02:16:28 AM] network-capture-log: tick failed: \
+             cannot write logs/network_capture.log: Permission denied"
+        ));
+        // Other MCP errors are not the transient tick shape.
+        assert!(!is_transient_error_line(
+            "[2027-01-01 02:16:28 AM] gmail tool failed: MCP tool reported an error: auth"
+        ));
+        // Ordinary code errors stay actionable.
+        assert!(!is_transient_error_line(
+            "[2027-01-01 02:16:28 AM] ERROR: persona load failed: missing agent.md"
+        ));
+    }
+
+    #[test]
+    fn nightly_shell_args_get_realistic_timeout() {
+        // Task 519: run_shell without a timeout gets the 900s budget,
+        // not the 60s shell default that killed every verification.
+        let args = nightly_tool_args(
+            "run_shell",
+            serde_json::json!({ "command": "cargo test --lib" }),
+        );
+        assert_eq!(args["timeout_secs"], NIGHTLY_FIX_TEST_TIMEOUT_SECS);
+        assert_eq!(NIGHTLY_FIX_TEST_TIMEOUT_SECS, 900);
+        // A model-set timeout is respected.
+        let args = nightly_tool_args(
+            "run_shell",
+            serde_json::json!({ "command": "ls", "timeout_secs": 30 }),
+        );
+        assert_eq!(args["timeout_secs"], 30);
+        // Non-shell tools pass through untouched.
+        let args = nightly_tool_args("repo_read", serde_json::json!({ "path": "src/lib.rs" }));
+        assert!(args.get("timeout_secs").is_none());
     }
 
     // ── Task 295: chat-command routine arm ─────────────────────────────

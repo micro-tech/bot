@@ -12672,6 +12672,22 @@
                       "title": "Live drill (Johns step): ask Radar for check-register security and balance report, Rosey files evidence, Radar synthesizes local, delivered marked"
                 }
           ]
+    },
+    {
+      "id": 519,
+      "title": "Code-fix autonomy: realistic test timeout, transient MCP tick never arms fixer",
+      "description": "Nightly report Jan 1 06:30: autonomy armed on one transient network-capture MCP tick error, verification cargo test --lib timed out at the 60s shell default, reverted; same Dec 30. Full lib test never fits 60s on R630, so autonomy could never land a fix.",
+      "status": "in_progress",
+      "dependencies": [],
+      "priority": "medium",
+      "details": "NIGHTLY_FIX_TEST_TIMEOUT_SECS 900 passed explicitly to verification run_shell and injected as default for model-chosen run_shell in fix loop (model-set timeout respected, 3600s ceiling unchanged). is_transient_error_line narrow: network-capture-log tick failed plus MCP tool reported an error only; transient lines stay in review, skipped by maybe_nightly_fix, propose-only report when nothing actionable, mixed nights attempt actionable only. Revert-on-red preserved.",
+      "testStrategy": "cargo test transient_capture nightly_shell_args, fmt check, clippy all-targets -D warnings, full cargo test, validator. Drill: next nightly report shows transient propose-only or verification completing.",
+      "subtasks": [
+        {"id": "519.1", "status": "done", "title": "Error checking: transient capture-tick MCP line classified log-only, non-MCP capture failure and other MCP errors stay actionable"},
+        {"id": "519.2", "status": "done", "title": "Cargo test coverage: transient classifier table, nightly args timeout injection respects model-set value and leaves non-shell tools untouched, full suite green"},
+        {"id": "519.3", "status": "done", "title": "Documentation: CHANGELOG task 519"},
+        {"id": "519.4", "status": "pending", "title": "Live drill (Johns step): merge install R630, next nightly report verification completes or transient tick reports propose-only"}
+      ]
     }
   ]
 }
