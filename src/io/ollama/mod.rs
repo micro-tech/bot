@@ -2803,9 +2803,9 @@ mod measure_payload_tests {
         let arr = defs.as_array().expect("tool_definitions is an array");
         let bytes = serde_json::to_string(&defs).unwrap().len();
         let raw = serde_json::to_string(&defs).unwrap();
-        // 41 since fetch_ref (task 503).
+        // 43 since report_file/report_collect (task 511); 41 was fetch_ref (503).
         assert!(
-            (20..=41).contains(&arr.len()),
+            (20..=43).contains(&arr.len()),
             "static tool count drifted: {}",
             arr.len()
         );

@@ -309,6 +309,10 @@ fn execute_inner(name: &str, args: &Value) -> String {
         "spawn_subagent" => subagent_tool::spawn_subagent(args),
         "mess_hall_post" => crate::mess_hall::tool_post(args),
         "mess_hall_read" => crate::mess_hall::tool_read(args),
+        // Reporting chain (task 511): sources file evidence reports,
+        // Radar collects/synthesizes for John, ledger persists.
+        "report_file" => crate::reporting_chain::tool_file(args),
+        "report_collect" => crate::reporting_chain::tool_collect(args),
         // Slow/fast curated memory: cue -> implication entries, curator
         // writer (duplicate/supersede/related), slow via promotion only.
         "memory_write" => crate::memory::curated::tool_write(args),
@@ -1058,6 +1062,30 @@ pub(crate) fn static_tool_definitions() -> &'static Vec<Value> {
             serde_json::json!({
                 "type": "function",
                 "function": {
+                    "name": "report_file",
+                    "description": "File a reporting-chain report to Corporal Radar for John. Only chain sources file: Sergeant Rosey (check-register balance/security), Sentinel (security watch), Sergeant Trace (Gmail spam, report-only). Evidence is required: numbers/counts/hashes you actually read; a bare done is rejected. The report persists in the ledger until Radar collects and delivers it.",
+                    "parameters": {"type": "object", "properties": {
+                        "from": {"type": "string", "description": "Your agent name, for example Sergeant Rosey."},
+                        "topic": {"type": "string", "description": "What the report covers, for example check register balance and security."},
+                        "summary": {"type": "string", "description": "Verdict-first summary."},
+                        "evidence": {"type": "string", "description": "Numbers, counts, hashes, or checked/found lines you actually read."}
+                    }, "required": ["from", "summary", "evidence"]}
+                }
+            }),
+            serde_json::json!({
+                "type": "function",
+                "function": {
+                    "name": "report_collect",
+                    "description": "Radar collect entry point: undelivered reporting-chain reports for a topic, grouped per source, missing sources named plainly. Synthesize for John, then call again with delivered_ids to mark delivery. Local-only contents.",
+                    "parameters": {"type": "object", "properties": {
+                        "topic": {"type": "string", "description": "What John asked about, for example check register security and balance. Empty collects the whole chain."},
+                        "delivered_ids": {"type": "array", "items": {"type": "integer"}, "description": "Report ids already delivered to John; marks them delivered instead of collecting."}
+                    }, "required": []}
+                }
+            }),
+            serde_json::json!({
+                "type": "function",
+                "function": {
                     "name": "mess_hall_read",
                     "description": "Read recent mess hall messages from the other agents. Pass since_id to get only newer ones.",
                     "parameters": {"type": "object", "properties": {
@@ -1208,6 +1236,8 @@ pub const COMMANDER_CORE_TOOLS: &[&str] = &[
     "spawn_subagent",
     "mess_hall_post",
     "mess_hall_read",
+    "report_file",
+    "report_collect",
     "memory_write",
     "memory_read",
     "memory_promote",
@@ -1241,6 +1271,8 @@ pub const WORKER_CORE_TOOLS: &[&str] = &[
     "run_shell",
     "mess_hall_post",
     "mess_hall_read",
+    "report_file",
+    "report_collect",
     "memory_write",
     "memory_read",
     "memory_promote",
